@@ -117,6 +117,30 @@ class AlgorithmCoverServiceTest {
     }
 
     @Test
+    void signsSharedCatalogCoverOfAnotherTenantWithoutExposingReference() {
+        Algorithm row = algorithm(null);
+        row.setSharedCoverReference(REFERENCE.replace("tenant-a", "tenant-b"));
+        covers.prepare(row);
+        assertNull(row.getImageUrl());
+        assertNull(row.getSharedCoverReference());
+        assertEquals("https://storage.test/preview?signature=first", row.getImagePreviewUrl());
+        verify(storage).preview("algorithm-covers/tenant-b/42/12345678-1234-1234-1234-123456789abc.png");
+    }
+
+    @Test
+    void ignoresSharedCoverReferenceOfOtherAlgorithmOrTraversal() {
+        Algorithm other = algorithm(null);
+        other.setSharedCoverReference(REFERENCE.replace("tenant-a", "tenant-b").replace("/42/", "/43/"));
+        covers.prepare(other);
+        Algorithm traversal = algorithm(null);
+        traversal.setSharedCoverReference("minio://algorithm-covers/tenant-b/42/../secret.png");
+        covers.prepare(traversal);
+        assertNull(other.getImagePreviewUrl());
+        assertNull(traversal.getImagePreviewUrl());
+        verifyNoInteractions(storage);
+    }
+
+    @Test
     void oldUrlsAndClearedCoverRemainCompatible() {
         Algorithm row = algorithm("https://legacy.test/image.png");
         covers.validate(row);

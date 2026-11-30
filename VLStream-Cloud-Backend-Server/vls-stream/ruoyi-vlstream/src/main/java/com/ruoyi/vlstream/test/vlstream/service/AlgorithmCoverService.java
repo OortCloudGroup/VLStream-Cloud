@@ -82,13 +82,35 @@ public class AlgorithmCoverService {
         if (algorithm == null) return;
         algorithm.setImagePreviewUrl(null);
         String reference = algorithm.getImageUrl();
-        if (reference == null || !reference.startsWith("minio://")) return;
+        if (reference == null || reference.trim().isEmpty()) {
+            prepareSharedCover(algorithm);
+            return;
+        }
+        if (!reference.startsWith("minio://")) return;
         try {
             validate(algorithm);
             algorithm.setImagePreviewUrl(storage.preview(reference.substring("minio://".length())));
         } catch (RuntimeException error) {
             // Storage availability must not hide the algorithm or its edit form.
             log.warn("Algorithm cover preview unavailable for algorithm {}", algorithm.getId());
+        }
+    }
+
+    /**
+     * Shared catalog algorithms published by another tenant: the projection withholds image_url and only
+     * passes the owner's reference when it belongs to this algorithm. Sign it without exposing the key.
+     */
+    private void prepareSharedCover(Algorithm algorithm) {
+        String reference = algorithm.getSharedCoverReference();
+        algorithm.setSharedCoverReference(null);
+        if (reference == null || algorithm.getId() == null) return;
+        String pattern = java.util.regex.Pattern.quote(PREFIX) + "[A-Za-z0-9_-]+/"
+            + java.util.regex.Pattern.quote(String.valueOf(algorithm.getId())) + "/[0-9a-f-]{36}\\.(jpg|png|webp)";
+        if (!reference.matches(pattern)) return;
+        try {
+            algorithm.setImagePreviewUrl(storage.preview(reference.substring("minio://".length())));
+        } catch (RuntimeException error) {
+            log.warn("Shared algorithm cover preview unavailable for algorithm {}", algorithm.getId());
         }
     }
 

@@ -76,6 +76,11 @@ public class Algorithm extends TenantEntity {
 
     @TableField(exist = false)
     private String catalogName;
+
+    /** Owner-tenant cover reference of a shared catalog algorithm; only used server-side to sign a preview. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @TableField(exist = false)
+    private String sharedCoverReference;
 	/**
 	 * ptmodel
 	 */

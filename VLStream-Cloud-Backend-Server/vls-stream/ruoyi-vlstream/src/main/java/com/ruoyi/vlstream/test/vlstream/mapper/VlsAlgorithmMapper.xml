@@ -21,6 +21,7 @@
         <result column="catalog_seed" property="catalogSeed"/>
         <result column="catalog_read_only" property="catalogReadOnly"/>
         <result column="catalog_name" property="catalogName"/>
+        <result column="shared_cover_reference" property="sharedCoverReference"/>
     </resultMap>
 
     <sql id="sharedCatalogProjection">
@@ -31,6 +32,10 @@
         CASE WHEN a.tenant_id = #{tenant} OR
            (a.catalog_seed = 1 AND a.image_url LIKE 'builtin://algorithm-covers/%')
            THEN a.image_url END AS image_url,
+        <!-- 其他租户发布到共享库的算法：image_url 仍不下发，仅把属于该算法自身的上传封面引用交给服务端签发预览地址 -->
+        CASE WHEN a.tenant_id &lt;&gt; #{tenant}
+           AND a.image_url LIKE CONCAT('minio://algorithm-covers/', a.tenant_id, '/', a.id, '/%')
+           THEN a.image_url END AS shared_cover_reference,
         CASE WHEN a.tenant_id = #{tenant} THEN a.pt_model_file_path END AS pt_model_file_path,
         CASE WHEN a.tenant_id = #{tenant} THEN a.onnx_model_file_path END AS onnx_model_file_path,
         CASE WHEN a.tenant_id = #{tenant} THEN a.config_params END AS config_params,
