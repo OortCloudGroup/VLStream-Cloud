@@ -7,6 +7,7 @@
 
 ```powershell
 Copy-Item .env.example .env
+# 编辑 .env，填写密码和新装 S3 凭据。
 docker compose up -d
 ```
 
@@ -28,8 +29,20 @@ WVP 是 VLStream 的必选依赖和唯一视频设备中心。请先部署
 跨主机部署时，后端和前端地址都必须能从各自容器访问。ZLMediaKit 仍由 WVP 管理。
 WVP v1.0.12 将联邦访问限制为 VLStream 校验过的页面授权，限制基于裸地址的 ONVIF 与联邦设备操作，并对视频广场接口校验授权。WVP 仍是设备目录的唯一权威来源。设备共享权限仍需显式配置：请仅将 vlstream:device:share:manage 和 vlstream:device:share:approve 分配给目标角色；升级不会自动授予这些权限。
 
-默认 Compose 会启动 MySQL、Redis、MinIO、WebRTC-streamer、后端和前端。如果使用
-已有的 MySQL 与 Redis，请填写外部服务连接变量后执行：
+默认 Compose 用于**全新安装**，启动 MySQL、Redis、SeaweedFS（S3）、
+WebRTC-streamer、后端和前端。启动前在 `.env` 生成并填写独立的
+`VLS_S3_ACCESS_KEY` 和 `VLS_S3_SECRET_KEY`。SeaweedFS 自动创建
+`vlstream` 桶，默认只把 S3 端口映射到宿主机回环地址。
+
+在系统 OSS 配置中保留 `minio-device-media` 配置键，填写上述密钥、
+桶名 `vlstream`、区域 `us-east-1`、私有权限和内部端点
+`http://object-store:9000`。配置键沿用旧名，不代表使用 MinIO。
+从容器网络外访问签名链接时，请将对应的 `VLSTREAM_*_PUBLIC_ENDPOINT`
+变量设为可达的 HTTPS S3 反向代理地址，保留原始 Host、路径和查询参数。
+不要公开存储管理端口。使用可选的固件功能时，另行配置固件 OSS 配置。
+
+如果使用已有的 MySQL、Redis 和 S3 兼容存储，请填写外部连接设置，
+并保留或配置应用内的 OSS 配置后执行：
 
 ```powershell
 docker compose -f compose.external.yaml up -d
@@ -42,11 +55,14 @@ Flyway 自动执行尚未运行的新迁移文件。升级前请备份数据库�
 
 从 VLStream Cloud v1.2.12 升级时，Flyway 会按顺序执行 V077 至 V087。
 
-在 `.env` 中更新镜像版本后执行：
+**已有 MinIO 的部署**：不要用新装模板覆盖原 Compose，也不要把 MinIO
+数据卷挂给 SeaweedFS。保留原 MinIO 服务、卷和 OSS 配置；更换存储需另行
+备份和迁移。只更新应用镜像时，在原 `.env` 更新前后端镜像版本，并用原
+Compose 执行：
 
 ```powershell
-docker compose pull
-docker compose up -d
+docker compose pull backend frontend
+docker compose up -d --no-deps backend frontend
 ```
 
 查看状态和日志：

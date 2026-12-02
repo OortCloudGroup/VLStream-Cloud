@@ -116,12 +116,21 @@ jobs:
       - name: Build optional tunnel runtime image
         run: docker build --file deploy/release/tunnel-runtime/Dockerfile --tag vlstream-tunnel-runtime:validate deploy/release/tunnel-runtime
       - name: Validate Compose files
+        env:
+          VLS_S3_ACCESS_KEY: ci-config-only
+          VLS_S3_SECRET_KEY: ci-config-only-not-a-runtime-secret
         run: |
           docker compose --env-file deploy/release/.env.example -f deploy/release/compose.yaml config --quiet
           docker compose --env-file deploy/release/.env.example -f deploy/release/compose.external.yaml config --quiet
           docker compose --profile tunnel --env-file deploy/release/.env.example -f deploy/release/compose.yaml config --quiet
           docker compose --profile tunnel --env-file deploy/release/.env.example -f deploy/release/compose.external.yaml config --quiet
           docker compose --env-file deploy/release/.env.example -f deploy/release/compose.yaml -f deploy/release/compose.om.yaml config --quiet
+      - name: Pull bundled third-party images
+        env:
+          VLS_S3_ACCESS_KEY: ci-config-only
+          VLS_S3_SECRET_KEY: ci-config-only-not-a-runtime-secret
+        run: |
+          docker compose --env-file deploy/release/.env.example -f deploy/release/compose.yaml pull --policy always mysql redis object-store webrtc-streamer
       - name: Validate public initialization SQL
         run: |
           python3 scripts/release/verify-release-sql.py --kind vls deploy/release/sql/init/10-oortcloud-workflowforms-vls.sql

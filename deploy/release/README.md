@@ -8,6 +8,7 @@ archive because it also contains the complete database initialization SQL.
 
 ```powershell
 Copy-Item .env.example .env
+# Edit .env: set your passwords and fresh-install S3 credentials.
 docker compose up -d
 ```
 
@@ -32,9 +33,23 @@ ports 9080 and 8081. For a multi-host deployment, set addresses reachable from
 the backend and frontend containers. WVP remains the owner of ZLMediaKit.
 WVP v1.0.12 scopes federated access to page grants verified by VLStream, restricts raw-address ONVIF and federated device operations, and gates video-square endpoints. Keep the WVP device directory authoritative. Assign vlstream:device:share:manage and vlstream:device:share:approve only to intended roles; WVP upgrades do not grant these permissions automatically.
 
-The default Compose file starts MySQL, Redis, MinIO, WebRTC-streamer, the
-backend, and the frontend. To use existing MySQL and Redis services, provide
-their connection variables and run:
+The default Compose file is for a **fresh installation**. It starts MySQL,
+Redis, SeaweedFS (S3), WebRTC-streamer, the backend and the frontend.
+Generate private `VLS_S3_ACCESS_KEY` and `VLS_S3_SECRET_KEY` values in `.env`
+before startup. SeaweedFS creates the `vlstream` bucket and publishes only
+the S3 port on host loopback.
+
+Configure the application's existing `minio-device-media` OSS profile
+with those credentials, bucket `vlstream`, region `us-east-1`, private
+access and internal endpoint `http://object-store:9000`. The old profile name
+is a compatibility key. For downloads or uploads from outside the container
+network, set the relevant `VLSTREAM_*_PUBLIC_ENDPOINT` variables to a reachable
+HTTPS S3 reverse proxy. Preserve the original Host, path and query, and do not
+publish storage administration ports. Configure the firmware OSS profile
+separately if that optional feature is used.
+
+To use existing MySQL, Redis and S3-compatible storage, supply their
+connection settings and retain or configure the application's OSS profile:
 
 ```powershell
 docker compose -f compose.external.yaml up -d
@@ -50,11 +65,16 @@ migration that has already run.
 Upgrading from VLStream Cloud v1.2.12 applies release migrations V077 through
 V087 in order.
 
-Update images in `.env`, then run:
+**Existing MinIO installations:** do not overwrite your Compose file with
+the fresh-install template or attach the old MinIO volume to SeaweedFS.
+Keep your original MinIO service, volume and OSS profile. Storage migration
+requires a separate backup and migration plan. To update only the VLS
+application images, set their tags in your original `.env` and run this
+using your original Compose file:
 
 ```powershell
-docker compose pull
-docker compose up -d
+docker compose pull backend frontend
+docker compose up -d --no-deps backend frontend
 ```
 
 Check status and logs with:

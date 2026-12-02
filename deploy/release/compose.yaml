@@ -41,18 +41,18 @@ services:
       timeout: 5s
       retries: 20
 
-  minio:
-    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+  object-store:
+    image: docker.io/chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d
     restart: unless-stopped
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-vlstream}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
-    command: server /data --console-address ":9001"
+      AWS_ACCESS_KEY_ID: ${VLS_S3_ACCESS_KEY:?Set VLS_S3_ACCESS_KEY for a fresh installation}
+      AWS_SECRET_ACCESS_KEY: ${VLS_S3_SECRET_KEY:?Set VLS_S3_SECRET_KEY for a fresh installation}
+      S3_BUCKET: vlstream
+    command: ["mini", "-dir=/data", "-s3.port=9000", "-admin.allowInsecureBind=false", "-webdav.allowInsecureBind=false"]
     ports:
-      - "${MINIO_API_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+      - "127.0.0.1:${VLS_S3_PORT:-9000}:9000"
     volumes:
-      - minio-data:/data
+      - seaweedfs-data:/data
 
   webrtc-streamer:
     image: ${WEBRTC_STREAMER_IMAGE:-mpromonet/webrtc-streamer:v0.8.16}
@@ -87,6 +87,9 @@ services:
       VLSTREAM_COMPUTE_ENCRYPTION_KEY_FILE: /app/data/security/compute-credential.key
       VLSTREAM_DEVICE_MEDIA_ALLOW_UNAUTHENTICATED: ${VLSTREAM_DEVICE_MEDIA_ALLOW_UNAUTHENTICATED:-true}
       VLSTREAM_DEVICE_MEDIA_OSS_CONFIG_KEY: ${VLSTREAM_DEVICE_MEDIA_OSS_CONFIG_KEY:-minio-device-media}
+      VLSTREAM_DEVICE_MEDIA_PUBLIC_ENDPOINT: ${VLSTREAM_DEVICE_MEDIA_PUBLIC_ENDPOINT:-}
+      VLSTREAM_ANNOTATION_MEDIA_PUBLIC_ENDPOINT: ${VLSTREAM_ANNOTATION_MEDIA_PUBLIC_ENDPOINT:-}
+      VLSTREAM_FIRMWARE_PUBLIC_ENDPOINT: ${VLSTREAM_FIRMWARE_PUBLIC_ENDPOINT:-}
       VLSTREAM_P6SPY_ENABLED: ${VLSTREAM_P6SPY_ENABLED:-false}
       VLSTREAM_MODEL_DISPATCH_MQTT_CLIENT_ID: ${VLSTREAM_MODEL_DISPATCH_MQTT_CLIENT_ID:-vls-model-dispatch-backend}
       SPRING_DATASOURCE_DYNAMIC_DATASOURCE_MASTER_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-oortcloud_workflowforms_vls}?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&tinyInt1isBit=false
@@ -174,7 +177,7 @@ services:
 volumes:
   mysql-data:
   redis-data:
-  minio-data:
+  seaweedfs-data:
   backend-data:
   backend-logs:
   tunnel-runtime-data:
