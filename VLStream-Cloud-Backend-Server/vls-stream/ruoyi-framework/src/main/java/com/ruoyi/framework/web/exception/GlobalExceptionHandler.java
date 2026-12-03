@@ -19,6 +19,7 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StreamUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.mybatis.spring.MyBatisSystemException;
+import org.redisson.client.RedisException;
 import org.springframework.context.support.DefaultMessageSourceResolvable;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.validation.BindException;
@@ -39,6 +40,22 @@ import javax.validation.ConstraintViolationException;
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    private static boolean cacheFailure(Throwable error) {
+        for (int depth = 0; error != null && depth < 16; depth++, error = error.getCause()) {
+            if (error instanceof RedisException) return true;
+            String message = error.getMessage();
+            if (message != null && (message.contains("Redis server response timeout")
+                || message.contains("Redis response timeout") || message.contains("org.redisson.client."))) return true;
+        }
+        return false;
+    }
+
+    private R<Void> cacheUnavailable(Exception failure) {
+        // The driver's exception can include the entire session key and command arguments.
+        log.warn("Redis request failed ({})", failure.getClass().getSimpleName());
+        return R.fail(HttpStatus.HTTP_UNAVAILABLE, "业务缓存暂时不可用，请稍后核对原记录。");
+    }
 
     /**
      *
@@ -111,6 +128,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(ServiceException.class)
     public R<Void> handleServiceException(ServiceException e, HttpServletRequest request) {
+        if (cacheFailure(e)) return cacheUnavailable(e);
         log.error(e.getMessage(), e);
         Integer code = e.getCode();
         return ObjectUtil.isNotNull(code) ? R.fail(code, e.getMessage()) : R.fail(e.getMessage());
@@ -121,6 +139,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(RuntimeException.class)
     public R<Void> handleRuntimeException(RuntimeException e, HttpServletRequest request) {
+        if (cacheFailure(e)) return cacheUnavailable(e);
         String requestURI = request.getRequestURI();
         log.error("请求地址'{}',发生未知异常.", requestURI, e);
         return R.fail(e.getMessage());
@@ -131,6 +150,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(Exception.class)
     public R<Void> handleException(Exception e, HttpServletRequest request) {
+        if (cacheFailure(e)) return cacheUnavailable(e);
         String requestURI = request.getRequestURI();
         log.error("请求地址'{}',发生系统异常.", requestURI, e);
         return R.fail(e.getMessage());

@@ -7,6 +7,7 @@
 
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
+import { redactCacheError } from './cacheErrorPresentation.mjs'
 import { currentLocale, translateUiMessage } from '@/i18n'
 import { logSafeRequestError } from '@/utils/safeRequestError.mjs'
 import { isMultiTenantMode } from '@/utils/platformSession'
@@ -123,7 +124,7 @@ export const isBladeAuthTokenRequest = (config) => {
 
 // SpringBlade msg field, interface message field.
 export const getResponseMessage = (data, fallback) => {
-  return data?.msg || data?.message || fallback
+  return redactCacheError(data?.msg || data?.message || fallback)
 }
 
 // Only authenticated requests to our configured APIs can invalidate the current application session.
