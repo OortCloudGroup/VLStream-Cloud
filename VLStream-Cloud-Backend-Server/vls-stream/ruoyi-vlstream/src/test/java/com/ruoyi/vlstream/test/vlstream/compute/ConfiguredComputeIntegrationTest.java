@@ -94,7 +94,7 @@ public class ConfiguredComputeIntegrationTest {
         IVlsContainerInstanceService containers=mock(IVlsContainerInstanceService.class);when(containers.saveTaskRecord(any())).thenAnswer(call->{ContainerInstance c=call.getArgument(0);c.setId(5L);jdbc.update("INSERT INTO vls_container_instance VALUES(5,'tenant-a',1,'queued',NULL,NULL)");return true;});
         training=new CloudTrainingService(jdbc,nodes,data,mock(TrainingPublicationService.class),trainings,containers,algorithms,json);
         ReflectionTestUtils.setField(training,"sharedQueue",shared);ReflectionTestUtils.setField(training,"publicAccess",mock(ComputePublicTaskAccess.class));
-        storage=mock(ModelArtifactObjectStore.class);ReflectionTestUtils.setField(training,"modelObjects",storage);
+        storage=CloudComputeContractTest.archiveStorage();ReflectionTestUtils.setField(training,"modelObjects",storage);
     }
     ComputeRequests.Start request(Long id){ComputeRequests.Start request=new ComputeRequests.Start();request.setNodeId(id);request.setDatasetId(3L);request.setModelSource("preset");request.setEpochs(1);return request;}
     CloudTrainingJob job(){return jdbc.queryForObject("SELECT * FROM vls_cloud_training_job",new BeanPropertyRowMapper<>(CloudTrainingJob.class));}
@@ -333,8 +333,10 @@ public class ConfiguredComputeIntegrationTest {
         jdbc.update("INSERT INTO vls_cloud_training_job(id,tenant_id,node_id,options_json,run_dir,public_owner_subject,job_state,container_record_id) VALUES('second-ticket','tenant-b',-173,?,?,?,'QUEUED',6)",secondOptions,
             "/data/work/vlstream-gpu/localhost/"+ModelArtifactObjectStore.hash("tenant-b").substring(0,16)+"/second-ticket",first.getPublicOwnerSubject());
         when(connection.execute(anyString(),anyInt())).thenReturn("VLS_SHARED={}");
+        when(connection.execute(contains("release"),anyInt())).thenReturn("VLS_SHARED={\"state\":\"DONE\"}");
         CloudTrainingWorker worker=new CloudTrainingWorker(jdbc,transactions,nodes,ssh,mock(CloudTrainingDatasetWriter.class),mock(DataManagementService.class),storage,mock(RemoteModelArtifactService.class),json);
         ReflectionTestUtils.setField(worker,"sharedQueue",shared);
+        ReflectionTestUtils.setField(worker,"workspaceCleanup",mock(SharedTrainingWorkspaceCleanup.class));
         ComputeSharedQueueProperties execution = new ComputeSharedQueueProperties();
         execution.setEnvironmentId("localhost");
         ReflectionTestUtils.setField(worker, "sharedQueueProperties", execution);

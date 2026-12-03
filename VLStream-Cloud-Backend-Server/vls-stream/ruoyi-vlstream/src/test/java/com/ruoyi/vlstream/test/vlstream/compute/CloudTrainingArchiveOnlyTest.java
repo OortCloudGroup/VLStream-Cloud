@@ -58,11 +58,13 @@ class CloudTrainingArchiveOnlyTest {
     @Test void completionRequiresReadyObjectsMatchingTheOriginalResultAfterUpload() {
         ModelArtifactObjectStore store=(ModelArtifactObjectStore)ReflectionTestUtils.getField(worker,"objects");
         String sha=ModelArtifactObjectStore.hash("original");
-        assertDoesNotThrow(()->ReflectionTestUtils.invokeMethod(worker,"requireOriginalStoredArtifact","path",sha,4L,false));
-        assertThrows(Exception.class,()->ReflectionTestUtils.invokeMethod(worker,"requireOriginalStoredArtifact","path",sha,4L,true));
+        assertDoesNotThrow(()->ReflectionTestUtils.invokeMethod(worker,"requireOriginalStoredArtifact","path",sha,4L,false,null));
+        assertThrows(Exception.class,()->ReflectionTestUtils.invokeMethod(worker,"requireOriginalStoredArtifact","path",sha,4L,true,null));
         when(store.find("path")).thenReturn(new ModelArtifactObjectStore.StoredArtifact("fixture","key","best.pt",4L,ModelArtifactObjectStore.hash("different")));
-        assertThrows(Exception.class,()->ReflectionTestUtils.invokeMethod(worker,"requireOriginalStoredArtifact","path",sha,4L,true));
+        assertThrows(Exception.class,()->ReflectionTestUtils.invokeMethod(worker,"requireOriginalStoredArtifact","path",sha,4L,true,null));
         when(store.find("path")).thenReturn(new ModelArtifactObjectStore.StoredArtifact("fixture","key","best.pt",4L,sha));
-        assertDoesNotThrow(()->ReflectionTestUtils.invokeMethod(worker,"requireOriginalStoredArtifact","path",sha,4L,true));
+        assertDoesNotThrow(()->ReflectionTestUtils.invokeMethod(worker,"requireOriginalStoredArtifact","path",sha,4L,true,null));
+        assertThrows(Exception.class,()->ReflectionTestUtils.invokeMethod(worker,"requireOriginalStoredArtifact","path",sha,4L,false,
+            new com.ruoyi.oss.factory.OssFactory.StorageTarget("other", "models", sha)));
     }
 }

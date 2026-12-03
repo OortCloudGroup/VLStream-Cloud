@@ -1,5 +1,6 @@
 package com.ruoyi.vlstream.test.vlstream.compute;
 
+import com.ruoyi.oss.factory.OssFactory.StorageTarget;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.common.exception.ServiceException;
@@ -243,6 +244,7 @@ public class CloudTrainingWorker {
                 if (!job.isAnnotation()) datasets.upload(job, data.readSnapshot(job.getSnapshotJson()), connection);
                 Map<String, Object> config = json.readValue(job.getOptionsJson(), new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() { });
                 config.remove("executionUserId");
+                config.remove("archiveStorage");
                 if (predictionImages != null) config.put("images", predictionImages);
                 config.put("annotationType", job.getAnnotationType()); config.put("datasetId", String.valueOf(job.getDatasetId()));
                 config.put("workDir", node.getWorkDir()); config.put("gpuIndex", company ? json.readTree(job.getOptionsJson()).path("sharedQueue").path("gpuIndex").asInt(-1) : node.getGpuIndex());
@@ -349,28 +351,47 @@ public class CloudTrainingWorker {
         String sha = result.path("sha256").asText(); long size = result.path("size").asLong();
         if (!sha.matches("[a-f0-9]{64}") || size < 1) throw new IOException("实例产物缺少校验信息");
         String yaml = new TrainingDatasetLayout(job.getAnnotationType(), data.readSnapshot(job.getSnapshotJson()).getLabels()).yaml(job.getRunDir() + "/dataset");
-        boolean verifyOriginal = shared || job.isAnnotation() || paidArchives != null && paidArchives.hasCheckpoint(job);
-        if (verifyOriginal) {
-            requireOriginalStoredArtifact(job.modelKey(),sha,size,false);
-            requireOriginalStoredArtifact(ModelClassFileService.storagePath(job.modelKey()),ModelArtifactObjectStore.hash(yaml),yaml.getBytes(StandardCharsets.UTF_8).length,false);
+        String classPath = ModelClassFileService.storagePath(job.modelKey());
+        byte[] classBytes = yaml.getBytes(StandardCharsets.UTF_8);
+        String classSha = ModelArtifactObjectStore.hash(yaml);
+        JsonNode options = job.getOptionsJson() == null ? null : json.readTree(job.getOptionsJson());
+        StorageTarget target = null;
+        if (options != null && options.has("archiveStorage")) {
+            if (!options.get("archiveStorage").isObject()) throw new IOException("归档存储目标无效");
+            target = json.treeToValue(options.get("archiveStorage"), StorageTarget.class);
         }
-        if (!objects.archive(ModelClassFileService.storagePath(job.modelKey()), "data.yaml", target -> Files.write(target, yaml.getBytes(StandardCharsets.UTF_8)))) throw new IOException("类别归档等待重试");
-        if (!objects.archive(job.modelKey(), "best.pt", target -> {
-            connection.download(job.getRunDir() + "/output/weights/best.pt", target);
-            if (Files.size(target) != size || !digest(target).equals(sha)) throw new IOException("PT 从实例取回后校验不一致");
+        boolean verifyOriginal = target != null || shared || job.isAnnotation() || paidArchives != null && paidArchives.hasCheckpoint(job);
+        if (verifyOriginal) {
+            requireOriginalStoredArtifact(job.modelKey(),sha,size,false,target);
+            requireOriginalStoredArtifact(classPath, classSha, classBytes.length, false, target);
+        }
+        if (!archiveOutput(classPath, "data.yaml", target, file -> Files.write(file, classBytes))) throw new IOException("类别归档等待重试");
+        if (!archiveOutput(job.modelKey(), "best.pt", target, file -> {
+            connection.download(job.getRunDir() + "/output/weights/best.pt", file);
+            if (Files.size(file) != size || !digest(file).equals(sha)) throw new IOException("PT 从实例取回后校验不一致");
         })) throw new IOException("PT 归档等待重试");
         // archive() may observe a concurrent READY row after the preflight. Completion must
         // still match this original result and classes, including that short-circuit path.
         if (verifyOriginal) {
-            requireOriginalStoredArtifact(job.modelKey(),sha,size,true);
-            requireOriginalStoredArtifact(ModelClassFileService.storagePath(job.modelKey()),ModelArtifactObjectStore.hash(yaml),yaml.getBytes(StandardCharsets.UTF_8).length,true);
+            requireOriginalStoredArtifact(job.modelKey(),sha,size,true,target);
+            requireOriginalStoredArtifact(classPath, classSha, classBytes.length, true, target);
         }
         return yaml;
     }
 
-    private void requireOriginalStoredArtifact(String path,String sha,long size,boolean requireReady) throws IOException {
-        ModelArtifactObjectStore.StoredArtifact stored=objects.find(path);
-        if(requireReady&&stored==null||stored!=null&&(!sha.equals(stored.getSha256())||size!=stored.getFileSize()))
+    private boolean archiveOutput(String path, String fileName, StorageTarget target, ModelArtifactObjectStore.Source source) throws IOException {
+        return target == null ? objects.archive(path, fileName, source) : objects.archive(path, fileName, target, source);
+    }
+
+    private void requireOriginalStoredArtifact(String path, String sha, long size, boolean requireReady, StorageTarget target) throws IOException {
+        ModelArtifactObjectStore.StoredArtifact stored = objects.find(path);
+        if (stored == null) {
+            if (requireReady) throw new IOException("原任务的产物尚未归档");
+            return;
+        }
+        if (target != null && !target.getConfigKey().equals(stored.getConfigKey()))
+            throw new IOException("已登记的归档对象与本轮冻结的存储配置不符");
+        if (!sha.equals(stored.getSha256()) || size != stored.getFileSize())
             throw new IOException("原任务已归档对象与冻结的产物证明不一致");
     }
 

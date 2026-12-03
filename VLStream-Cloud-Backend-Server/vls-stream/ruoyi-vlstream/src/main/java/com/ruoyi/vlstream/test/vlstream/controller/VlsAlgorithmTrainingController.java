@@ -300,7 +300,9 @@ public class VlsAlgorithmTrainingController extends BladeController {
 
 		int result = vlsAlgorithmTrainingService.insertAlgorithmTraining(training);
 		if (result > 0) {
-			return R.success("创建成功");
+			R<String> receipt = R.success("创建成功");
+			receipt.setData(training.getId().toString());
+			return receipt;
 		} else {
 			return R.fail("创建失败");
 		}
@@ -789,7 +791,7 @@ public class VlsAlgorithmTrainingController extends BladeController {
 	 * trainingtask
 	 */
 	@SaCheckPermission("vls:menu:algorithm-training")
-	@PostMapping("/{id}/stop")
+	@PostMapping(value = "/{id}/stop", params = "!executionId")
 	@Operation(summary = "停止训练任务", description = "停止指定的训练任务")
 	public R<String> stopTraining(@Parameter(description = "训练任务ID", example = "1") @PathVariable @NotNull Long id) {
 
@@ -813,6 +815,16 @@ public class VlsAlgorithmTrainingController extends BladeController {
 			return R.success("训练任务已停止");
 		}
 		return R.fail("训练任务停止失败");
+	}
+
+	@SaCheckPermission("vls:menu:algorithm-training")
+	@PostMapping(value = "/{id}/stop", params = "executionId")
+	public R<String> stopExecution(@PathVariable Long id, @RequestParam String executionId) {
+		AlgorithmTraining training = vlsAlgorithmTrainingService.selectAlgorithmTrainingById(id);
+		if (training == null || !com.ruoyi.vlstream.test.vlstream.compute.CloudTrainingService.isCloud(training))
+			return R.fail("原云训练轮次已变化，请重新核对");
+		cloudTrainingService.stop(training, executionId);
+		return R.data("stop_requested");
 	}
 
 	/**

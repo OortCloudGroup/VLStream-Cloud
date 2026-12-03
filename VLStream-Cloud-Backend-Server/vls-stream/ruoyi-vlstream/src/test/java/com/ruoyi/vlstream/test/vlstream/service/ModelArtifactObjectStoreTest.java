@@ -3,6 +3,7 @@ package com.ruoyi.vlstream.test.vlstream.service;
 import com.amazonaws.services.s3.model.ObjectMetadata;
 import com.ruoyi.common.helper.TenantContextHolder;
 import com.ruoyi.oss.core.OssClient;
+import com.ruoyi.oss.factory.OssFactory.StorageTarget;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -68,6 +69,46 @@ class ModelArtifactObjectStoreTest {
     @Test void readyArtifactNeverReadsRemoteAgain() throws Exception {
         doReturn(new ModelArtifactObjectStore.StoredArtifact("minio", "key", "best.pt", 3, "hash")).when(store).find("tenant-a", "/run/best.pt");
         assertTrue(store.archive("/run/best.pt", "best.pt", local -> { throw new IOException("SSH offline"); }));
+        verifyNoInteractions(client, jdbc);
+    }
+
+    @Test void pinnedWritesAndReusesVerifiedBytesOnlyInTheOriginalStore() throws Exception {
+        String location = "endpoint-a|Y|models";
+        StorageTarget target = new StorageTarget("submitter", "models", ModelArtifactObjectStore.hash(location));
+        OssClient pinned = mock(OssClient.class);
+        doReturn(pinned).when(store).archiveClient(target);
+        when(pinned.getConfigKey()).thenReturn("submitter");
+        byte[] bytes = {1, 2, 3};
+        String sha = ModelArtifactObjectStore.digest(new ByteArrayInputStream(bytes));
+        String source = "/run/best.pt";
+        String key = "models/" + ModelArtifactObjectStore.hash("tenant-a") + "/" + ModelArtifactObjectStore.hash(source) + "/" + sha + "/best.pt";
+        ObjectMetadata metadata = new ObjectMetadata();
+        metadata.setContentLength(bytes.length);
+        when(pinned.getObjectMetadata(key)).thenReturn(metadata);
+        when(pinned.getObjectContent(key)).thenAnswer(call -> new ByteArrayInputStream(bytes));
+        assertTrue(store.archive(source, "best.pt", target, file -> Files.write(file, bytes)));
+        verify(pinned).uploadFile(any(), eq(key), eq("application/octet-stream"));
+        doReturn(new ModelArtifactObjectStore.StoredArtifact("submitter", key, "best.pt", 3, sha))
+            .when(store).find("tenant-a", source);
+        assertTrue(store.archive(source, "best.pt", target, file -> fail("READY should reuse original storage bytes")));
+        when(pinned.getObjectContent(key)).thenReturn(new ByteArrayInputStream(new byte[]{3, 2, 1}));
+        assertThrows(IOException.class, () -> store.archive(source, "best.pt", target, file -> fail("unexpected overwrite")));
+        verify(pinned, times(1)).uploadFile(any(), eq(key), anyString());
+        verifyNoInteractions(client);
+        assertThrows(RuntimeException.class, () -> target.require("models", "another-endpoint|Y|models"));
+        assertThrows(RuntimeException.class, () -> target.require("another-bucket", location));
+    }
+
+    @Test void pinnedReadyFromAnotherStoreOrLogicalObjectNeverOverwritesIt() {
+        String path = "/run/best.pt";
+        String sha = ModelArtifactObjectStore.hash("data");
+        StorageTarget target = new StorageTarget("submitter", "models", ModelArtifactObjectStore.hash("endpoint|Y|models"));
+        for (String config : new String[]{"worker-default", "submitter"}) {
+            doReturn(new ModelArtifactObjectStore.StoredArtifact(config, "models/other-tenant/object", "best.pt", 4, sha))
+                .when(store).find("tenant-a", path);
+            assertThrows(IOException.class, () -> store.archive(path, "best.pt", target, file -> fail("unexpected overwrite")));
+        }
+        verify(store, never()).archiveClient(any());
         verifyNoInteractions(client, jdbc);
     }
 

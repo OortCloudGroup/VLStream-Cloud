@@ -742,6 +742,7 @@ public class RemoteTrainingService {
 	 */
 	@Data
 	public static class StartResult {
+		private String executionId;
 		private String logPath;
 		private String command;
 		private String pid;
@@ -771,6 +772,9 @@ public class RemoteTrainingService {
 	@Data
 	public static class TrainingProgress {
 		private Long taskId;
+		private String executionId;
+		private String executionState;
+		private Boolean cancelRequested;
 		private Integer currentEpoch;
 		private Integer totalEpochs;
 		private Integer percentage;

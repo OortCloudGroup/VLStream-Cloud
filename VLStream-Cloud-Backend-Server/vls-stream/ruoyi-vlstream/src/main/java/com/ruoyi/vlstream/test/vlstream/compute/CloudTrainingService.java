@@ -2,6 +2,7 @@ package com.ruoyi.vlstream.test.vlstream.compute;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ruoyi.oss.factory.OssFactory.StorageTarget;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.test.vlstream.data.*;
 import com.ruoyi.vlstream.test.vlstream.mapper.VlsAlgorithmMapper;
@@ -29,6 +30,8 @@ public class CloudTrainingService {
     private SharedAlgorithmCatalog sharedAlgorithms;
     @javax.annotation.Resource
     private ModelArtifactObjectStore modelObjects;
+    @javax.annotation.Resource
+    private TrainingDatasetArtifactService datasetArtifacts;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ComputeSharedQueueService sharedQueue;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -42,6 +45,10 @@ public class CloudTrainingService {
     public RemoteTrainingService.StartResult start(Long trainingId, ComputeRequests.Start request) {
         String tenant = ComputeNodeService.tenant();
         data.lockDatasetForTask(request.getDatasetId());
+        if (request.getExpectedExecutionId() != null) {
+            access().trainingFromHttp(trainingId);
+            verifyPreviewedRun(tenant, trainingId, request.getExpectedExecutionId());
+        }
         publication.lockForStart(trainingId);
         // Serialize edits/removal with queue creation, including jobs not yet picked up.
         nodes.lockServer(request.getNodeId());
@@ -68,11 +75,8 @@ public class CloudTrainingService {
         String baseModel = resolveBaseModel(request.getModelSource(), algorithm.getPtModelFilePath(), type.getModelTask());
         if(companyShared)baseModel=sharedQueue.verifyBaseModel(baseModel,type.getCode(),taskOwner);
         else if(nodes.officialConfigured(node))baseModel=nodes.officialBaseModel(baseModel,type.getCode(),taskOwner);
-        DatasetSnapshot snapshot = data.snapshot(request.getDatasetId());
-        CloudTrainingDatasetWriter.members(snapshot);
-        DataRequests.Version versionRequest = new DataRequests.Version();
-        versionRequest.setName("线上训练快照"); versionRequest.setDescription("线上算力 SSH 训练固定输入");
-        DatasetVersion version = data.saveVersion(request.getDatasetId(), versionRequest);
+        StorageTarget archiveStorage = Objects.requireNonNull(modelObjects.defaultArchiveTarget(), "缺少模型归档存储目标");
+        DatasetVersion version = trainingVersion(request, dataset);
         TrainingOptions options = new TrainingOptions(request.getEpochs(), request.getBatchSize(), request.getImgSize(), request.getExtraParams());
         String jobId = UUID.randomUUID().toString();
         String runDir = node.getWorkDir() + "/" + ModelArtifactObjectStore.hash(tenant).substring(0, 16) + "/" + jobId;
@@ -84,16 +88,15 @@ public class CloudTrainingService {
         instance.setGpuIndex(node.getGpuIndex()); instance.setGpuLimit("GPU " + node.getGpuIndex());
         instance.setLogsPath(runDir + "/training.log"); instance.setQueueTime(new Date()); instance.setRestartCount(0);
         if (!containers.saveTaskRecord(instance)) throw new ServiceException("保存线上训练队列失败");
-        String durableOptions=options.toJson();
-        if(companyShared)try {
-            Map<String,Object> configured=json.readValue(durableOptions,new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){});
-            configured.put("sharedQueue",sharedQueue.configuration(node,jobId,taskOwner));durableOptions=json.writeValueAsString(configured);
-            if(node.isConfigurationManaged()) { configured.put("configuredResource",nodes.configurationSnapshot(node));durableOptions=json.writeValueAsString(configured); }
-        } catch(java.io.IOException error){throw new ServiceException("共享GPU任务快照保存失败");}
-        if(node.isConfigurationManaged()&&!companyShared)try {
-            Map<String,Object> configured=json.readValue(durableOptions,new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){});
-            configured.put("configuredResource",nodes.configurationSnapshot(node));durableOptions=json.writeValueAsString(configured);
-        } catch(java.io.IOException error){throw new ServiceException("官方算力执行目标快照保存失败");}
+        String durableOptions;
+        try {
+            Map<String,Object> configured = json.readValue(options.toJson(), new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>() {});
+            configured.put("archiveStorage", archiveStorage);
+            if (request.getDatasetArtifactRef() != null) configured.put("datasetArtifactRef", request.getDatasetArtifactRef());
+            if (companyShared) configured.put("sharedQueue", sharedQueue.configuration(node, jobId, taskOwner));
+            if (node.isConfigurationManaged()) configured.put("configuredResource", nodes.configurationSnapshot(node));
+            durableOptions = json.writeValueAsString(configured);
+        } catch (java.io.IOException error) { throw new ServiceException("训练执行快照保存失败"); }
         jdbc.update("INSERT INTO vls_cloud_training_job(id,tenant_id,training_id,node_id,container_record_id,dataset_id,version_id,annotation_type,snapshot_json,base_model,options_json,run_dir,public_instance_key,public_claim_id,public_owner_subject) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             jobId, tenant, trainingId, node.getId(), instance.getId(), request.getDatasetId(), version.getId(), type.getCode(), version.getSnapshotJson(), baseModel, durableOptions, runDir,
             claim==null?null:claim.getInstanceKey(),claim==null?null:claim.getClaimId(),taskOwner);
@@ -103,14 +106,49 @@ public class CloudTrainingService {
             config.put("cloudJobId", jobId); config.put("computeNodeId", String.valueOf(node.getId()));
             config.put("computeNodeName", node.getName()); config.put("trainType", type.getModelTask());
             config.put("annotationType", type.getCode());
+            if (request.getDatasetArtifactRef() != null) config.put("datasetArtifactRef", request.getDatasetArtifactRef());
             config.put("modelSource", baseModel.startsWith("@preset/") ? "preset" : "algorithm");
             jdbc.update("UPDATE vls_algorithm_training SET dataset_id=?,train_status='pending',progress=0,epoch_total=?,epoch_current=0,config_params=?,log_path=?,error_message=NULL,onnx_conversion_status='not_required',om_conversion_status='not_required',update_time=NOW() WHERE tenant_id=? AND id=?",
                 request.getDatasetId(), options.getEpochs(), json.writeValueAsString(config), instance.getLogsPath(), tenant, trainingId);
         } catch (java.io.IOException e) { throw new ServiceException("保存线上训练配置失败"); }
         RemoteTrainingService.StartResult result = new RemoteTrainingService.StartResult();
+        result.setExecutionId(jobId);
         result.setLogPath(instance.getLogsPath()); result.setTrainType(type.getModelTask());
         result.setMessage("已进入所选算力实例队列，正在准备数据");
         return result;
+    }
+
+    void verifyPreviewedRun(String tenant, Long trainingId, String expected) {
+        Map<String,Object> task = jdbc.queryForMap("SELECT config_params,model_output_path,train_status FROM vls_algorithm_training WHERE tenant_id=? AND id=? AND is_deleted=0 FOR UPDATE", tenant, trainingId);
+        String config = Objects.toString(task.get("config_params"), "");
+        try {
+            JsonNode options = config.trim().isEmpty() ? json.createObjectNode() : json.readTree(config);
+            if (options == null || !options.isObject()) throw new ServiceException("原训练轮次配置无法核对");
+            if (!expected.equals(options.path("cloudJobId").asText(""))) throw new ServiceException("原训练轮次已变化，请重新核对");
+        } catch (java.io.IOException e) { throw new ServiceException("原训练轮次配置无法核对"); }
+        String path = Objects.toString(task.get("model_output_path"), "");
+        if ("completed".equals(task.get("train_status")) && !path.trim().isEmpty() &&
+            jdbc.queryForList("SELECT id FROM vls_algorithm_model WHERE tenant_id=? AND training_id=? AND BINARY model_path=BINARY ? AND is_deleted=0 LIMIT 1 FOR UPDATE",
+                tenant, trainingId, path).isEmpty()) {
+            throw new ServiceException("上一轮训练产物尚未保存为模型，请先保存该轮模型，再重新训练");
+        }
+    }
+
+    DatasetVersion trainingVersion(ComputeRequests.Start request, AlgorithmAnnotation dataset) {
+        Long projectId = request.getDatasetId();
+        String reference = request.getDatasetArtifactRef();
+        if (reference != null) {
+            if (!reference.equals(dataset.getDatasetPath())) throw new ServiceException("已确认的训练包引用已变化，请重新选择数据集");
+            TrainingDatasetArtifact artifact = datasetArtifacts.require(projectId, reference);
+            if (!Objects.equals(dataset.getAnnotationType(), artifact.getAnnotationType())) throw new ServiceException("训练包类型与原数据集不符");
+            DatasetVersion fixed = data.version(projectId, artifact.getVersionId());
+            CloudTrainingDatasetWriter.members(data.readSnapshot(fixed.getSnapshotJson()));
+            return fixed;
+        }
+        CloudTrainingDatasetWriter.members(data.snapshot(projectId));
+        DataRequests.Version versionRequest = new DataRequests.Version();
+        versionRequest.setName("线上训练快照"); versionRequest.setDescription("线上算力 SSH 训练固定输入");
+        return data.saveVersion(projectId, versionRequest);
     }
 
     String resolveBaseModel(String source, String configured, String task) {
@@ -170,7 +208,11 @@ public class CloudTrainingService {
         }
     }
     public void stop(AlgorithmTraining training) {
+        stop(training, null);
+    }
+    public void stop(AlgorithmTraining training, String expectedExecutionId) {
         CloudTrainingJob job = current(training);
+        if (expectedExecutionId != null && !expectedExecutionId.equals(job.getId())) throw new ServiceException("原训练轮次已变化，请重新核对");
         jdbc.update("UPDATE vls_cloud_training_job SET cancel_requested=1,message='停止请求已记录，等待实例确认',update_time=NOW() WHERE BINARY tenant_id=BINARY ? AND BINARY id=BINARY ? AND job_state NOT IN ('COMPLETED','FAILED','CANCELLED')", ComputeNodeService.tenant(), job.getId());
     }
     public void assertInactive(AlgorithmTraining training) {
@@ -201,6 +243,7 @@ public class CloudTrainingService {
         CloudTrainingJob job = current(training);
         RemoteTrainingService.TrainingProgress result = new RemoteTrainingService.TrainingProgress();
         result.setTaskId(training.getId()); result.setTotalEpochs(training.getEpochTotal()); result.setCurrentEpoch(job.getEpochCurrent());
+        result.setExecutionId(job.getId()); result.setExecutionState(job.getJobState()); result.setCancelRequested(job.isCancelRequested());
         result.setPercentage(job.getProgress()); result.setStatus(training.getTrainStatus().getCode());
         result.setCompleted("COMPLETED".equals(job.getJobState())); result.setFailed("FAILED".equals(job.getJobState()));
         result.setMessage(job.getMessage() == null ? "等待所选实例调度" : job.getMessage());

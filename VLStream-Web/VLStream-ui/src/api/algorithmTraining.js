@@ -6,6 +6,7 @@
  */
 
 import { currentIdentityRequest, computePathPart } from '@/utils/computeIdentityRequest'
+import { modelArtifactResponse } from '@/utils/modelArtifactIntegrity.mjs'
 
 // Query trainingtask
 export function getTrainingPage(params) {
@@ -68,10 +69,11 @@ export function startTrainingWithParams(id, params) {
 }
 
 // trainingtask
-export function stopTraining(id) {
+export function stopTraining(id, executionId) {
   return currentIdentityRequest({
     url: '/vlsAlgorithmTraining/' + computePathPart(id) + '/stop',
-    method: 'post'
+    method: 'post',
+    params: executionId ? { executionId } : undefined
   })
 }
 
@@ -145,4 +147,10 @@ export const retryTrainingPublication = id => currentIdentityRequest({
 export const downloadTrainingModel = (id, type) => currentIdentityRequest({
   url: `/vlsAlgorithmTraining/${computePathPart(id)}/download-model`, method: 'get',
   params: { type }, responseType: 'blob'
+})
+
+export const readTrainingArtifact = (id, type, signal) => currentIdentityRequest({
+  url: `/vlsAlgorithmTraining/${computePathPart(id)}/download-model`, method: 'get',
+  params: {type}, responseType: 'blob', signal,
+  transformResponse: [modelArtifactResponse]
 })

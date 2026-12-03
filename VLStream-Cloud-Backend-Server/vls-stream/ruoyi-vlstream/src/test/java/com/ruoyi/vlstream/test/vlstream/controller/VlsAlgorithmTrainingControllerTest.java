@@ -54,6 +54,23 @@ import static org.mockito.Mockito.when;
 
 @Tag("dev")
 class VlsAlgorithmTrainingControllerTest {
+    @Test
+    void creationReturnsTheGeneratedTaskIdAsAnExactString() throws Exception {
+        VlsAlgorithmTrainingController controller = new VlsAlgorithmTrainingController();
+        IVlsAlgorithmTrainingService service = mock(IVlsAlgorithmTrainingService.class);
+        setField(controller, "vlsAlgorithmTrainingService", service);
+        AlgorithmTraining task = new AlgorithmTraining();
+        when(service.insertAlgorithmTraining(task)).thenAnswer(call -> {
+            task.setId(1950000000000000002L);
+            return 1;
+        });
+
+        R<String> receipt = controller.createTraining(task);
+
+        assertEquals("1950000000000000002", receipt.getData());
+        assertEquals("创建成功", receipt.getMsg());
+    }
+
 	@Test
 	void deletingDatasetRejectsStartWithoutChangingHistoricalTask() throws Exception {
 		VlsAlgorithmTrainingController controller = new VlsAlgorithmTrainingController();

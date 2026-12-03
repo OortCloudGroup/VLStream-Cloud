@@ -1,6 +1,8 @@
 package com.ruoyi.vlstream.test.vlstream.compute;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ruoyi.oss.factory.OssFactory.StorageTarget;
+import com.ruoyi.vlstream.test.vlstream.service.ModelArtifactObjectStore;
 import com.ruoyi.vlstream.test.vlstream.data.DatasetSnapshot;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.*;
 import org.junit.jupiter.api.Tag;
@@ -10,6 +12,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Tag("dev")
 class CloudComputeContractTest {
+    static ModelArtifactObjectStore archiveStorage() {
+        ModelArtifactObjectStore store = org.mockito.Mockito.mock(ModelArtifactObjectStore.class);
+        org.mockito.Mockito.when(store.defaultArchiveTarget()).thenReturn(new StorageTarget(
+            "fixture-archive", "models", ModelArtifactObjectStore.hash("fixture|N|models")));
+        return store;
+    }
     @Test void missingCloudArtifactCannotFallBackToTheDefaultSshHost() {
         com.ruoyi.vlstream.test.vlstream.service.RemoteModelArtifactService service = new com.ruoyi.vlstream.test.vlstream.service.RemoteModelArtifactService();
         com.ruoyi.vlstream.test.vlstream.service.SSHService ssh = org.mockito.Mockito.mock(com.ruoyi.vlstream.test.vlstream.service.SSHService.class);

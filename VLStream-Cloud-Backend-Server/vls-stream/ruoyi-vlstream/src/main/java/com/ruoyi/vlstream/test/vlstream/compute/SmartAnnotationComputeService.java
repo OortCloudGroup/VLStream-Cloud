@@ -2,6 +2,7 @@ package com.ruoyi.vlstream.test.vlstream.compute;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ruoyi.oss.factory.OssFactory.StorageTarget;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.helper.LoginHelper;
 import com.ruoyi.vlstream.test.vlstream.data.*;
@@ -37,6 +38,7 @@ public class SmartAnnotationComputeService {
         else if (nodes.officialConfigured(node)) model = nodes.officialBaseModel(model, task.getAnnotationType(), owner);
         if (!model.startsWith("@preset/") && objects.find(model) == null)
             throw new ServiceException("模型尚未归档到当前租户对象存储，请选择系统基础模型或已归档模型");
+        StorageTarget archiveStorage = Objects.requireNonNull(objects.defaultArchiveTarget(), "缺少模型归档存储目标");
         String id = UUID.randomUUID().toString();
         String root = node.getWorkDir() + "/" + ModelArtifactObjectStore.hash(task.getTenantId()).substring(0,16) + "/" + id;
         ContainerInstance container = new ContainerInstance();
@@ -53,6 +55,7 @@ public class SmartAnnotationComputeService {
         options.put("workload", "smart_annotation"); options.put("mode", task.getMode()); options.put("epochs", task.getEpochs());
         options.put("confidence", task.getConfidence()); options.put("workers", 0);
         options.put("autoConfirm", true);
+        options.put("archiveStorage", archiveStorage);
         if (company) options.put("sharedQueue", shared.configuration(node,id,owner));
         if (node.isConfigurationManaged()) options.put("configuredResource", nodes.configurationSnapshot(node));
         try {

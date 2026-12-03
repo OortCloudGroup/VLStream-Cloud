@@ -105,14 +105,12 @@ class LegacyStopNoCloudOwnerTest {
             ()->assertThrows(ServiceException.class,()->controller.update(input)),
             ()->assertEquals("RUNNING",process.get()),()->verify(records,never()).updateById(any(ContainerInstance.class)));
     }
-    @Test void foreignRunningSmartAnnotationCannotBeCancelled() throws Exception {
-        SmartAnnotationTask foreign=new SmartAnnotationTask();foreign.setId(30L);foreign.setDatasetId(40L);foreign.setTenantId("000000");foreign.setTaskState("RUNNING");creator(foreign,"101");
-        DataManagementService data=mock(DataManagementService.class);when(data.tenant()).thenReturn("000000");when(data.project(40L)).thenReturn(new AlgorithmAnnotation());
-        SmartAnnotationTaskMapper tasks=mock(SmartAnnotationTaskMapper.class);when(tasks.selectOne(any())).thenReturn(foreign);
-        SmartAnnotationService service=new SmartAnnotationService(data,tasks,mock(SmartAnnotationRoundMapper.class),mock(SmartAnnotationCandidateMapper.class),mock(VlsAlgorithmModelMapper.class),mock(VlsAlgorithmMapper.class),mock(VlsAnnotationInstanceMapper.class),mock(IVlsAnnotationInstanceService.class),mock(GpuTrainingSchedulerService.class),mock(DataMediaStorage.class),new ObjectMapper());
-        assertAll("A must not cancel B running smart annotation",
-            ()->assertThrows(ServiceException.class,()->service.cancel(30L)),
-            ()->assertEquals("RUNNING",foreign.getTaskState()),()->verify(tasks,never()).updateById(any(SmartAnnotationTask.class)));
+    @Test void anonymousSmartAnnotationCancellationRequiresMenuPermission() throws Exception {
+        Method cancel = VlsSmartAnnotationController.class.getMethod("cancel", Long.class);
+        assertArrayEquals(new String[]{"vls:menu:smart-annotation"}, VlsSmartAnnotationController.class
+            .getAnnotation(cn.dev33.satoken.annotation.SaCheckPermission.class).value());
+        assertThrows(cn.dev33.satoken.exception.NotLoginException.class,
+            () -> cn.dev33.satoken.strategy.SaStrategy.me.checkMethodAnnotation.accept(cancel));
     }
     @Test void knownCreatorMayReadButUnprovenLegacyProcessCannotBeStopped() {
         actor("101","000000");
@@ -160,33 +158,62 @@ class LegacyStopNoCloudOwnerTest {
         containerOwner.put("tenant_id","000000");trainingOwner.put("create_user",102L);assertThrows(ServiceException.class,()->access.container(20L));
     }
     private SmartAnnotationService annotation(SmartAnnotationTask task,DataManagementService data,SmartAnnotationTaskMapper tasks) {
-        when(data.tenant()).thenReturn("000000");when(data.project(40L)).thenReturn(new AlgorithmAnnotation());when(tasks.selectOne(any())).thenReturn(task);
+        AlgorithmAnnotation project = new AlgorithmAnnotation();
+        project.setId(40L);
+        project.setTenantId("000000");
+        project.setAnnotationType("object_detection");
+        when(data.tenant()).thenCallRealMethod();
+        when(data.project(40L)).thenReturn(project);
+        when(tasks.selectOne(any())).thenReturn(task);
         return new SmartAnnotationService(data,tasks,mock(SmartAnnotationRoundMapper.class),mock(SmartAnnotationCandidateMapper.class),mock(VlsAlgorithmModelMapper.class),mock(VlsAlgorithmMapper.class),mock(VlsAnnotationInstanceMapper.class),mock(IVlsAnnotationInstanceService.class),mock(GpuTrainingSchedulerService.class),mock(DataMediaStorage.class),new ObjectMapper());
     }
     private SmartAnnotationTask annotationTask(String owner) throws Exception {
         SmartAnnotationTask task=new SmartAnnotationTask();task.setId(30L);task.setDatasetId(40L);task.setTenantId("000000");task.setTaskState("RUNNING");creator(task,owner);return task;
     }
-    @Test void knownCreatorMayCancelOwnRunningSmartAnnotation() throws Exception {
-        actor("101","000000");SmartAnnotationTask task=annotationTask("101");DataManagementService data=mock(DataManagementService.class);SmartAnnotationTaskMapper tasks=mock(SmartAnnotationTaskMapper.class);
-        SmartAnnotationService service=annotation(task,data,tasks);service.cancel(30L);assertEquals("CANCEL_REQUESTED",task.getTaskState());verify(tasks).updateById(task);verify(data).lockDatasetForTask(40L);
+    @Test void sameTenantColleagueMayCancelRunningSmartAnnotation() throws Exception {
+        actor("102", "000000");
+        SmartAnnotationTask task = annotationTask("101");
+        DataManagementService data = mock(DataManagementService.class);
+        SmartAnnotationTaskMapper tasks = mock(SmartAnnotationTaskMapper.class);
+        annotation(task, data, tasks).cancel(30L);
+        assertEquals("CANCEL_REQUESTED", task.getTaskState());
+        assertEquals("101", String.valueOf(task.getCreateUser()));
+        verify(tasks).updateById(task);
+        verify(data).lockDatasetForTask(40L);
     }
-    @Test void smartAnnotationRejectsMissingOwnerIdentityTenantAndAdminWithoutWrites() throws Exception {
-        SmartAnnotationTask task=annotationTask("101");DataManagementService data=mock(DataManagementService.class);SmartAnnotationTaskMapper tasks=mock(SmartAnnotationTaskMapper.class);SmartAnnotationService service=annotation(task,data,tasks);
-        for(String user:Arrays.asList("102","1","0101","101 ","")){actor(user,"000000");assertThrows(ServiceException.class,()->service.cancel(30L));assertEquals("RUNNING",task.getTaskState());}
-        actor("101","000000");task.setTenantId("000001");assertThrows(ServiceException.class,()->service.cancel(30L));task.setTenantId("000000");creator(task,null);assertThrows(ServiceException.class,()->service.cancel(30L));
-        verify(tasks,never()).updateById(any(SmartAnnotationTask.class));verify(data,never()).lockDatasetForTask(anyLong());
+    @Test void smartAnnotationRequiresTrustedTenantAndDatasetWithoutWrites() throws Exception {
+        SmartAnnotationTask task = annotationTask("101");
+        DataManagementService data = mock(DataManagementService.class);
+        SmartAnnotationTaskMapper tasks = mock(SmartAnnotationTaskMapper.class);
+        SmartAnnotationService service = annotation(task, data, tasks);
+        TenantContextHolder.clear();
+        assertThrows(ServiceException.class, () -> service.cancel(30L));
+        actor("101", "000000");
+        data.project(40L).setTenantId("000001");
+        assertEquals(Integer.valueOf(403), assertThrows(ServiceException.class, () -> service.cancel(30L)).getCode());
+        assertEquals("RUNNING", task.getTaskState());
+        verify(tasks, never()).updateById(any(SmartAnnotationTask.class));
+        verify(data, never()).lockDatasetForTask(anyLong());
     }
-    @Test void smartAnnotationRechecksCreatorAfterDatasetLock() throws Exception {
-        actor("101","000000");SmartAnnotationTask mine=annotationTask("101"),changed=annotationTask("102");DataManagementService data=mock(DataManagementService.class);SmartAnnotationTaskMapper tasks=mock(SmartAnnotationTaskMapper.class);SmartAnnotationService service=annotation(mine,data,tasks);when(tasks.selectOne(any())).thenReturn(mine,changed);
-        assertThrows(ServiceException.class,()->service.cancel(30L));assertEquals("RUNNING",mine.getTaskState());assertEquals("RUNNING",changed.getTaskState());verify(tasks,never()).updateById(any(SmartAnnotationTask.class));
+    @Test void smartAnnotationRechecksTaskTenantAfterDatasetLock() throws Exception {
+        actor("102", "000000");
+        SmartAnnotationTask task = annotationTask("101");
+        DataManagementService data = mock(DataManagementService.class);
+        SmartAnnotationTaskMapper tasks = mock(SmartAnnotationTaskMapper.class);
+        SmartAnnotationService service = annotation(task, data, tasks);
+        doAnswer(call -> { task.setTenantId("000001"); return null; }).when(data).lockDatasetForTask(40L);
+        assertThrows(ServiceException.class, () -> service.cancel(30L));
+        verify(data).lockDatasetForTask(40L);
+        assertEquals("RUNNING", task.getTaskState());
+        verify(tasks, never()).updateById(any(SmartAnnotationTask.class));
     }
 
-    @Test void foreignAndUnknownCreatorCannotUseAnySmartAnnotationControl() throws Exception {
+    @Test void foreignTenantCannotUseAnySmartAnnotationControl() throws Exception {
         SmartAnnotationTask task=annotationTask("101");DataManagementService data=mock(DataManagementService.class);SmartAnnotationTaskMapper tasks=mock(SmartAnnotationTaskMapper.class);SmartAnnotationService service=annotation(task,data,tasks);
         for(String state:Arrays.asList("RUNNING","REVIEW","FAILED","CONFIRMING")) {
             task.setTaskState(state);
-            for(String user:Arrays.asList("102","1","0101","101 ","")) {
-                actor(user,"000000");
+            for(String user:Arrays.asList("101","102","1")) {
+                actor(user,"000001");
                 assertThrows(ServiceException.class,()->service.next(30L));assertThrows(ServiceException.class,()->service.finish(30L));
                 assertThrows(ServiceException.class,()->service.retry(30L));assertThrows(ServiceException.class,()->service.confirmAll(30L));
                 assertThrows(ServiceException.class,()->service.confirmBatch(30L,Collections.emptyList()));
@@ -194,11 +221,10 @@ class LegacyStopNoCloudOwnerTest {
                 assertEquals(state,task.getTaskState());
             }
         }
-        actor("101","000000");creator(task,null);assertThrows(ServiceException.class,()->service.finish(30L));
         verify(data,never()).lockDatasetForTask(anyLong());verify(tasks,never()).updateById(any(SmartAnnotationTask.class));verify(tasks,never()).update(any(),any());
     }
-    @Test void ownerMayFinishAndTrustedBackgroundWorkerMayConfirmWithoutHttpSession() throws Exception {
-        actor("101","000000");SmartAnnotationTask task=annotationTask("101");task.setTaskState("REVIEW");task.setTaskName("fixture");
+    @Test void colleagueMayFinishAndTrustedBackgroundWorkerMayReviewWithoutHttpSession() throws Exception {
+        actor("102","000000");SmartAnnotationTask task=annotationTask("101");task.setTaskState("REVIEW");task.setTaskName("fixture");
         DataManagementService data=mock(DataManagementService.class);SmartAnnotationTaskMapper tasks=mock(SmartAnnotationTaskMapper.class);SmartAnnotationService service=annotation(task,data,tasks);
         service.finish(30L);assertEquals("COMPLETED",task.getTaskState());verify(tasks).updateById(task);verify(data).saveVersion(eq(40L),any());
         RequestContextHolder.resetRequestAttributes();actor("","000000");task.setTaskState("CONFIRMING");
@@ -206,7 +232,7 @@ class LegacyStopNoCloudOwnerTest {
         SmartAnnotationCandidateMapper candidates=mock(SmartAnnotationCandidateMapper.class);SmartAnnotationRoundMapper rounds=mock(SmartAnnotationRoundMapper.class);
         SmartAnnotationRound round=new SmartAnnotationRound();round.setId(50L);when(rounds.selectOne(any())).thenReturn(round);
         SmartAnnotationCandidate candidate=new SmartAnnotationCandidate();candidate.setReviewState("PENDING");when(candidates.selectOne(any())).thenReturn(candidate);
-        AlgorithmAnnotation project=new AlgorithmAnnotation();project.setAnnotationType("object_detection");when(data.project(40L)).thenReturn(project);task.setAnnotationType("object_detection");
+        task.setAnnotationType("object_detection");
         service=new SmartAnnotationService(data,tasks,rounds,candidates,mock(VlsAlgorithmModelMapper.class),mock(VlsAlgorithmMapper.class),mock(VlsAnnotationInstanceMapper.class),mock(IVlsAnnotationInstanceService.class),mock(GpuTrainingSchedulerService.class),mock(DataMediaStorage.class),new ObjectMapper());
         SmartAnnotationRequests.Review review=new SmartAnnotationRequests.Review();review.setSkip(true);service.review(30L,60L,review);
         assertEquals("SKIPPED",candidate.getReviewState());verify(candidates).updateById(candidate);

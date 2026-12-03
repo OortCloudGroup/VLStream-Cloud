@@ -81,6 +81,7 @@ public class ComputeMarketService {
         private boolean canQueryProvider;
         private boolean canRefreshEnvironment;
         private String schedulingMode;
+        private boolean acceptsImportedAnnotationWeights;
         private String waitingEstimate = "暂不可估算";
         private boolean schedulable;
         private boolean stopped;
@@ -122,6 +123,7 @@ public class ComputeMarketService {
             resource.setRequiresClaim(shared); resource.setClaimState(claim);
             resource.setWorkspaceDirty(shared&&publicInventory!=null&&publicInventory.workspaceDirty(node));
             resource.setSchedulingMode(node.getSchedulingMode());
+            resource.setAcceptsImportedAnnotationWeights(!company && !nodes.officialConfigured(node));
             resource.setCanClaim(shared && "FREE".equals(claim) && "FREE".equals(node.getBillingType()) && node.isEnabled());
             resource.setCanOperate(shared ? "MINE".equals(claim) : ComputeNodeService.tenant().equals(node.getTenantId()));
             resource.setCanQueryProvider(shared ? "MINE".equals(claim) : ComputeNodeService.tenant().equals(node.getTenantId()));

@@ -41,7 +41,7 @@ class SmartAnnotationComputeServiceTest {
         nodes=mock(ComputeNodeService.class);shared=mock(ComputeSharedQueueService.class);
         IVlsContainerInstanceService containers=mock(IVlsContainerInstanceService.class);
         when(containers.saveTaskRecord(any())).thenAnswer(call->{com.ruoyi.vlstream.test.vlstream.pojo.entity.ContainerInstance c=call.getArgument(0);c.setId(3L);return true;});
-        service=new SmartAnnotationComputeService(jdbc,nodes,shared,containers,new ObjectMapper(),mock(ModelArtifactObjectStore.class));
+        service=new SmartAnnotationComputeService(jdbc,nodes,shared,containers,new ObjectMapper(),CloudComputeContractTest.archiveStorage());
         node=new ComputeNode();node.setId(10L);node.setWorkDir("/fixture/localhost");node.setResourceScope("PLATFORM");
         when(nodes.requireReady(10L)).thenReturn(node);when(nodes.isCompanyShared(node)).thenReturn(true);
         when(nodes.trainingSubject(node,"7")).thenReturn("owner");
@@ -71,6 +71,7 @@ class SmartAnnotationComputeServiceTest {
         when(nodes.trainingSubject(node,"7")).thenReturn(null);task.setMode("model");
         service.enqueue(task,round,new DatasetSnapshot(),"7");
         assertNull(job().getPublicOwnerSubject());
+        assertEquals("fixture-archive",new ObjectMapper().readTree(job().getOptionsJson()).path("archiveStorage").path("configKey").textValue());
         assertEquals("model",new ObjectMapper().readTree(job().getOptionsJson()).path("mode").asText());
         assertFalse(new ObjectMapper().readTree(job().getOptionsJson()).has("sharedQueue"));
         verifyNoInteractions(shared);

@@ -91,7 +91,8 @@ class CloudComputeIntegrationTest {
         IVlsContainerInstanceService containers = mock(IVlsContainerInstanceService.class);
         when(containers.saveTaskRecord(any())).thenAnswer(call -> { ContainerInstance instance = call.getArgument(0); instance.setId(com.baomidou.mybatisplus.core.toolkit.IdWorker.getId()); jdbc.update("INSERT INTO vls_container_instance(id,tenant_id,training_task_id,instance_status) VALUES(?,?,?,?)", instance.getId(), instance.getTenantId(), instance.getTrainingTaskId(), instance.getInstanceStatus()); return true; });
         training = new CloudTrainingService(jdbc, nodes, data, publication, trainings, containers, algorithms, json);
-        storage = mock(ModelArtifactObjectStore.class);
+        storage = CloudComputeContractTest.archiveStorage();
+        ReflectionTestUtils.setField(training, "modelObjects", storage);
         CloudTrainingDatasetWriter writer = mock(CloudTrainingDatasetWriter.class);
         when(writer.ensureArtifact(any())).thenReturn("vls-dataset://11111111-1111-1111-1111-111111111111");
         worker = new CloudTrainingWorker(jdbc, transactions, nodes, ssh, writer, data, storage, mock(RemoteModelArtifactService.class), json);
@@ -421,8 +422,10 @@ class CloudComputeIntegrationTest {
         task.setConfigParams(jdbc.queryForObject("SELECT config_params FROM vls_algorithm_training WHERE id=1", String.class));
         return training.current(task).getId();
     }
-    @Test void migrationQueueFreezesSnapshotWithoutDefaultGpuPathAndRejectsDuplicateStart() {
+    @Test void migrationQueueFreezesSnapshotWithoutDefaultGpuPathAndRejectsDuplicateStart() throws Exception {
         String job = start();
+        assertEquals("fixture-archive", json.readTree(training.current(task).getOptionsJson())
+            .path("archiveStorage").path("configKey").textValue());
         assertEquals("QUEUED", training.current(task).getJobState());
         assertEquals("not_required", jdbc.queryForObject("SELECT onnx_conversion_status FROM vls_algorithm_training WHERE id=1", String.class));
         assertTrue(training.current(task).getRunDir().endsWith(job));
@@ -465,9 +468,16 @@ class CloudComputeIntegrationTest {
         when(connection.execute(contains(" status "), anyInt())).thenReturn("VLS_CLOUD={\"state\":\"SUCCEEDED\",\"sha256\":\"" + ModelArtifactObjectStore.hash("data") + "\",\"size\":4}");
         doAnswer(call -> { Files.write(call.getArgument(1), "evil".getBytes(StandardCharsets.UTF_8)); return null; }).when(connection).download(anyString(), any(Path.class));
         Path tempRoot = root.resolve("codex/autodl/tmp"); Files.createDirectories(tempRoot);
-        when(storage.archive(anyString(), anyString(), any())).thenAnswer(call -> {
+        when(storage.archive(anyString(), anyString(), any(com.ruoyi.oss.factory.OssFactory.StorageTarget.class), any())).thenAnswer(call -> {
             Path file = Files.createTempFile(tempRoot, "verify-", ".part");
-            try { ((ModelArtifactObjectStore.Source) call.getArgument(2)).write(file); return true; } finally { Files.deleteIfExists(file); }
+            try {
+                ((ModelArtifactObjectStore.Source) call.getArgument(3)).write(file);
+                byte[] contents = Files.readAllBytes(file);
+                String hash = org.apache.commons.codec.digest.DigestUtils.sha256Hex(contents);
+                doReturn(new ModelArtifactObjectStore.StoredArtifact("fixture-archive", "test-object",
+                    call.getArgument(1), contents.length, hash)).when(storage).find((String) call.getArgument(0));
+                return true;
+            } finally { Files.deleteIfExists(file); }
         });
         worker.tick(nodeId);
         assertEquals("ARCHIVING", training.current(task).getJobState());
@@ -485,7 +495,11 @@ class CloudComputeIntegrationTest {
         assertNotNull(training.current(task).getMessage()); assertThrows(RuntimeException.class, () -> nodes.delete(nodeId));
     }
     @Test void completionWaitsForBothVerifiedArtifactsAndLogsRemainServerAuthoritative() throws Exception {
-        start();
+        String id = start();
+        // A job queued by a previous version has no pinned archive location.
+        com.fasterxml.jackson.databind.node.ObjectNode legacy = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(training.current(task).getOptionsJson());
+        legacy.remove("archiveStorage");
+        jdbc.update("UPDATE vls_cloud_training_job SET options_json=? WHERE id=?", legacy.toString(), id);
         when(connection.execute(startsWith("test -s "), anyInt())).thenReturn("READY");
         when(connection.execute(contains(" status "), anyInt())).thenReturn("VLS_CLOUD={\"state\":\"SUCCEEDED\",\"logs\":\"Training complete\",\"epoch\":1,\"sha256\":\"" + String.join("", Collections.nCopies(64, "a")) + "\",\"size\":4}");
         when(storage.archive(anyString(), anyString(), any())).thenReturn(false);

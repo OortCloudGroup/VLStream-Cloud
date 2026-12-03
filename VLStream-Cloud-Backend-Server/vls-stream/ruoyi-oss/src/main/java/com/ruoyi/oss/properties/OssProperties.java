@@ -18,6 +18,10 @@ import lombok.Data;
 @Data
 public class OssProperties {
 
+    public String storageIdentity() {
+        return endpoint + "|" + isHttps + "|" + bucketName;
+    }
+
     /**
      *
      */

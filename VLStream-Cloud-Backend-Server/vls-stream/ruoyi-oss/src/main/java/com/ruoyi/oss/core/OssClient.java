@@ -229,7 +229,7 @@ public class OssClient {
 
     /** Non-secret identity used to prevent cleanup retries against a reconfigured storage target. */
     public String getStorageIdentity() {
-        return properties.getEndpoint() + "|" + properties.getIsHttps() + "|" + properties.getBucketName();
+        return properties.storageIdentity();
     }
 
     /**

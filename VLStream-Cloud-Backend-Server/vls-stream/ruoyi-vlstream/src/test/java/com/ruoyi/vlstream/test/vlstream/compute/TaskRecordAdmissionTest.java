@@ -87,6 +87,7 @@ class TaskRecordAdmissionTest {
         DatasetVersion version=new DatasetVersion();version.setId(8L);version.setSnapshotJson("{}");when(data.saveVersion(eq(4L),any())).thenReturn(version);
         VlsAlgorithmMapper algorithms=mock(VlsAlgorithmMapper.class);Algorithm algorithm=new Algorithm();algorithm.setId(2L);algorithm.setTenantId("000000");algorithm.setCategory(AlgorithmCategoryEnum.detect);when(algorithms.selectById(2L)).thenReturn(algorithm);
         CloudTrainingService service=new CloudTrainingService(jdbc,nodes,data,mock(TrainingPublicationService.class),trainings,containers,algorithms,new ObjectMapper());ReflectionTestUtils.setField(service,"publicAccess",access);
+        ReflectionTestUtils.setField(service,"modelObjects",CloudComputeContractTest.archiveStorage());
         ComputeSharedQueueService queue=mock(ComputeSharedQueueService.class);when(queue.verifyBaseModel(anyString(),anyString(),anyString())).thenAnswer(call->call.getArgument(0));when(queue.configuration(any(),anyString(),anyString())).thenReturn(Collections.singletonMap("mode","SHARED_GPU_QUEUE"));ReflectionTestUtils.setField(service,"sharedQueue",queue);return service;
     }
     private ComputeRequests.Start request(){ComputeRequests.Start request=new ComputeRequests.Start();request.setNodeId(3L);request.setDatasetId(4L);request.setEpochs(1);request.setBatchSize(2);request.setImgSize(320);request.setModelSource("preset");return request;}
@@ -94,6 +95,32 @@ class TaskRecordAdmissionTest {
         ContainerInstance row=inserted.get();assertNotNull(row);assertEquals(type,row.getInstanceType());assertEquals(reference,row.getTrainingTaskId());assertEquals("000000",row.getTenantId());assertEquals("101",String.valueOf(row.getCreateUser()));verify(mapper).insert(row);verifyNoInteractions(ssh);assertNotNull(RequestContextHolder.getRequestAttributes());
     }
     @Test void sharedCloudStartPersistsTrustedRecordInsideActualHttpComposition() {cloud().start(1L,request());admitted("cloud_training",1L);}
+    @Test void confirmedDatasetUsesTheReadyPackageVersionAndRejectsAChangedReference() {
+        CloudTrainingService service = cloud();
+        DataManagementService data = (DataManagementService) ReflectionTestUtils.getField(service, "data");
+        TrainingDatasetArtifactService artifacts = mock(TrainingDatasetArtifactService.class);
+        ReflectionTestUtils.setField(service, "datasetArtifacts", artifacts);
+        ComputeRequests.Start start = request();
+        String reference = "vls-dataset://" + UUID.randomUUID();
+        start.setDatasetArtifactRef(reference);
+        AlgorithmAnnotation project = data.project(4L);
+        project.setDatasetPath(reference);
+        TrainingDatasetArtifact artifact = new TrainingDatasetArtifact();
+        artifact.setAnnotationType(project.getAnnotationType());
+        artifact.setVersionId(9L);
+        DatasetVersion fixed = new DatasetVersion();
+        fixed.setId(9L);
+        fixed.setSnapshotJson("fixed");
+        when(artifacts.require(4L, reference)).thenReturn(artifact);
+        when(data.version(4L, 9L)).thenReturn(fixed);
+        DatasetSnapshot snapshot = data.snapshot(4L);
+        when(data.readSnapshot("fixed")).thenReturn(snapshot);
+
+        assertSame(fixed, service.trainingVersion(start, project));
+        verify(data, never()).saveVersion(anyLong(), any());
+        project.setDatasetPath(null);
+        assertThrows(ServiceException.class, () -> service.trainingVersion(start, project));
+    }
     @Test void legacyTrainingEnqueuePersistsTrustedRecordInsideActualHttpComposition() {scheduler.enqueue("detect",1L,"/fixture/dataset.yaml","@preset/detect",1,2,320);admitted("training",1L);verify(trainingMapper).updateById(argThat(row->inserted.get().getLogsPath().equals(row.getLogPath())));}
     @Test void annotationEnqueuePersistsTrustedRoundRecordInsideActualHttpComposition() {scheduler.enqueueSmartAnnotation(30L);admitted("smart_annotation",30L);access.container(20L);}
     @Test void otherMemberCannotEnqueueAnothersTrainingAndForeignTenantCannotEnqueueAnnotation() {

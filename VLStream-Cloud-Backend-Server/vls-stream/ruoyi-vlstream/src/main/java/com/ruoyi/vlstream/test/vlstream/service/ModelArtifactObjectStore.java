@@ -3,6 +3,7 @@ package com.ruoyi.vlstream.test.vlstream.service;
 import com.ruoyi.common.helper.TenantContextHolder;
 import com.ruoyi.oss.core.OssClient;
 import com.ruoyi.oss.factory.OssFactory;
+import com.ruoyi.oss.factory.OssFactory.StorageTarget;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
@@ -47,6 +48,14 @@ public class ModelArtifactObjectStore {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
+    boolean hasReadyFile(String tenant, String path, String fileName) {
+        StoredArtifact stored = find(tenant, path);
+        return stored != null && stored.fileSize > 0 && fileName.equals(stored.fileName)
+            && stored.configKey != null && !stored.configKey.trim().isEmpty()
+            && stored.sha256 != null && stored.sha256.matches("[a-f0-9]{64}")
+            && objectKey(tenant, hash(path), stored.sha256, fileName).equals(stored.objectKey);
+    }
+
     public void stream(StoredArtifact artifact, OutputStream output) throws IOException {
         try (InputStream input = client(artifact.configKey).getObjectContent(artifact.objectKey)) {
             byte[] buffer = new byte[65536];
@@ -59,11 +68,32 @@ public class ModelArtifactObjectStore {
         return configKey == null ? OssFactory.instance() : OssFactory.instance(configKey);
     }
 
+    public StorageTarget defaultArchiveTarget() {
+        return OssFactory.defaultTarget();
+    }
+
+    protected OssClient archiveClient(StorageTarget target) {
+        return OssFactory.instanceFor(target);
+    }
+
     /** Returns false while another worker owns the lease or retry backoff is active. */
     public boolean archive(String path, String fileName, Source source) throws IOException {
+        return archive(path, fileName, null, source);
+    }
+
+    public boolean archive(String path, String fileName, StorageTarget target, Source source) throws IOException {
         String tenant = tenant();
-        if (find(tenant, path) != null) return true;
+        StoredArtifact ready = find(tenant, path);
+        if (ready != null && target == null) return true;
         String key = hash(path);
+        if (ready != null && (!target.getConfigKey().equals(ready.configKey) || !fileName.equals(ready.fileName)
+                || !objectKey(tenant, key, ready.sha256, fileName).equals(ready.objectKey)))
+            throw new IOException("已登记的归档对象与任务的目标位置不符");
+        OssClient pinned = target == null ? null : archiveClient(target);
+        if (ready != null) {
+            verify(pinned, ready.objectKey, ready.fileSize, ready.sha256);
+            return true;
+        }
         String owner = UUID.randomUUID().toString();
         jdbc.update("INSERT IGNORE INTO vls_model_artifact_storage(tenant_id,path_hash,remote_path) VALUES(?,?,?)", tenant, key, path);
         if (jdbc.update("UPDATE vls_model_artifact_storage SET storage_state='COPYING',lease_owner=?,retry_after=DATE_ADD(NOW(),INTERVAL 6 HOUR),attempts=attempts+1 WHERE tenant_id=? AND path_hash=? AND storage_state<>'READY' AND (retry_after IS NULL OR retry_after<NOW())", owner, tenant, key) != 1) return false;
@@ -79,15 +109,12 @@ public class ModelArtifactObjectStore {
             if (size == 0) throw new IOException("模型产物为空");
             String sha;
             try (InputStream input = Files.newInputStream(local)) { sha = digest(input); }
-            OssClient storage = client(null);
-            String object = "models/" + hash(tenant) + "/" + key + "/" + sha + "/" + safeName(fileName);
+            OssClient storage = target == null ? client(null) : pinned;
+            String object = objectKey(tenant, key, sha, fileName);
             stage = "上传 MinIO";
             storage.uploadFile(local.toFile(), object, "application/octet-stream");
             stage = "回读校验 MinIO";
-            if (storage.getObjectMetadata(object).getContentLength() != size) throw new IOException("MinIO 模型大小校验失败");
-            try (InputStream input = storage.getObjectContent(object)) {
-                if (!sha.equals(digest(input))) throw new IOException("MinIO 模型 SHA-256 校验失败");
-            }
+            verify(storage, object, size, sha);
             return jdbc.update("UPDATE vls_model_artifact_storage SET storage_state='READY',oss_config_key=?,object_key=?,file_name=?,file_size=?,sha256=?,lease_owner=NULL,retry_after=NULL,error_message=NULL WHERE tenant_id=? AND path_hash=? AND lease_owner=?",
                 storage.getConfigKey(), object, fileName, size, sha, tenant, key, owner) == 1;
         } catch (Exception ex) {
@@ -96,6 +123,17 @@ public class ModelArtifactObjectStore {
             throw new IOException("模型归档失败", ex);
         } finally {
             if (local != null) Files.deleteIfExists(local);
+        }
+    }
+
+    private static String objectKey(String tenant, String pathHash, String sha, String name) {
+        return "models/" + hash(tenant) + "/" + pathHash + "/" + sha + "/" + safeName(name);
+    }
+
+    private static void verify(OssClient storage, String object, long size, String sha) throws IOException {
+        if (storage.getObjectMetadata(object).getContentLength() != size) throw new IOException("MinIO 模型大小校验失败");
+        try (InputStream input = storage.getObjectContent(object)) {
+            if (!sha.equals(digest(input))) throw new IOException("MinIO 模型 SHA-256 校验失败");
         }
     }
 

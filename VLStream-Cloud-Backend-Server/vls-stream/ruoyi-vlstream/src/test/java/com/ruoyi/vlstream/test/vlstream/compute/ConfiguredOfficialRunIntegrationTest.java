@@ -90,6 +90,7 @@ class ConfiguredOfficialRunIntegrationTest {
         for(String table:Arrays.asList("vls_cloud_ai_run","vls_cloud_device_run"))
             jdbc.execute("CREATE TABLE "+table+"(node_id BIGINT,state VARCHAR(32),snapshot_json TEXT)");
         jdbc.execute("ALTER TABLE vls_cloud_training_job ADD COLUMN options_json TEXT");
+        jdbc.execute("CREATE TABLE vls_shared_training_workspace_cleanup(job_id CHAR(36) PRIMARY KEY)");
         resource.setExecutionRevision(1);
         registry.initialize();
         ComputeCatalogProperties catalog=mock(ComputeCatalogProperties.class);
@@ -775,6 +776,7 @@ class ConfiguredOfficialRunIntegrationTest {
         DatasetSnapshot dataset=CloudComputeContractTest.snapshot();when(data.snapshot(3L)).thenReturn(dataset);DatasetVersion version=new DatasetVersion();version.setId(4L);version.setSnapshotJson(f.json.writeValueAsString(dataset));when(data.saveVersion(eq(3L),any())).thenReturn(version);
         IVlsContainerInstanceService containers=mock(IVlsContainerInstanceService.class);when(containers.saveTaskRecord(any())).thenAnswer(call->{ContainerInstance instance=call.getArgument(0);instance.setId(5L);return true;});
         CloudTrainingService training=new CloudTrainingService(jdbc,nodes,data,mock(TrainingPublicationService.class),trainings,containers,algorithms,f.json);
+        ReflectionTestUtils.setField(training,"modelObjects",CloudComputeContractTest.archiveStorage());
         ComputeRequests.Start request=new ComputeRequests.Start();request.setNodeId(-6000L);request.setDatasetId(3L);request.setModelSource("preset");request.setEpochs(1);
         training.start(1L,request);
         CloudTrainingJob job=jdbc.queryForObject("SELECT * FROM vls_cloud_training_job",new BeanPropertyRowMapper<>(CloudTrainingJob.class));

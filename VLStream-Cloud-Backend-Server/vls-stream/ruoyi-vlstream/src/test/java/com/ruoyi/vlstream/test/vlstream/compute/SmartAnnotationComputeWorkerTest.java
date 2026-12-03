@@ -1,5 +1,7 @@
 package com.ruoyi.vlstream.test.vlstream.compute;
 
+import com.ruoyi.oss.factory.OssFactory.StorageTarget;
+import org.mockito.ArgumentCaptor;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -30,7 +32,7 @@ class SmartAnnotationComputeWorkerTest {
         jdbc=mock(JdbcTemplate.class);ComputeNodeService nodes=mock(ComputeNodeService.class);
         ComputeSsh ssh=mock(ComputeSsh.class);connection=mock(ComputeSsh.Connection.class);
         PlatformTransactionManager tx=mock(PlatformTransactionManager.class);when(tx.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
-        DataManagementService data=mock(DataManagementService.class);objects=mock(ModelArtifactObjectStore.class);
+        DataManagementService data=mock(DataManagementService.class);objects=CloudComputeContractTest.archiveStorage();
         worker=new CloudTrainingWorker(jdbc,tx,nodes,ssh,mock(CloudTrainingDatasetWriter.class),data,objects,mock(RemoteModelArtifactService.class),json);
         shared=mock(ComputeSharedQueueService.class);annotations=mock(SmartAnnotationComputeService.class);importer=mock(SmartAnnotationWorker.class);
         cleanup = mock(SharedTrainingWorkspaceCleanup.class);
@@ -81,6 +83,29 @@ class SmartAnnotationComputeWorkerTest {
         order.verify(shared).release(eq(connection),eq(node),eq(job),any(),anyString());
         order.verify(annotations).finished(job,"COMPLETED","PT 和类别文件已校验并回存平台",autoConfirm);
         order.verify(cleanup).enqueue(eq(job), argThat(ack -> "ARCHIVED".equals(ack.path("state").asText())), isNull());
+    }
+
+    @Test void conflictingReadyArchiveBlocksBothWritesAndQueueRelease() throws Exception {
+        job.setOptionsJson(json.createObjectNode().set("archiveStorage", json.valueToTree(objects.defaultArchiveTarget())).toString());
+        assertThrows(Exception.class, () -> ReflectionTestUtils.invokeMethod(worker, "process", job));
+        verify(objects, never()).archive(anyString(), anyString(), any(), any());
+        verify(objects, never()).archive(anyString(), anyString(), any());
+        verify(shared, never()).release(any(), any(), any(), any(), anyString());
+        verifyNoInteractions(importer, cleanup);
+    }
+
+    @Test void bothOutputsUseOneFrozenLocationBeforeTheSharedQueueIsReleased() throws Exception {
+        StorageTarget target = new StorageTarget(
+            "fixture", "original-bucket", ModelArtifactObjectStore.hash("original-endpoint|Y|original-bucket"));
+        job.setOptionsJson(json.createObjectNode().set("archiveStorage", json.valueToTree(target)).toString());
+        when(objects.archive(anyString(), anyString(), any(StorageTarget.class), any())).thenReturn(true);
+        assertPublishesAfterImport(false);
+        ArgumentCaptor<StorageTarget> selected = ArgumentCaptor.forClass(StorageTarget.class);
+        verify(objects).archive(eq(ModelClassFileService.storagePath(job.modelKey())), eq("data.yaml"), selected.capture(), any());
+        assertEquals(target.getIdentityHash(), selected.getValue().getIdentityHash());
+        assertEquals(target.getBucket(), selected.getValue().getBucket());
+        verify(objects).archive(eq(job.modelKey()), eq("best.pt"), same(selected.getValue()), any());
+        verify(objects, never()).archive(anyString(), anyString(), any());
     }
 
     @Test void importsVerifiedResultsBeforeReleaseThenPublishesReview() throws Exception {

@@ -29,6 +29,8 @@ public final class ComputeRequests {
         @Pattern(regexp = "preset|algorithm") private String modelSource;
         @NotNull private Long nodeId;
         @NotNull private Long datasetId;
+        @Pattern(regexp = "vls-dataset://[a-fA-F0-9-]{36}") private String datasetArtifactRef;
+        @Pattern(regexp = "(?:[a-fA-F0-9-]{36})?") private String expectedExecutionId;
         private Integer epochs = 10;
         private Integer batchSize = 16;
         private Integer imgSize = 640;

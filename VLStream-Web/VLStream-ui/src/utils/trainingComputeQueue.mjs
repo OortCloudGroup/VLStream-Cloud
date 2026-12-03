@@ -1,5 +1,9 @@
 export const isFreeSharedCompute = node => node?.scope === 'PLATFORM' && node?.billingType === 'FREE' && node?.schedulingMode === 'SHARED_GPU_QUEUE'
 
+export function annotationComputeNodes(nodes, source) {
+  return source?.requiresExclusiveCompute ? nodes.filter(node => node.acceptsImportedAnnotationWeights === true) : nodes
+}
+
 export function trainingComputeGroups(nodes) {
   return [
     { key: 'free', title: 'OortCloud算力Free', nodes: nodes.filter(isFreeSharedCompute) },
