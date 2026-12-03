@@ -214,8 +214,11 @@ public class LlmReviewTaskService {
 	}
 
 	public IPage<LlmReviewTask> page(int current, int size, String status, Long algorithmId) {
+		String tenant = TenantContextHolder.getTenantId();
+		if (StringUtils.isBlank(tenant)) throw new ServiceException("缺少可信租户上下文", 403);
 		return taskMapper.selectPage(new Page<LlmReviewTask>(Math.max(1, current), Math.max(1, Math.min(size, 100))),
 			new LambdaQueryWrapper<LlmReviewTask>()
+				.eq(LlmReviewTask::getTenantId, tenant)
 				.eq(StringUtils.isNotBlank(status), LlmReviewTask::getReviewStatus, status)
 				.eq(algorithmId != null, LlmReviewTask::getAlgorithmId, algorithmId)
 				.orderByDesc(LlmReviewTask::getCreateTime));
@@ -273,6 +276,17 @@ public class LlmReviewTaskService {
 			log.warn("大模型事件复核失败: taskId={}, tenantId={}, attempt={}, status={}, reason={}",
 				task.getId(), task.getTenantId(), attempt, status, exception.getMessage());
 		}
+	}
+
+	@Transactional(rollbackFor = Exception.class)
+	public LlmReviewTask manualDecisionIfUnchanged(Long id, String expectedStatus, String decision) {
+		String tenant = TenantContextHolder.getTenantId();
+		if (StringUtils.isBlank(tenant)) throw new ServiceException("缺少可信租户");
+		LlmReviewTask task = taskMapper.selectOne(new LambdaQueryWrapper<LlmReviewTask>()
+			.eq(LlmReviewTask::getId, id).eq(LlmReviewTask::getTenantId, tenant).last("FOR UPDATE"));
+		if (task == null || !StringUtils.equals(expectedStatus, task.getReviewStatus()))
+			throw new ServiceException("复核任务状态已经变化，请重新核对后办理", 409);
+		return manualDecision(id, decision);
 	}
 
 	@Transactional(rollbackFor = Exception.class)

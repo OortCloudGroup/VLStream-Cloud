@@ -1,0 +1,38 @@
+package com.ruoyi.vlstream.test.vlstream.controller;
+
+import cn.dev33.satoken.annotation.SaCheckLogin;
+import com.ruoyi.vlstream.test.vlstream.cloudai.CloudAiService;
+import com.ruoyi.vlstream.test.vlstream.service.VlsAssistantService;
+import com.ruoyi.vlstream.test.vlstream.service.VlsAssistantEntryService;
+import com.ruoyi.vlstream.test.vlstream.service.VlsAssistantPagePlanner;
+import lombok.RequiredArgsConstructor;
+import org.springblade.core.tool.api.R;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import javax.servlet.http.HttpServletResponse;
+
+@SaCheckLogin
+@RestController
+@RequiredArgsConstructor
+@RequestMapping("/vls/assistant")
+public class VlsAssistantController {
+    private final VlsAssistantEntryService assistant;
+    private final VlsAssistantPagePlanner pagePlanner;
+
+    @PostMapping("/page-plan")
+    public R<VlsAssistantPagePlanner.Step> plan(@RequestBody VlsAssistantPagePlanner.Input input, HttpServletResponse response) {
+        CloudAiService.tenant();
+        response.setHeader("Cache-Control", "no-store");
+        return R.data(pagePlanner.plan(input));
+    }
+
+    @PostMapping("/query")
+    public R<VlsAssistantService.Answer> query(@RequestBody VlsAssistantService.Request request, HttpServletResponse response) {
+        CloudAiService.tenant();
+        response.setHeader("Cache-Control", "no-store");
+        return R.data(assistant.query(request));
+    }
+}

@@ -30,9 +30,11 @@ public class ComputePlatformAuthorizationService implements ComputePlatformAutho
     /** Not a response DTO or session object: credentials live only in this authenticated request. */
     private static final class VerifiedSelf {
         final String localToken, proof, mode;
+        final PlatformGatewayHeaders gatewayHeaders;
         final com.ruoyi.vlstream.test.vlstream.compute.billing.NewApiBillingClient.SelfAuthorization authorization;
         VerifiedSelf(String localToken, String proof, Context actor, PlatformGatewayHeaders headers) {
             this.localToken=localToken; this.proof=proof; this.mode=actor.getMode();
+            this.gatewayHeaders=headers;
             this.authorization=new com.ruoyi.vlstream.test.vlstream.compute.billing.NewApiBillingClient.SelfAuthorization(
                 actor,proof,headers.getRequestType(),headers.getAppId(),headers.getSecretKey());
         }
@@ -90,6 +92,16 @@ public class ComputePlatformAuthorizationService implements ComputePlatformAutho
         }
     }
     protected HttpServletRequest currentRequest() { return ServletUtils.getRequest(); }
+
+    cn.hutool.json.JSONObject catalogDefinitions(boolean parsers, com.ruoyi.vlstream.test.vlstream.config.ModelHubProperties deployment) {
+        Context actor=check();
+        if (!actor.isAuthorized()) {
+            throw new com.ruoyi.common.exception.ServiceException("请先在当前会话完成平台账号授权，才能读取该账号的能力目录。",
+                "UNAVAILABLE".equals(actor.getReason()) ? 503 : 403);
+        }
+        VerifiedSelf identity=verifiedSelf(actor);
+        return client.catalogDefinitions(parsers, deployment.getBaseUrl(), identity.proof, identity.gatewayHeaders);
+    }
     /** Same request, same independently verified SSO proof; never accepts a client payer id. */
     public com.ruoyi.vlstream.test.vlstream.compute.billing.BillingPayer billingPayer(
             com.ruoyi.vlstream.test.vlstream.compute.billing.NewApiBillingClient billing) {

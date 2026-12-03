@@ -122,7 +122,14 @@ public class CloudAiService {
 
     @Transactional
     public void sceneEnabled(String id, boolean enabled) {
+        sceneEnabledAtRevision(id, enabled, null);
+    }
+
+    @Transactional
+    public void sceneEnabledAtRevision(String id, boolean enabled, Long expectedRevision) {
         Map<String,Object> row = owned("scene", id, true);
+        if (expectedRevision != null && expectedRevision.longValue() != ((Number) row.get("revision")).longValue())
+            throw new ServiceException("智能编排场景已被修改，请重新核对。", 409);
         if (enabled && read(String.valueOf(row.get("config_json"))).path("models").size() == 0) throw new ServiceException("请先补全场景模型与摄像机配置");
         jdbc.update("UPDATE vls_cloud_ai_scene SET enabled=?,revision=revision+1 WHERE id=? AND tenant_id=?", enabled, id, tenant());
     }

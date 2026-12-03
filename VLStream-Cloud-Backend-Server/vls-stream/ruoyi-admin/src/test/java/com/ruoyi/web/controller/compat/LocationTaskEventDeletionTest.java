@@ -230,6 +230,29 @@ class LocationTaskEventDeletionTest {
     }
 
     @Test
+    void assistantFeedbackCommitsOnlyTheSelectedTenantAlarmAndRecordsItsDescription() {
+        jdbc.execute("ALTER TABLE oort_task_event_back ADD id VARCHAR(64)");
+        jdbc.execute("ALTER TABLE oort_task_event_back ADD uuid VARCHAR(64)");
+        jdbc.execute("ALTER TABLE oort_task_event_back ADD created_at TIMESTAMP");
+        jdbc.execute("ALTER TABLE oort_task_event_back ADD updated_at TIMESTAMP");
+        addEvent("alarm", "tenant-a", "camera", "{}");
+        addEvent("alarm", "tenant-b", "camera", "{}");
+        Map<String, Object> payload = body("id", "alarm-20261015-1");
+        payload.put("mod_status", 3);
+        payload.put("status", 1);
+        payload.put("describe", "synthetic inspection");
+        assertEquals(200, service.activeSafetyFeedback(payload, user).getCode());
+        assertEquals(1, relationCount("oort_task_event_back", "tenant-a"));
+        assertEquals(0, relationCount("oort_task_event_back", "tenant-b"));
+        assertTrue(jdbc.queryForObject("SELECT data FROM oort_task_event_back", String.class).contains("synthetic inspection"));
+        assertEquals(3, jdbc.queryForObject("SELECT mod_status FROM oort_task_event WHERE tenant_id='tenant-a'", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT mod_status FROM oort_task_event WHERE tenant_id='tenant-b'", Integer.class));
+        jdbc.update("UPDATE oort_task_event SET mod_type=1 WHERE tenant_id='tenant-a'");
+        assertEquals(40001, service.activeSafetyFeedback(payload, user).getCode());
+        assertEquals(1, relationCount("oort_task_event_back", "tenant-a"));
+    }
+
+    @Test
     void rejectedReviewsLeaveActiveListButRemainAvailableForReviewAndCanBeCorrected() {
         addEvent("alarm", "tenant-a", "viewer", "{}");
         addEvent("pending", "tenant-a", "viewer", "{}");

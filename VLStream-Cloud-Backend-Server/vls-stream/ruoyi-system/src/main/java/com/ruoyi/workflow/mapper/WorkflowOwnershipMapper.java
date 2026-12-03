@@ -11,6 +11,12 @@ import java.util.List;
 /** All queries explicitly bind the trusted tenant; the table is not user-editable. */
 public interface WorkflowOwnershipMapper {
     @InterceptorIgnore(tenantLine = "true")
+    @Select("<script>SELECT REV_ FROM ACT_RU_TASK WHERE TENANT_ID_ = #{tenant} AND PROC_INST_ID_ = #{instance} "
+        + "AND ID_ = #{task} AND ASSIGNEE_ = #{assignee} AND SUSPENSION_STATE_ = 1 <if test='lock'>FOR UPDATE</if></script>")
+    Integer assignedTaskRevision(@Param("tenant") String tenant, @Param("instance") String instance,
+        @Param("task") String task, @Param("assignee") String assignee, @Param("lock") boolean lock);
+
+    @InterceptorIgnore(tenantLine = "true")
     @Select("SELECT business_type FROM vls_workflow_ownership WHERE tenant_id = #{tenant} AND proc_ins_id = #{instance}")
     String findType(@Param("tenant") String tenant, @Param("instance") String instance);
 

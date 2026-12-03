@@ -1354,7 +1354,6 @@ public class WfTaskServiceImpl extends FlowServiceFactory implements IWfTaskServ
         if (user == null) {
             throw new RuntimeException("未找到用户缓存信息");
         }
-        System.out.println(" 用户缓存信息 " + user);
         return user;
     }
 

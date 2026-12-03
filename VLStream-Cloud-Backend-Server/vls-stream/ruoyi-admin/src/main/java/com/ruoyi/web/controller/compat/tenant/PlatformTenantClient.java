@@ -171,6 +171,20 @@ public class PlatformTenantClient {
         }
     }
 
+    JSONObject catalogDefinitions(boolean parsers, String deployment, String proof, PlatformGatewayHeaders headers) {
+        String base = StringUtils.trimToEmpty(deployment);
+        java.net.URI target;
+        try { target=java.net.URI.create(base); }
+        catch (IllegalArgumentException invalid) { throw new IllegalStateException("平台能力目录地址不可用"); }
+        if (target.getHost()==null || target.getUserInfo()!=null || target.getQuery()!=null || target.getFragment()!=null
+            || !("https".equalsIgnoreCase(target.getScheme()) || isClusterServiceUrl(base))) {
+            throw new IllegalStateException("平台能力目录需要可信服务地址");
+        }
+        String path = parsers ? "/parser/v1/list" : "/thingModel/v1/list";
+        JSONObject input = new JSONObject().set("accessToken",proof).set("page",1).set("pagesize",20);
+        return dataObject(post(base.replaceAll("/+$","")+path,input,proof,headers));
+    }
+
     private static boolean isClusterServiceUrl(String url) {
         try {
             URI endpoint = URI.create(url);

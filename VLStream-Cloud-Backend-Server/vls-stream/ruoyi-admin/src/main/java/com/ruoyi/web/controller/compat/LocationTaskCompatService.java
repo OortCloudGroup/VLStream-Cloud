@@ -462,6 +462,15 @@ public class LocationTaskCompatService implements ActiveSafetyEventReportService
      */
     @Transactional(rollbackFor = Exception.class)
     public LocationTaskResult<?> eventBackAdd(Map<String, Object> body, UserContext user) {
+        return saveFeedback(body, user, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public LocationTaskResult<?> activeSafetyFeedback(Map<String, Object> body, UserContext user) {
+        return saveFeedback(body, user, true);
+    }
+
+    private LocationTaskResult<?> saveFeedback(Map<String, Object> body, UserContext user, boolean requireAlarm) {
         String externalId = stringValue(body, "id");
         if (externalId.isEmpty()) {
             return parameterError("参数错误 id不能为空");
@@ -480,8 +489,11 @@ public class LocationTaskCompatService implements ActiveSafetyEventReportService
         if (codePointLength(stringValue(body, "describe")) > 1024) {
             return parameterError("参数错误 describe不能超过1024个字符串");
         }
-        Map<String, Object> event = findEventRaw(externalId);
-        if (event == null || !user.getTenantId().equals(string(event.get("tenant_id")))) {
+        EventKey key = EventKey.parse(externalId);
+        Map<String, Object> event = firstRow("SELECT * FROM " + EVENT
+                + " WHERE id = ? AND `no` = ? AND tenant_id = ? AND deleted_at = 0 FOR UPDATE",
+            key.getId(), key.getNo(), user.getTenantId());
+        if (event == null || requireAlarm && number(event.get("mod_type")).intValue() != 2) {
             return error(NOT_FOUND, "没找到记录");
         }
         int modStatus = intValue(body, "mod_status", 0);
@@ -490,7 +502,6 @@ public class LocationTaskCompatService implements ActiveSafetyEventReportService
             return parameterError("参数错误 mod_status 主动安全反馈时状态必须确定状态");
         }
 
-        EventKey key = EventKey.parse(externalId);
         LinkedHashMap<String, Object> feedbackData = new LinkedHashMap<String, Object>();
         feedbackData.put("describe", stringValue(body, "describe"));
         feedbackData.put("point", pointValue(body.get("point")));
@@ -525,10 +536,11 @@ public class LocationTaskCompatService implements ActiveSafetyEventReportService
                 eventData.put("work_order_data", workOrderData);
             }
         }
-        update.append(", data = CAST(? AS JSON) WHERE id = ? AND `no` = ?");
+        update.append(", data = CAST(? AS JSON) WHERE id = ? AND `no` = ? AND tenant_id = ? AND deleted_at = 0");
         args.add(toJson(eventData));
         args.add(key.getId());
         args.add(key.getNo());
+        args.add(user.getTenantId());
         jdbc.update(update.toString(), args.toArray());
         return LocationTaskResult.success();
     }
