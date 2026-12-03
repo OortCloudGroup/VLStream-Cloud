@@ -43,7 +43,10 @@ public class VlsSmartAnnotationController {
         @RequestParam(required = false) String reviewKind) { return R.data(service.predictions(id, page, state, hardOnly, reviewKind)); }
     @PostMapping("/{id}/predictions/{candidateId}") public R<Boolean> review(@PathVariable Long id, @PathVariable Long candidateId, @Valid @RequestBody SmartAnnotationRequests.Review request) { service.review(id, candidateId, request); return R.data(true); }
     @PostMapping("/{id}/confirm") public R<Boolean> confirm(@PathVariable Long id, @Valid @RequestBody SmartAnnotationRequests.ConfirmBatch request) { service.confirmBatch(id, request.getIds()); return R.data(true); }
-    @PostMapping("/{id}/confirm-all") public R<Boolean> confirmAll(@PathVariable Long id) { service.confirmAll(id); return R.data(true); }
+    @PostMapping("/{id}/confirm-all") public R<Boolean> confirmAll(@PathVariable Long id, @RequestParam(required = false) Long expectedRoundId) {
+        service.confirmAll(id, expectedRoundId);
+        return R.data(true);
+    }
     @GetMapping("/{id}/predictions/{candidateId}") public R<Map<String, Object>> prediction(@PathVariable Long id, @PathVariable Long candidateId) { return R.data(service.prediction(id, candidateId)); }
     @GetMapping("/{id}/predictions/{candidateId}/content")
     public void predictionImage(@PathVariable Long id, @PathVariable Long candidateId, HttpServletResponse response) throws IOException {
@@ -54,15 +57,20 @@ public class VlsSmartAnnotationController {
             StreamUtils.copy(image, response.getOutputStream());
         }
     }
-    @PostMapping("/{id}/next") public R<Boolean> next(@PathVariable Long id) { service.next(id); return R.data(true); }
+    @PostMapping("/{id}/next") public R<Boolean> next(@PathVariable Long id, @RequestParam(required = false) Long expectedRoundId) {
+        service.next(id, expectedRoundId);
+        return R.data(true);
+    }
     @PostMapping("/{id}/continue-llm")
     public R<Boolean> continueLlm(@PathVariable Long id, @Valid @RequestBody(required = false) SmartAnnotationRequests.PilotPrompt request) {
-        service.continueLlm(id, request == null ? null : request.getPrompt());
+        if (request == null) request = new SmartAnnotationRequests.PilotPrompt();
+        service.continueLlm(id, request.getPrompt(), request.getExpectedRoundId(), request.getExpectedPrompt());
         return R.data(true);
     }
     @PostMapping("/{id}/rerun-llm-pilot")
     public R<Boolean> rerunLlmPilot(@PathVariable Long id, @Valid @RequestBody(required = false) SmartAnnotationRequests.PilotPrompt request) {
-        service.rerunLlmPilot(id, request == null ? null : request.getPrompt());
+        if (request == null) request = new SmartAnnotationRequests.PilotPrompt();
+        service.rerunLlmPilot(id, request.getPrompt(), request.getExpectedRoundId(), request.getExpectedPrompt());
         return R.data(true);
     }
     @PostMapping("/{id}/finish") public R<Boolean> finish(@PathVariable Long id) { service.finish(id); return R.data(true); }

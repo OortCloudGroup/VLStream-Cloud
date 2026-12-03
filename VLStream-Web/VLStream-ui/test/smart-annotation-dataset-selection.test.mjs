@@ -365,7 +365,7 @@ test('spot-check filter requests pending spot-check candidates and clears on sta
 test('pilot preview never submits official labels and uses separate rerun and continue operations', async () => {
   const save = component.slice(component.indexOf('const saveReview ='), component.indexOf('const batchConfirm ='))
   const pilot = component.slice(component.indexOf('const continuePilot ='), component.indexOf('const retryLlm ='))
-  const detail = { value: { task: { id: '501', taskState: 'PILOT_REVIEW', llmPrompt: 'initial' }, canContinueLlm: false } }
+  const detail = { value: { task: { id: '501', taskState: 'PILOT_REVIEW', llmPrompt: 'initial' }, round: { id: '601' }, canContinueLlm: false } }
   const pilotPrompt = { value: '' }
   const rerunningPilot = { value: false }
   const requests = []
@@ -376,9 +376,11 @@ test('pilot preview never submits official labels and uses separate rerun and co
   })()`, {
     run: operation => operation(), detail, pilotReview: { value: true }, pilotPrompt, rerunningPilot,
     reviewItem: { value: { candidate: { id: '502' } } },
+    captureComputeIdentity: () => ({ assertCurrent() {} }),
+    uiText: value => value,
     reviewSmartPrediction: async () => requests.push('formal-review'),
-    rerunSmartLlmPilot: async (id, { prompt }) => requests.push(['rerun', id, prompt]),
-    continueSmartLlm: async id => requests.push(['continue', id]),
+    rerunSmartLlmPilot: async (id, { prompt, expectedRoundId, expectedPrompt }) => requests.push(['rerun', id, prompt, expectedRoundId, expectedPrompt]),
+    continueSmartLlm: async (id, { expectedRoundId, expectedPrompt }) => requests.push(['continue', id, expectedRoundId, expectedPrompt]),
     clearPredictions: () => {}, refresh: async () => {}
   })
   await saveReview({ boxes: [] })
@@ -388,11 +390,15 @@ test('pilot preview never submits official labels and uses separate rerun and co
   assert.equal(pilotPrompt.value, 'initial')
   assert.equal(rerunningPilot.value, true)
   pilotPrompt.value = '  revised  '
+  detail.value.round = { id: '602' }
+  await assert.rejects(rerunPilot(), /轮次已变化/)
+  assert.equal(rerunningPilot.value, true)
+  detail.value.round = { id: '601' }
   await rerunPilot()
   assert.equal(rerunningPilot.value, false)
   detail.value.canContinueLlm = true
   await continuePilot()
-  assert.deepEqual(requests, [['rerun', '501', 'revised'], ['continue', '501']])
+  assert.deepEqual(requests, [['rerun', '501', 'revised', '601', 'initial'], ['continue', '501', '601', 'initial']])
 })
 
 test('each annotation entry requests its own task mode while preserving the dataset filter', async () => {

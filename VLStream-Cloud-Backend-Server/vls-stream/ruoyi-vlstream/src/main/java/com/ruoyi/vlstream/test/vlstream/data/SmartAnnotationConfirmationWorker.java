@@ -8,6 +8,7 @@ import com.ruoyi.vlstream.test.vlstream.mapper.SmartAnnotationCandidateMapper;
 import com.ruoyi.vlstream.test.vlstream.mapper.SmartAnnotationTaskMapper;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.AnnotationImage;
 import lombok.RequiredArgsConstructor;
+import java.util.Objects;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
@@ -63,11 +64,13 @@ public class SmartAnnotationConfirmationWorker {
     boolean advance(Long id) {
         TransactionTemplate transaction = new TransactionTemplate(transactions);
         transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
-        Long[] selected = {null};
+        SmartAnnotationTask[] attempt = {null};
+        SmartAnnotationCandidate[] selected = {null};
         try {
             return Boolean.TRUE.equals(transaction.execute(status -> {
                 SmartAnnotationTask task = lockTask(id);
                 if (!isConfirming(task)) return false;
+                attempt[0] = task;
                 boolean automatic = "AUTO_CONFIRMING".equals(task.getTaskState());
                 SmartAnnotationRound round = service.current(task);
                 QueryWrapper<SmartAnnotationCandidate> query = service.<SmartAnnotationCandidate>scope().eq("round_id", round.getId())
@@ -80,7 +83,7 @@ public class SmartAnnotationConfirmationWorker {
                     if (round.getId().equals(frozenRoundId)) clearFrozenSamples();
                     return false;
                 }
-                selected[0] = candidate.getId();
+                selected[0] = candidate;
                 if (automatic) {
                     List<SmartAnnotationRequests.Box> regions = service.confirmationBoxes(task, service.boxes(candidate.getBoxesJson()), true);
                     service.verifyLlmAutoLabels(task, regions);
@@ -95,18 +98,24 @@ public class SmartAnnotationConfirmationWorker {
                 return true;
             }));
         } catch (ServiceException rejected) {
-            if (selected[0] == null) { failed(id); return false; }
+            if (selected[0] == null) { failed(attempt[0]); return false; }
             transaction.execute(status -> {
                 SmartAnnotationTask task = lockTask(id);
-                if (!isConfirming(task) || (task.getBulkCursor() != null && task.getBulkCursor() >= selected[0])) return null;
+                SmartAnnotationCandidate candidate = selected[0];
+                // The failed image transaction released its locks. Another reviewer or worker may now own the result.
+                if (!Objects.equals(attempt[0].getRoundNumber(), task.getRoundNumber())
+                    || !Objects.equals(attempt[0].getTaskState(), task.getTaskState())
+                    || (task.getBulkCursor() != null && task.getBulkCursor() >= candidate.getId())) return null;
+                if (candidates.selectCount(service.<SmartAnnotationCandidate>scope().eq("id", candidate.getId())
+                    .eq("round_id", candidate.getRoundId()).eq("review_state", "PENDING")) == 0L) return null;
                 String message = rejected.getMessage(); if (message.length() > 1000) message = message.substring(0, 1000);
-                candidates.update(null, new UpdateWrapper<SmartAnnotationCandidate>().eq("id", selected[0]).eq("tenant_id", data.tenant()).eq("review_state", "PENDING").set("review_error", message));
-                tasks.update(null, taskUpdate(id).set("bulk_cursor", selected[0]).set("bulk_processed", number(task.getBulkProcessed()) + 1)
+                candidates.update(null, new UpdateWrapper<SmartAnnotationCandidate>().eq("id", candidate.getId()).eq("tenant_id", data.tenant()).eq("review_state", "PENDING").set("review_error", message));
+                tasks.update(null, taskUpdate(id).set("bulk_cursor", candidate.getId()).set("bulk_processed", number(task.getBulkProcessed()) + 1)
                     .set("bulk_conflicts", number(task.getBulkConflicts()) + 1)); return null;
             });
             return true;
         } catch (RuntimeException failure) {
-            failed(id); log.warn("Smart annotation bulk confirmation failed for task {}", id, failure); return false;
+            failed(attempt[0]); log.warn("Smart annotation bulk confirmation failed for task {}", id, failure); return false;
         }
     }
 
@@ -136,6 +145,11 @@ public class SmartAnnotationConfirmationWorker {
     private UpdateWrapper<SmartAnnotationTask> taskUpdate(Long id) {
         return new UpdateWrapper<SmartAnnotationTask>().eq("id", id).eq("tenant_id", data.tenant()).in("task_state", "CONFIRMING", "AUTO_CONFIRMING");
     }
-    private void failed(Long id) { tasks.update(null, taskUpdate(id).set("task_state", "REVIEW").set("bulk_error", "批量确认中断，已确认结果保留；可重试剩余结果")); }
+    private void failed(SmartAnnotationTask attempt) {
+        if (attempt == null) return;
+        tasks.update(null, taskUpdate(attempt.getId()).eq("round_number", attempt.getRoundNumber())
+            .eq("task_state", attempt.getTaskState()).eq("bulk_cursor", attempt.getBulkCursor())
+            .set("task_state", "REVIEW").set("bulk_error", "批量确认中断，已确认结果保留；可重试剩余结果"));
+    }
     private int number(Integer value) { return value == null ? 0 : value; }
 }

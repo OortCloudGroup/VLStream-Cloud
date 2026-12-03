@@ -32,7 +32,11 @@ public class SmartAnnotationBrowserHarness {
         Files.createDirectories(artifacts().resolve("test-objects"));
         Tomcat tomcat = new Tomcat(); tomcat.setPort(38082); tomcat.setHostname("127.0.0.1"); tomcat.setBaseDir(artifacts().resolve("tomcat").toString()); tomcat.getConnector().setProperty("address", "127.0.0.1");
         Context servlet = tomcat.addContext("", artifacts().toString());
-        AnnotationConfigWebApplicationContext web = new AnnotationConfigWebApplicationContext(); web.register(WebConfig.class);
+        AnnotationConfigWebApplicationContext web = new AnnotationConfigWebApplicationContext();
+        web.setClassLoader(SmartAnnotationBrowserHarness.class.getClassLoader());
+        web.setServletContext(servlet.getServletContext());
+        web.register(WebConfig.class);
+        web.refresh();
         Tomcat.addServlet(servlet, "dispatcher", new DispatcherServlet(web)).setLoadOnStartup(1); servlet.addServletMappingDecoded("/", "dispatcher"); tomcat.start();
         DataTestConfiguration.initialize(web.getBean(DataSource.class));
         JdbcTemplate jdbc = new JdbcTemplate(web.getBean(DataSource.class));
@@ -61,7 +65,10 @@ public class SmartAnnotationBrowserHarness {
         int index = 0;
         for (AnnotationImage image : data.snapshot(dataset).getSamples()) {
             SmartAnnotationRequests.Box box = new SmartAnnotationRequests.Box(); box.setLabelId(index == 1 ? null : label.getId()); box.setClassName(index == 1 ? "car" : "车辆"); box.setX(120d); box.setY(180d); box.setWidth(260d); box.setHeight(140d); box.setConfidence(.86);
-            SmartAnnotationCandidate candidate = new SmartAnnotationCandidate(); candidate.setTaskId(task.getId()); candidate.setRoundId(round.getId()); candidate.setImageId(image.getId()); candidate.setImageWidth(640); candidate.setImageHeight(400); candidate.setReviewState("PENDING"); candidate.setUncertainty(.8 - index * .2); candidate.setHardExample(0); candidate.setBoxesJson(data.writeJson(index == 2 ? Collections.emptyList() : Collections.singletonList(box))); candidate.setIsDeleted(0); candidate.setStatus(1); sql.getMapper(SmartAnnotationCandidateMapper.class).insert(candidate); index++;
+            SmartAnnotationCandidate candidate = new SmartAnnotationCandidate(); candidate.setTaskId(task.getId()); candidate.setRoundId(round.getId()); candidate.setImageId(image.getId()); candidate.setImageWidth(640); candidate.setImageHeight(400); candidate.setReviewState("PENDING"); candidate.setUncertainty(.8 - index * .2); candidate.setHardExample(0);
+            List<SmartAnnotationRequests.Box> boxes = index == 2 ? Collections.emptyList() : Collections.singletonList(box);
+            candidate.setBoxesJson(data.writeJson(boxes)); candidate.setSummaryJson(data.writeJson(AnnotationPayloads.summary(boxes)));
+            candidate.setIsDeleted(0); candidate.setStatus(1); sql.getMapper(SmartAnnotationCandidateMapper.class).insert(candidate); index++;
         }
         Files.write(artifacts().resolve("browser-task.json"), data.writeJson(DataManagementService.map("taskId", task.getId().toString(), "datasetId", dataset.toString())).getBytes(StandardCharsets.UTF_8)); TenantContextHolder.clear();
     }
@@ -105,6 +112,13 @@ public class SmartAnnotationBrowserHarness {
         @org.springframework.beans.factory.annotation.Autowired ObjectMapper mapper;
         @Override @Bean DataMediaStorage storage() { return new DataMediaStorage() {
             @Override public String preview(String key) { return "http://127.0.0.1:38082/test-media/" + key; }
+            @Override public InputStream read(String key) {
+                Path directory = SmartAnnotationBrowserHarness.artifacts().resolve("test-objects").normalize();
+                Path file = directory.resolve(key).normalize();
+                if (!file.startsWith(directory)) throw new IllegalArgumentException("Unknown fixture path");
+                try { return Files.newInputStream(file); }
+                catch (IOException e) { throw new UncheckedIOException(e); }
+            }
         }; }
         @Bean VlsSmartAnnotationController smartController(SmartAnnotationService service) { return new VlsSmartAnnotationController(service, mock(SmartAnnotationWorker.class)); }
         @Bean VlsDatasetAnnotationController annotationController(DatasetAnnotationEditor editor) { return new VlsDatasetAnnotationController(editor); }

@@ -7,6 +7,7 @@ import com.ruoyi.vlstream.test.vlstream.pojo.entity.Algorithm;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.AlgorithmModel;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -22,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+@Tag("dev")
 class ImportedAlgorithmModelServiceTest {
     private VlsAlgorithmMapper algorithms;
     private IVlsAlgorithmModelService models;
@@ -37,6 +39,37 @@ class ImportedAlgorithmModelServiceTest {
     }
 
     @AfterEach void cleanup() { TenantContextHolder.clear(); }
+
+    @Test void annotationRequiresBothImmutableObjectsForTheSelectedTenantAndModelType() {
+        String path = "imports/07faa03a-acde-4b08-b9f5-92bf9d0436dc/weights/分类.PT";
+        String classes = ModelClassFileService.storagePath(path);
+        AlgorithmModel model = new AlgorithmModel();
+        model.setId(42L);
+        model.setTenantId("tenant-a");
+        model.setModelFormat("pt");
+        model.setAnnotationType("image_classification");
+        model.setModelPath(path);
+        when(storage.hasReadyFile(anyString(), anyString(), anyString())).thenCallRealMethod();
+        when(storage.find("tenant-a", path)).thenReturn(readyFile(path, "分类.PT"));
+        assertFalse(service.readyForAnnotation(model, "image_classification"));
+        when(storage.find("tenant-a", classes)).thenReturn(readyFile(classes, "data.yaml"));
+        assertTrue(service.readyForAnnotation(model, "image_classification"));
+        assertFalse(service.readyForAnnotation(model, "object_detection"));
+        TenantContextHolder.setTenantId("tenant-b");
+        assertFalse(service.readyForAnnotation(model, "image_classification"));
+        TenantContextHolder.setTenantId("tenant-a");
+        when(storage.find("tenant-a", classes)).thenReturn(readyFile("another-model", "data.yaml"));
+        assertFalse(service.readyForAnnotation(model, "image_classification"));
+        model.setModelPath("imports/other/weights/../elsewhere.pt");
+        assertFalse(service.readyForAnnotation(model, "image_classification"));
+    }
+
+    private static ModelArtifactObjectStore.StoredArtifact readyFile(String path, String name) {
+        String sha = ModelArtifactObjectStore.hash("test-bytes");
+        String key = "models/" + ModelArtifactObjectStore.hash("tenant-a") + "/"
+            + ModelArtifactObjectStore.hash(path) + "/" + sha + "/" + name;
+        return new ModelArtifactObjectStore.StoredArtifact("local-test", key, name, 10L, sha);
+    }
 
     @Test void importsPairedArtifactsWithoutInventingTrainingTask() throws Exception {
         Algorithm algorithm = new Algorithm();

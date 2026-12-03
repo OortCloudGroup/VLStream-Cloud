@@ -12,6 +12,7 @@ import com.ruoyi.vlstream.test.vlstream.enums.AlgorithmAnnotationTypeEnum;
 import com.ruoyi.vlstream.test.vlstream.mapper.*;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.*;
 import com.ruoyi.vlstream.test.vlstream.service.GpuTrainingSchedulerService;
+import com.ruoyi.vlstream.test.vlstream.service.ImportedAlgorithmModelService;
 import com.ruoyi.vlstream.test.vlstream.service.IVlsAnnotationInstanceService;
 import com.ruoyi.vlstream.test.vlstream.service.LlmAnnotationProviderService;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
@@ -45,6 +46,7 @@ public class SmartAnnotationService {
     private final GpuTrainingSchedulerService scheduler;
     private final DataMediaStorage storage;
     private final ObjectMapper json;
+    @org.springframework.beans.factory.annotation.Autowired(required = false) private ImportedAlgorithmModelService importedModels;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ruoyi.vlstream.test.vlstream.compute.SmartAnnotationComputeService compute;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -97,6 +99,13 @@ public class SmartAnnotationService {
         return round;
     }
 
+    private SmartAnnotationRound current(SmartAnnotationTask task, Long expectedRoundId) {
+        SmartAnnotationRound round = current(task);
+        if (expectedRoundId != null && !Objects.equals(expectedRoundId, round.getId()))
+            throw new ServiceException("标注任务的轮次已变化，请重新查看本轮候选", 409);
+        return round;
+    }
+
     public IPage<SmartAnnotationTask> list(Long datasetId, int page) {
         return list(datasetId, page, null);
     }
@@ -126,7 +135,11 @@ public class SmartAnnotationService {
         if (computeAccess != null) computeAccess.filterModels(modelSources);
         for (AlgorithmModel model : models.selectList(modelSources)) {
             Algorithm algorithm = model.getAlgorithmId() == null ? null : algorithms.selectOne(this.<Algorithm>scope().eq("id", model.getAlgorithmId()));
-            if (pt(model.getModelPath()) && compatible(type, algorithm)) sources.add(DataManagementService.map("id", model.getId().toString(), "type", "model", "name", model.getModelName() + " · V" + model.getVersion()));
+            if (compatible(type, algorithm) && availableModel(type, model)) {
+                Map<String, Object> option = DataManagementService.map("id", model.getId().toString(), "type", "model", "name", model.getModelName() + " · V" + model.getVersion());
+                if (model.getModelPath().startsWith("imports/")) option.put("requiresExclusiveCompute", true);
+                sources.add(option);
+            }
         }
         for (Algorithm algorithm : algorithms.selectList(this.<Algorithm>scope().isNotNull("pt_model_file_path").orderByDesc("id"))) {
             if (pt(algorithm.getPtModelFilePath()) && compatible(type, algorithm)) sources.add(DataManagementService.map("id", algorithm.getId().toString(), "type", "algorithm", "name", algorithm.getName() + " · 基础权重"));
@@ -244,7 +257,9 @@ public class SmartAnnotationService {
             if (source == null) throw new ServiceException("模型不存在或无权访问");
             Algorithm algorithm = source.getAlgorithmId() == null ? null : algorithms.selectOne(this.<Algorithm>scope().eq("id", source.getAlgorithmId()));
             if (!compatible(type, algorithm)) throw new ServiceException("模型与数据集标注类型不匹配");
+            if (!availableModel(type, source)) throw new ServiceException("所选模型没有可用的匹配 PT 权重，导入模型还需要同版本类别归档");
             task.setModelName(source.getModelName()); task.setModelPath(source.getModelPath());
+            return;
         } else if ("round".equals(task.getSourceType())) {
             SmartAnnotationRound source = round(task.getSourceId());
             SmartAnnotationTask owner = task(source.getTaskId());
@@ -270,6 +285,12 @@ public class SmartAnnotationService {
     }
 
     private boolean pt(String path) { return path != null && (path.startsWith("/") || path.startsWith("cloud-training/")) && path.endsWith(".pt") && !path.contains("/../"); }
+
+    private boolean availableModel(AnnotationTaskType type, AlgorithmModel model) {
+        String path = model.getModelPath();
+        return path != null && (path.startsWith("imports/")
+            ? importedModels != null && importedModels.readyForAnnotation(model, type.getCode()) : pt(path));
+    }
 
     private AnnotationTaskType requireType(String annotationType, List<AnnotationLabel> labels) {
         AnnotationTaskType type = AnnotationTaskType.of(annotationType);
@@ -374,7 +395,7 @@ public class SmartAnnotationService {
         return DataManagementService.map("task", taskView(task, canReadDiagnostics), "round", roundView(task, round, canReadDiagnostics), "rounds", history,
             "counts", counts, "pendingHard", pendingHard, "pendingSpotChecks", pendingSpotChecks,
             "canContinueLlm", SmartAnnotationTask.PILOT_REVIEW.equals(task.getTaskState()) && round.getPredictedCount() > 0,
-            "labels", data.datasetLabels(task.getDatasetId()), "maxRounds", maxRounds,
+            "labels", data.datasetLabels(task.getDatasetId()), "maxRounds", maxRounds, "roundActionGuards", true,
             "canUseRoundModel", task.getComputeNodeId() == null || canReadDiagnostics,
             "execution", execution);
     }
@@ -441,9 +462,24 @@ public class SmartAnnotationService {
         SmartAnnotationTask task = task(id);
         SmartAnnotationCandidate candidate = currentCandidate(task, candidateId);
         AnnotationImage image = data.sample(task.getDatasetId(), candidate.getImageId());
+        String revision = "REVIEW".equals(task.getTaskState()) && "PENDING".equals(candidate.getReviewState())
+            ? reviewRevision(task, candidate, image) : null;
         Map<String, Object> quality = predictionQuality(task, candidate);
         return DataManagementService.map("candidate", candidate, "imageName", image.getImageName(), "width", candidate.getImageWidth(), "height", candidate.getImageHeight(),
-            "previewUrl", storage.preview(image.getLocalPath()), "annotationType", task.getAnnotationType(), "predictionQuality", quality);
+            "previewUrl", storage.preview(image.getLocalPath()), "annotationType", task.getAnnotationType(), "predictionQuality", quality, "reviewRevision", revision);
+    }
+
+    private String reviewRevision(SmartAnnotationTask task, SmartAnnotationCandidate candidate, AnnotationImage image) {
+        List<AnnotationInstance> existing = instances.selectList(this.<AnnotationInstance>scope()
+            .eq("annotation_id", task.getDatasetId()).eq("image_id", image.getId()));
+        List<List<String>> labels = data.datasetLabels(task.getDatasetId()).stream().sorted(Comparator.comparing(AnnotationLabel::getId))
+            .map(label -> Arrays.asList(label.getId().toString(), label.getName())).collect(Collectors.toList());
+        List<Object> shown = Arrays.asList(data.tenant(), task.getId(), task.getDatasetId(), task.getAnnotationType(),
+            candidate.getRoundId(), candidate.getId(), image.getId(), image.getImageName(), image.getMediaWidth(), image.getMediaHeight(),
+            candidate.getImageWidth(), candidate.getImageHeight(), candidate.getBoxesJson(), candidate.getLlmInputSha256(),
+            candidate.getHardExample(), candidate.getLlmReviewKind(), candidate.getReviewError(), labels,
+            DatasetAnnotationEditor.revision(image, existing));
+        return org.apache.commons.codec.digest.DigestUtils.sha256Hex(data.writeJson(shown));
     }
 
     public InputStream predictionImage(Long id, Long candidateId) {
@@ -529,6 +565,13 @@ public class SmartAnnotationService {
         SmartAnnotationCandidate candidate = candidates.selectOne(this.<SmartAnnotationCandidate>scope().eq("id", candidateId)
             .eq("round_id", current(task).getId()).eq("task_id", id));
         if (candidate == null) throw new ServiceException("预标注结果不存在或不属于当前轮次");
+        if (request.getExpectedRevision() != null) {
+            if (!"REVIEW".equals(task.getTaskState()) || !"PENDING".equals(candidate.getReviewState()))
+                throw new ServiceException("候选处理状态已变化，请重新查看原候选", 409);
+            AnnotationImage image = data.sample(task.getDatasetId(), candidate.getImageId());
+            if (!request.getExpectedRevision().equals(reviewRevision(task, candidate, image)))
+                throw new ServiceException("候选、图片、类别或已有标注发生变化，请重新查看原图", 409);
+        }
         if (!"PENDING".equals(candidate.getReviewState())) return; // Safe retry after a lost HTTP response.
         if (request.isSkip()) { candidate.setReviewState("SKIPPED"); candidates.updateById(candidate); return; }
         AnnotationImage frozen = snapshot(task, current(task)).getSamples().stream()
@@ -616,10 +659,15 @@ public class SmartAnnotationService {
 
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void next(Long id) {
+        next(id, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public void next(Long id, Long expectedRoundId) {
         SmartAnnotationTask task = task(id); data.lockDatasetForTask(task.getDatasetId()); task = task(id);
+        SmartAnnotationRound round = current(task, expectedRoundId);
         if (!"active".equals(task.getMode()) || !"REVIEW".equals(task.getTaskState()) || task.getRoundNumber() >= maxRounds)
             throw new ServiceException("当前任务不能启动下一轮");
-        SmartAnnotationRound round = current(task);
         requireRoundModelAccess(task, round);
         if (candidates.selectCount(this.<SmartAnnotationCandidate>scope().eq("round_id", round.getId()).eq("hard_example", 1).eq("review_state", "PENDING")) > 0)
             throw new ServiceException("请先完成本轮难例的确认或跳过");
@@ -627,7 +675,11 @@ public class SmartAnnotationService {
             throw new ServiceException("本轮尚未增加已确认样本，请先确认标注后继续学习");
         DatasetSnapshot snapshot = data.snapshotForVersion(task.getDatasetId());
         validateInput(snapshot, task.getMode(), false);
-        task.setModelPath(round.getModelPath()); task.setRoundNumber(task.getRoundNumber() + 1); task.setTaskState("QUEUED"); tasks.updateById(task);
+        task.setModelPath(round.getModelPath()); task.setRoundNumber(task.getRoundNumber() + 1); task.setTaskState("QUEUED");
+        // Batch counters report on the current round. Its predecessor has already finished reviewing.
+        task.setBulkCursor(0L); task.setBulkTotal(0); task.setBulkProcessed(0);
+        task.setBulkAccepted(0); task.setBulkConflicts(0); task.setBulkError("");
+        tasks.updateById(task);
         enqueueRound(task, snapshot);
     }
 
@@ -649,8 +701,13 @@ public class SmartAnnotationService {
 
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void continueLlm(Long id, String requestedPrompt) {
+        continueLlm(id, requestedPrompt, null, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public void continueLlm(Long id, String requestedPrompt, Long expectedRoundId, String expectedPrompt) {
         SmartAnnotationTask task = lockLlmPilot(id);
-        SmartAnnotationRound round = current(task);
+        SmartAnnotationRound round = checkedPilotRound(task, expectedRoundId, expectedPrompt);
         if (round.getPredictedCount() == 0) throw new ServiceException("请先取得可检查的试标结果");
 
         int deferred = candidates.update(null, roundCandidates(round).eq("review_state", SmartAnnotationCandidate.DEFERRED)
@@ -665,8 +722,13 @@ public class SmartAnnotationService {
 
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void rerunLlmPilot(Long id, String requestedPrompt) {
+        rerunLlmPilot(id, requestedPrompt, null, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public void rerunLlmPilot(Long id, String requestedPrompt, Long expectedRoundId, String expectedPrompt) {
         SmartAnnotationTask task = lockLlmPilot(id);
-        SmartAnnotationRound round = current(task);
+        SmartAnnotationRound round = checkedPilotRound(task, expectedRoundId, expectedPrompt);
         String prompt = requestedPrompt == null ? task.getLlmPrompt() : requestedPrompt.trim();
         resetPilotResults(round, SmartAnnotationCandidate.PILOT);
         queueLlm(task, round, prompt, SmartAnnotationRound.LLM_PILOT_STAGE, round.getProgressTotal(), 0, 0, 0);
@@ -677,8 +739,15 @@ public class SmartAnnotationService {
         SmartAnnotationTask task = taskForUpdate(id);
         if (!"llm".equals(task.getMode()) || !SmartAnnotationTask.PILOT_REVIEW.equals(task.getTaskState()))
             throw new ServiceException("当前任务未处于试标检查阶段");
-        verifyLlmSubmission(task);
         return task;
+    }
+
+    private SmartAnnotationRound checkedPilotRound(SmartAnnotationTask task, Long expectedRoundId, String expectedPrompt) {
+        SmartAnnotationRound round = current(task, expectedRoundId);
+        if (expectedPrompt != null && !expectedPrompt.equals(Objects.toString(task.getLlmPrompt(), "")))
+            throw new ServiceException("试标提示词已变化，请重新查看本次试标", 409);
+        verifyLlmSubmission(task);
+        return round;
     }
 
     private void resetPilotResults(SmartAnnotationRound round, String reviewKind) {
@@ -780,13 +849,20 @@ public class SmartAnnotationService {
 
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void confirmAll(Long id) {
+        confirmAll(id, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public void confirmAll(Long id, Long expectedRoundId) {
         SmartAnnotationTask task = task(id); data.lockDatasetForTask(task.getDatasetId()); task = task(id);
+        SmartAnnotationRound round = current(task, expectedRoundId);
         if (Arrays.asList("CONFIRMING", "AUTO_CONFIRMING").contains(task.getTaskState())) return;
         if (!"REVIEW".equals(task.getTaskState())) throw new ServiceException("当前任务不可批量确认");
-        QueryWrapper<SmartAnnotationCandidate> pending = this.<SmartAnnotationCandidate>scope().eq("round_id", current(task).getId()).eq("review_state", "PENDING");
+        QueryWrapper<SmartAnnotationCandidate> pending = this.<SmartAnnotationCandidate>scope().eq("round_id", round.getId()).eq("review_state", "PENDING");
         if ("llm".equals(task.getMode())) llmAutoEligible(pending);
         int total = candidates.selectCount(pending).intValue();
         if ("llm".equals(task.getMode()) && total == 0) throw new ServiceException("剩余大模型候选需要逐图复核");
+        if (total == 0 && expectedRoundId != null && task.getBulkTotal() != null && task.getBulkTotal() > 0) return;
         tasks.update(null, new UpdateWrapper<SmartAnnotationTask>().eq("id", id).eq("tenant_id", data.tenant()).set("task_state", "CONFIRMING")
             .set("bulk_cursor", 0).set("bulk_total", total).set("bulk_processed", 0).set("bulk_accepted", 0).set("bulk_conflicts", 0).set("bulk_error", null));
     }

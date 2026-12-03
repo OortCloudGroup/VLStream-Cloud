@@ -27,6 +27,8 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -37,6 +39,8 @@ public class ImportedAlgorithmModelService {
     private static final long MAX_PT_BYTES = 500L * 1024 * 1024;
     private static final long MAX_YAML_BYTES = 1024 * 1024;
     private static final int MAX_ZIP_ENTRIES = 32;
+    private static final Pattern IMPORTED_PT = Pattern.compile(
+        "imports/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/weights/([\\p{L}\\p{N}._-]{0,197}(?i:\\.pt))");
 
     private final VlsAlgorithmMapper algorithms;
     private final IVlsAlgorithmModelService models;
@@ -44,6 +48,19 @@ public class ImportedAlgorithmModelService {
 
     @Value("${vlstream.model-storage.temp-dir:${java.io.tmpdir}/vls-model-storage}")
     private String tempDir;
+
+    /** Validates an existing model record and both of its immutable, tenant-scoped archive objects. */
+    public boolean readyForAnnotation(AlgorithmModel model, String annotationType) {
+        String tenant = ModelArtifactObjectStore.tenant();
+        if (!tenant.equals(model.getTenantId()) || model.getId() == null || model.getTrainingId() != null
+            || !"pt".equals(model.getModelFormat()) || !annotationType.equals(model.getAnnotationType())
+            || model.getModelPath() == null) return false;
+        String path = model.getModelPath();
+        Matcher imported = IMPORTED_PT.matcher(path);
+        return imported.matches()
+            && storage.hasReadyFile(tenant, path, imported.group(1))
+            && storage.hasReadyFile(tenant, ModelClassFileService.storagePath(path), "data.yaml");
+    }
 
     public AlgorithmModel importModel(Long algorithmId, String annotationType, String modelName, Integer version,
                                       String description, MultipartFile pt, MultipartFile dataYaml) throws IOException {

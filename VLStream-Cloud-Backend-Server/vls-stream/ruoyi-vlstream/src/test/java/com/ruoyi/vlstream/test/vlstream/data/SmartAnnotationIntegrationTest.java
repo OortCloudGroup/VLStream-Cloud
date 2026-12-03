@@ -37,6 +37,7 @@ import javax.sql.DataSource;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
@@ -119,6 +120,91 @@ class SmartAnnotationIntegrationTest {
         result.setBoxesJson(data.writeJson(Collections.singletonList(box))); result.setHardExample(1); result.setUncertainty(.2); result.setReviewState("PENDING"); result.setIsDeleted(0); result.setStatus(1);
         result.setSummaryJson(data.writeJson(AnnotationPayloads.summary(Collections.singletonList(box))));
         sql.getMapper(SmartAnnotationCandidateMapper.class).insert(result); return result;
+    }
+
+    private SmartAnnotationRequests.Review reviewShown(SmartAnnotationTask task, SmartAnnotationCandidate candidate) {
+        Map<String,Object> shown = smart.prediction(task.getId(), candidate.getId());
+        String revision = (String) shown.get("reviewRevision");
+        assertTrue(revision != null && revision.matches("[0-9a-f]{64}"));
+        SmartAnnotationRequests.Review request = new SmartAnnotationRequests.Review();
+        request.setExpectedRevision(revision);
+        request.setBoxes(smart.boxes(((SmartAnnotationCandidate) shown.get("candidate")).getBoxesJson()));
+        return request;
+    }
+
+    @Test void strictPreviewAcceptsCorrectsAndSkipsOnlyItsOwnCandidate() throws Exception {
+        Long first = image(1), second = image(2), third = image(3);
+        SmartAnnotationTask task = create("model");
+        SmartAnnotationCandidate a = prediction(task, first, label), b = prediction(task, second, label), c = prediction(task, third, label);
+        SmartAnnotationRequests.Review accept = reviewShown(task, a), edit = reviewShown(task, b), skip = reviewShown(task, c);
+        edit.getBoxes().get(0).setX(12d);
+        skip.setSkip(true);
+        assertThrows(ServiceException.class, () -> smart.review(task.getId(), b.getId(), accept));
+        smart.review(task.getId(), a.getId(), accept);
+        smart.review(task.getId(), b.getId(), edit);
+        smart.review(task.getId(), c.getId(), skip);
+        assertThrows(ServiceException.class, () -> smart.review(task.getId(), a.getId(), accept));
+        assertEquals("ACCEPTED", visionState(first));
+        assertEquals("ACCEPTED", visionState(second));
+        assertEquals("SKIPPED", visionState(third));
+        List<AnnotationInstance> saved = data.snapshot(dataset).getInstances();
+        assertEquals(2, saved.size());
+        AnnotationInstance corrected = saved.stream().filter(i -> second.equals(i.getImageId())).findFirst().get();
+        assertEquals(12d, context.getBean(ObjectMapper.class).readTree(corrected.getAnnotationData()).path("x").asDouble());
+        assertFalse(saved.stream().anyMatch(i -> third.equals(i.getImageId())));
+    }
+
+    @Test void strictPreviewChecksDisplayedImageLabelsAndCurrentRoundBeforeWriting() {
+        Long id = image(1);
+        SmartAnnotationTask task = create("model");
+        SmartAnnotationCandidate candidate = prediction(task, id, label);
+        SmartAnnotationRequests.Review first = reviewShown(task, candidate);
+        jdbc.update("UPDATE vls_annotation_label SET name='corrected label' WHERE id=?", label);
+        assertThrows(ServiceException.class, () -> smart.review(task.getId(), candidate.getId(), first));
+        SmartAnnotationRequests.Review second = reviewShown(task, candidate);
+        second.setSkip(true);
+        jdbc.update("UPDATE vls_annotation_image SET content_sha256='changed' WHERE id=?", id);
+        assertThrows(ServiceException.class, () -> smart.review(task.getId(), candidate.getId(), second));
+        SmartAnnotationRequests.Review latest = reviewShown(task, candidate);
+        assertThrows(ServiceException.class, () -> smart.confirmAll(task.getId(), 42L));
+        jdbc.update("UPDATE vls_smart_annotation_task SET task_state='CONFIRMING' WHERE id=?", task.getId());
+        assertThrows(ServiceException.class, () -> smart.review(task.getId(), candidate.getId(), latest));
+        assertEquals("PENDING", visionState(id));
+        assertTrue(data.snapshot(dataset).getInstances().isEmpty());
+    }
+
+    @Test void concurrentAcceptAndSkipCanCommitOnlyOneDecision() throws Exception {
+        Long imageId = image(1);
+        SmartAnnotationTask task = create("model");
+        SmartAnnotationCandidate candidate = prediction(task, imageId, label);
+        SmartAnnotationRequests.Review accept = reviewShown(task, candidate), skip = reviewShown(task, candidate);
+        skip.setSkip(true);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2), go = new CountDownLatch(1);
+        List<Future<Boolean>> decisions = new ArrayList<>();
+        try {
+            for (SmartAnnotationRequests.Review decision : Arrays.asList(accept, skip)) {
+                decisions.add(pool.submit(() -> {
+                    TenantContextHolder.setTenantId("tenant-a");
+                    try {
+                        ready.countDown();
+                        if (!go.await(5, TimeUnit.SECONDS)) throw new AssertionError("Missing concurrent reviewer");
+                        smart.review(task.getId(), candidate.getId(), decision);
+                        return true;
+                    } catch (ServiceException changed) {
+                        assertTrue(changed.getMessage().contains("状态已变化"));
+                        return false;
+                    } finally { TenantContextHolder.clear(); }
+                }));
+            }
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            go.countDown();
+            boolean accepted = decisions.get(0).get(10, TimeUnit.SECONDS);
+            boolean skipped = decisions.get(1).get(10, TimeUnit.SECONDS);
+            assertNotEquals(accepted, skipped);
+            assertEquals(accepted ? "ACCEPTED" : "SKIPPED", visionState(imageId));
+            assertEquals(accepted ? 1 : 0, data.snapshot(dataset).getInstances().size());
+        } finally { pool.shutdownNow(); }
     }
 
     @Test void migrationAndReviewPersistCorrectProgressAndInvalidatePublishedDataset() {
@@ -440,7 +526,15 @@ class SmartAnnotationIntegrationTest {
         SmartAnnotationLlmWorker worker = context.getBean(SmartAnnotationLlmWorker.class);
         for (int i = 0; i < 3; i++) worker.advance(id);
         Long originalPreviewImage = visionReviewCandidates(id, "PILOT").get(0).getImageId();
-        api.perform(post(path + "/rerun-llm-pilot").contentType(MediaType.APPLICATION_JSON).content("{\"prompt\":\"revised guidance\"}"))
+        Long roundId = smart.current(task).getId();
+        asMember("102", () -> {
+            Map<String, Object> detail = smart.detail(id);
+            assertEquals(true, detail.get("roundActionGuards"));
+            assertEquals("initial guidance", ((SmartAnnotationTask) detail.get("task")).getLlmPrompt());
+        });
+        String guardedChange = new ObjectMapper().writeValueAsString(DataManagementService.map(
+            "expectedRoundId", roundId.toString(), "expectedPrompt", "initial guidance", "prompt", "revised guidance"));
+        api.perform(post(path + "/rerun-llm-pilot").contentType(MediaType.APPLICATION_JSON).content(guardedChange))
             .andExpect(status().isOk());
         for (int i = 0; i < 3; i++) worker.advance(id);
         api.perform(get(path)).andExpect(status().isOk()).andExpect(jsonPath("$.data.task.taskState").value("PILOT_REVIEW"));
@@ -450,7 +544,22 @@ class SmartAnnotationIntegrationTest {
         assertTrue(data.snapshot(dataset).getInstances().isEmpty());
         verify(provider, times(1)).annotate(anyString(), anyLong(), anyString(), anyString(), contains("revised guidance"), any(byte[].class));
 
-        api.perform(post(path + "/continue-llm")).andExpect(status().isOk());
+        for (String operation : Arrays.asList("/rerun-llm-pilot", "/continue-llm")) {
+            for (Map<String, Object> stale : Arrays.asList(
+                    DataManagementService.map("expectedRoundId", roundId.toString(), "expectedPrompt", "initial guidance"),
+                    DataManagementService.map("expectedRoundId", "42", "expectedPrompt", "revised guidance"))) {
+                String body = new ObjectMapper().writeValueAsString(stale);
+                org.springframework.web.util.NestedServletException rejected = assertThrows(org.springframework.web.util.NestedServletException.class,
+                    () -> api.perform(post(path + operation).contentType(MediaType.APPLICATION_JSON).content(body)));
+                assertEquals(Integer.valueOf(409), ((ServiceException) rejected.getCause()).getCode());
+            }
+        }
+        assertEquals("PILOT_REVIEW", smart.task(id).getTaskState());
+        assertEquals("revised guidance", smart.task(id).getLlmPrompt());
+        assertEquals(originalPreviewImage, visionReviewCandidates(id, "PILOT").get(0).getImageId());
+        String guardedContinue = new ObjectMapper().writeValueAsString(DataManagementService.map(
+            "expectedRoundId", roundId.toString(), "expectedPrompt", "revised guidance"));
+        api.perform(post(path + "/continue-llm").contentType(MediaType.APPLICATION_JSON).content(guardedContinue)).andExpect(status().isOk());
         for (int i = 0; i < 4; i++) worker.advance(id);
         context.getBean(SmartAnnotationConfirmationWorker.class).tick();
         api.perform(get(path)).andExpect(status().isOk()).andExpect(jsonPath("$.data.task.taskState").value("REVIEW"))
@@ -684,8 +793,18 @@ class SmartAnnotationIntegrationTest {
         SmartAnnotationRequests.Review review = new SmartAnnotationRequests.Review(); review.setBoxes(smart.boxes(confirmed.getBoxesJson())); smart.review(task.getId(), confirmed.getId(), review);
         assertEquals(0, data.projects("SMART", 1, 20, true, false).getTotal());
         assertEquals(false, data.projects("SMART", 1, 20, false, true).getRecords().get(0).getDatasetGenerated());
-        smart.next(task.getId()); SmartAnnotationTask next = smart.task(task.getId());
+        Long seen = smart.current(task).getId();
+        assertEquals(Integer.valueOf(409), assertThrows(ServiceException.class, () -> smart.next(task.getId(), 42L)).getCode());
+        asMember("102", () -> assertEquals(Integer.valueOf(403),
+            assertThrows(ServiceException.class, () -> smart.next(task.getId(), seen)).getCode()));
+        assertEquals(1, smart.task(task.getId()).getRoundNumber());
+        jdbc.update("UPDATE vls_smart_annotation_task SET bulk_total=1,bulk_accepted=1,bulk_processed=1 WHERE id=?", task.getId());
+        smart.next(task.getId(), seen);
+        SmartAnnotationTask next = smart.task(task.getId());
         assertEquals(2, next.getRoundNumber()); assertEquals("QUEUED", next.getTaskState());
+        assertNotEquals(seen, smart.current(next).getId());
+        assertEquals(0, next.getBulkAccepted()); assertEquals(0, next.getBulkProcessed()); assertEquals(0, next.getBulkTotal());
+        assertEquals(Integer.valueOf(409), assertThrows(ServiceException.class, () -> smart.next(task.getId(), seen)).getCode());
         DatasetSnapshot snapshot = smart.snapshot(next, smart.current(next));
         assertEquals(11, snapshot.getInstances().size()); assertEquals(100, SmartAnnotationService.unannotated(snapshot).size());
         assertEquals(3, data.versions(dataset).size());
@@ -747,6 +866,26 @@ class SmartAnnotationIntegrationTest {
         TrainingDatasetLayout layout = new TrainingDatasetLayout(type, frozen.getLabels());
         assertFalse(layout.annotations(first, "train", own, 100, 80).isEmpty());
         assertEquals(type, smart.task(task.getId()).getAnnotationType());
+    }
+
+    @Test void guardedBulkRetryKeepsTheCompletedRoundReceipt() {
+        Long sample = image(1);
+        SmartAnnotationTask task = create("model");
+        prediction(task, sample, label);
+        Long id = task.getId();
+        Long roundId = smart.current(task).getId();
+        smart.confirmAll(id, roundId);
+        smart.confirmAll(id, roundId);
+        assertEquals("CONFIRMING", smart.task(id).getTaskState());
+        context.getBean(SmartAnnotationConfirmationWorker.class).tick();
+        smart.confirmAll(id, roundId);
+        SmartAnnotationTask saved = smart.task(id);
+        assertEquals("REVIEW", saved.getTaskState());
+        assertEquals(1, saved.getBulkTotal());
+        assertEquals(1, saved.getBulkProcessed());
+        assertEquals(1, saved.getBulkAccepted());
+        assertEquals(0, saved.getBulkConflicts());
+        assertEquals(1, data.snapshot(dataset).getInstances().size());
     }
 
     @Test void bulkConfirmationKeepsInvalidResultsPendingAndCanResume() {

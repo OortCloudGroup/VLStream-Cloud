@@ -29,6 +29,8 @@ public final class SmartAnnotationRequests {
     @Data
     public static class PilotPrompt {
         @Size(max = 2000) private String prompt;
+        @Positive private Long expectedRoundId;
+        @Size(max = 2000) private String expectedPrompt;
     }
 
     @Data
@@ -47,6 +49,7 @@ public final class SmartAnnotationRequests {
     public static class Review {
         @NotNull @Size(max = 1000) @Valid private List<Box> boxes;
         private boolean skip;
+        @Pattern(regexp = "[0-9a-f]{64}") private String expectedRevision;
     }
 
     @Data

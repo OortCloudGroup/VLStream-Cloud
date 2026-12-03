@@ -140,7 +140,7 @@
           </p>
           <p v-else-if="datasetIssue" id="llm-dataset-issue" class="hint" role="status">{{ $tp(datasetIssue) }}</p>
         </el-form-item>
-        <el-form-item v-if="form.mode !== 'llm'" :label="$tp('GPU 设备')"><div style="width:100%"><TrainingComputeSelector v-model="form.computeNodeId" :nodes="computeNodes" :loading="computeLoading" :disabled="busy" :node-label="node => node.name || String(node.id)" @reload="loadCompute" /><el-button link :disabled="computeLoading" @click="loadCompute">{{ $tp('刷新') }}</el-button><p v-if="form.computeNodeId && !selectedCompute?.schedulable" class="hint">{{ $tp('请先在算力市场完成开机与环境检查') }}</p></div></el-form-item>
+        <el-form-item v-if="form.mode !== 'llm'" :label="$tp('GPU 设备')"><div style="width:100%"><TrainingComputeSelector v-model="form.computeNodeId" :nodes="compatibleNodes" :loading="computeLoading" :disabled="busy" :node-label="node => node.name || String(node.id)" @reload="loadCompute" /><el-button link :disabled="computeLoading" @click="loadCompute">{{ $tp('刷新') }}</el-button><p v-if="form.computeNodeId && !selectedCompute?.schedulable" class="hint">{{ $tp('请先在算力市场完成开机与环境检查') }}</p></div></el-form-item>
         <el-form-item :label="$tp('任务名称')"><el-input v-model="form.taskName" maxlength="80" :disabled="busy" /></el-form-item>
         <template v-if="form.mode === 'llm'">
           <el-form-item :label="$tp('大模型提供商')">
@@ -218,7 +218,8 @@
 <script setup>
 import { translatePhrase as uiText } from '@/i18n'
 
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { annotationComputeNodes } from '@/utils/trainingComputeQueue.mjs'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { listDataProjects } from '@/api/dataManagement'
@@ -245,6 +246,7 @@ const predictions = ref([]); const predictionTotal = ref(0); const reviewItem = 
 const predictionsLoading = ref(false)
 const rerunningPilot = ref(false)
 const pilotPrompt = ref('')
+let editedPilot
 const llmQualityDefaults = { llmConfidence: 0.50, llmPilotEnabled: true, llmPilotSize: 10, llmReviewPercent: 5 }
 const form = reactive({
   datasetId: '', taskName: '', mode: props.llmOnly ? 'llm' : 'active',
@@ -264,7 +266,6 @@ const confidenceThreshold = computed({
 })
 const activeLearning = computed(() => form.mode === 'active')
 const computeNodes = ref([]); const computeLoading = ref(false)
-const selectedCompute = computed(() => computeNodes.value.find(node => String(node.id) === form.computeNodeId))
 let computeSequence = 0
 const loadCompute = async () => {
   const sequence = ++computeSequence; const identity = captureComputeIdentity()
@@ -293,6 +294,12 @@ const queueMessage = computed(() => {
   return uiText(llmTask.value ? '任务已入队，等待调用视觉模型。' : '已进入 GPU 队列，等待前序训练或智能标注任务结束。')
 })
 const sources = computed(() => (options.value?.sources || []).filter(source => form.mode === 'active' || source.type !== 'algorithm'))
+const selectedSource = computed(() => sources.value.find(s => s.type + ':' + s.id === sourceKey.value))
+const compatibleNodes = computed(() => annotationComputeNodes(computeNodes.value, selectedSource.value))
+const selectedCompute = computed(() => compatibleNodes.value.find(node => String(node.id) === form.computeNodeId))
+watch(compatibleNodes, () => {
+  if (selectedSource.value?.requiresExclusiveCompute && form.computeNodeId && !selectedCompute.value) form.computeNodeId = ''
+})
 const sourceLabel = source => {
   if (source.type === 'system') return `${uiText('系统基础模型')} · ${uiText(typeNames[options.value?.annotationType])}`
   if (source.type === 'algorithm') return source.name.replace(/ · 基础权重$/, ` · ${uiText('基础权重')}`)
@@ -677,28 +684,38 @@ const saveReview = request => run(async () => {
 })
 const batchConfirm = () => run(async () => { await ElMessageBox.confirm(uiText('将本页 {value0} 张图片当前显示的预测结果保存为正式标注。请先检查预测效果。', { value0: confirmable.value.length }), uiText('批量确认'), { type: 'warning' }); await confirmSmartBatch(detail.value.task.id, confirmable.value.map(row => row.candidate.id)); await refresh() })
 const confirmRoundPredictions = () => run(async () => {
+  const {task, round} = detail.value
+  const identity = captureComputeIdentity()
   await ElMessageBox.confirm(
     uiText('将按审核页显示的结果校验本轮 {value0} 张待确认图片。通过校验的图片将保存为正式标注，其余图片可逐张审核。', { value0: detail.value.counts.PENDING || 0 }),
     uiText('确认本轮已通过标注'),
     { type: 'warning', confirmButtonText: uiText('保存通过校验的标注') }
   )
-  await confirmAllSmartPredictions(detail.value.task.id)
+  identity.assertCurrent()
+  await confirmAllSmartPredictions(task.id, round.id)
   await refresh()
 })
 const perform = operation => run(async () => { await operation(detail.value.task.id); await refresh() })
 const continuePilot = () => run(async () => {
   if (!pilotReview.value || !detail.value.canContinueLlm) return
-  await continueSmartLlm(detail.value.task.id)
+  const {task, round} = detail.value
+  await continueSmartLlm(task.id, {expectedRoundId:round.id, expectedPrompt:task.llmPrompt || ''})
   clearPredictions()
   await refresh()
 })
 const openPilotRerun = () => {
-  pilotPrompt.value = detail.value.task.llmPrompt || ''
+  const {task, round} = detail.value
+  pilotPrompt.value = task.llmPrompt || ''
+  editedPilot = {taskId:task.id, expectedRoundId:round.id, expectedPrompt:pilotPrompt.value, identity:captureComputeIdentity()}
   rerunningPilot.value = true
 }
 const rerunPilot = () => run(async () => {
-  if (!pilotReview.value) return
-  await rerunSmartLlmPilot(detail.value.task.id, { prompt: pilotPrompt.value.trim() })
+  if (!pilotReview.value || !editedPilot) return
+  const {taskId, expectedRoundId, expectedPrompt, identity} = editedPilot
+  identity.assertCurrent()
+  if (detail.value.task.id !== taskId || detail.value.round.id !== expectedRoundId) throw new Error(uiText('当前轮次已变化，请重新查看。'))
+  await rerunSmartLlmPilot(taskId, {prompt:pilotPrompt.value.trim(), expectedRoundId, expectedPrompt})
+  editedPilot = null
   rerunningPilot.value = false
   clearPredictions()
   await refresh()
@@ -708,7 +725,15 @@ const retryLlm = () => run(async () => {
   await retrySmartTask(detail.value.task.id)
   await refresh()
 })
-const next = () => run(async () => { await ElMessageBox.confirm(uiText('使用当前已确认标注训练下一轮模型，并重新筛选剩余图片。未确认结果不会用于训练。'), uiText('继续主动学习')); await nextSmartRound(detail.value.task.id); clearPredictions(); await refresh() })
+const next = () => run(async () => {
+  const {task, round} = detail.value
+  const identity = captureComputeIdentity()
+  await ElMessageBox.confirm(uiText('使用当前已确认标注训练下一轮模型，并重新筛选剩余图片。未确认结果不会用于训练。'), uiText('继续主动学习'))
+  identity.assertCurrent()
+  await nextSmartRound(task.id, round.id)
+  clearPredictions()
+  await refresh()
+})
 const finish = () => run(async () => { await ElMessageBox.confirm(uiText('完成任务并保存数据集版本。未确认结果会保留在任务记录中，不会自动写入正式标注。'), uiText('完成智能标注')); await finishSmartTask(detail.value.task.id); await refresh() })
 const cancel = () => run(async () => {
   await ElMessageBox.confirm(uiText(llmTask.value

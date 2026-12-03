@@ -81,7 +81,7 @@ public class DatasetAnnotationEditor {
         } catch (Exception ex) { throw new ServiceException("无法读取图片尺寸，请检查样本文件"); }
     }
 
-    private String revision(AnnotationImage image, List<AnnotationInstance> instances) {
+    static String revision(AnnotationImage image, List<AnnotationInstance> instances) {
         try {
             List<String> content = instances.stream().sorted(Comparator.comparing(AnnotationInstance::getId))
                 .map(item -> item.getId() + ":" + item.getLabelId() + ":" + item.getAnnotationType() + ":" + item.getAnnotationData()).collect(Collectors.toList());

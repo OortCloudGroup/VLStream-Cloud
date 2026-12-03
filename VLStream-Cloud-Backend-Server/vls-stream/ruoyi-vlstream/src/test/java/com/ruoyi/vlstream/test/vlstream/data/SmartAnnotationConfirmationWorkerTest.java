@@ -20,12 +20,12 @@ class SmartAnnotationConfirmationWorkerTest {
         DataManagementService data = mock(DataManagementService.class);
         PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
         when(manager.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
-        SmartAnnotationTask task = new SmartAnnotationTask(); task.setId(1L); task.setDatasetId(10L); task.setTaskState("CONFIRMING");
+        SmartAnnotationTask task = new SmartAnnotationTask(); task.setId(1L); task.setDatasetId(10L); task.setTaskState("CONFIRMING"); task.setRoundNumber(1);
         SmartAnnotationRound round = new SmartAnnotationRound(); round.setId(2L);
-        SmartAnnotationCandidate candidate = new SmartAnnotationCandidate(); candidate.setId(3L); candidate.setReviewState("PENDING");
+        SmartAnnotationCandidate candidate = new SmartAnnotationCandidate(); candidate.setId(3L); candidate.setRoundId(2L); candidate.setReviewState("PENDING");
         when(service.task(1L)).thenReturn(task); when(service.taskForUpdate(1L)).thenReturn(task); when(service.current(task)).thenReturn(round);
         when(service.scope()).thenReturn(new QueryWrapper<>()); when(data.tenant()).thenReturn("tenant-a");
-        when(candidates.selectOne(any())).thenReturn(candidate);
+        when(candidates.selectOne(any())).thenReturn(candidate); when(candidates.selectCount(any())).thenReturn(1L);
         when(service.batchReviewBoxes(task, candidate)).thenThrow(new ServiceException("不同类别的目标框高度重叠，请逐图检查后确认"));
         SmartAnnotationConfirmationWorker worker = new SmartAnnotationConfirmationWorker(tasks, candidates, service, data, manager);
         org.junit.jupiter.api.Assertions.assertTrue(worker.advance(1L));

@@ -6,13 +6,13 @@ const call = async (path = '', method = 'get', data, params, signal) => {
   return response.data
 }
 
-export const listSmartTasks = params => call('', 'get', undefined, params)
+export const listSmartTasks = (params, signal) => call('', 'get', undefined, params, signal)
 export const smartOptions = (datasetId, forActiveLearning = false) =>
   call(`/options/${datasetId}`, 'get', undefined, forActiveLearning ? { forActiveLearning: true } : undefined)
 export const listSmartLlmProviders = () => call('/llm/providers')
 export const listSmartLlmModels = providerId => call(`/llm/providers/${encodeURIComponent(providerId)}/models`)
 export const createSmartTask = data => call('', 'post', data)
-export const getSmartTask = id => call(`/${id}`)
+export const getSmartTask = (id, signal) => call(`/${id}`, 'get', undefined, undefined, signal)
 export const smartPredictions = (id, params, signal) => call(`/${id}/predictions`, 'get', undefined, params, signal)
 export const getSmartPrediction = (id, candidateId, signal) => call(`/${id}/predictions/${candidateId}`, 'get', undefined, undefined, signal)
 export async function fetchSmartPredictionImage(id, candidateId, signal) {
@@ -29,8 +29,10 @@ export async function fetchSmartPredictionImage(id, candidateId, signal) {
 }
 export const reviewSmartPrediction = (id, candidateId, data) => call(`/${id}/predictions/${candidateId}`, 'post', data)
 export const confirmSmartBatch = (id, ids) => call(`/${id}/confirm`, 'post', { ids })
-export const confirmAllSmartPredictions = id => call(`/${id}/confirm-all`, 'post')
-export const nextSmartRound = id => call(`/${id}/next`, 'post')
+export const confirmAllSmartPredictions = (id, expectedRoundId) => call(`/${id}/confirm-all`, 'post', undefined,
+  expectedRoundId ? { expectedRoundId } : undefined)
+export const nextSmartRound = (id, expectedRoundId) => call(`/${id}/next`, 'post', undefined,
+  expectedRoundId ? { expectedRoundId } : undefined)
 export const continueSmartLlm = (id, data) => call(`/${id}/continue-llm`, 'post', data)
 export const rerunSmartLlmPilot = (id, data) => call(`/${id}/rerun-llm-pilot`, 'post', data)
 export const finishSmartTask = id => call(`/${id}/finish`, 'post')

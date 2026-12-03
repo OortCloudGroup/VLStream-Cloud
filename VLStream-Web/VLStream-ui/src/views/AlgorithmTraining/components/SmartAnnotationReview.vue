@@ -5,12 +5,12 @@
       <el-alert v-if="item.predictionQuality?.classConflict" :title="$tp('模型给出了类别不同且高度重叠的框，请核对类别及框的位置后确认。')" type="warning" :closable="false" show-icon />
       <el-alert v-if="llm && item.candidate.reviewError" :title="item.candidate.reviewError" type="warning" :closable="false" show-icon class="review-warning" />
       <p v-if="item.predictionQuality?.suppressedCount">{{ $tp('已合并 {count} 个同类重叠框，保留置信度最高的预测。', { count: item.predictionQuality.suppressedCount }) }}</p>
-      <PixelAnnotationEditor v-if="annotationType !== 'object_detection'" ref="pixelEditor" :kind="annotationType" :image-url="item.previewUrl" :width="item.width" :height="item.height" :regions="boxes" :labels="labels" :disabled="saving || readOnly" :read-only="readOnly" :llm="llm" @change="dirty = true" />
+      <PixelAnnotationEditor v-if="annotationType !== 'object_detection'" ref="pixelEditor" :kind="annotationType" :image-url="item.previewUrl" :width="item.width" :height="item.height" :regions="boxes" :labels="labels" :disabled="saving || readOnly" :read-only="readOnly" :llm="llm" @change="dirty = true" @preview-ready="emit('preview-ready', $event)" />
       <div v-else class="review-workspace">
         <div class="review-canvas">
           <p v-if="!readOnly">{{ $tp('拖动空白处新增框；点击框选择，可拖动移动，也可在右侧调整坐标和大小。') }}</p>
           <svg ref="surface" :viewBox="`0 0 ${item.width} ${item.height}`" :aria-label="$tp('智能标注画布')" @pointerdown="start" @pointermove="move" @pointerup="end" @pointercancel="end">
-            <image :href="item.previewUrl" :width="item.width" :height="item.height" />
+            <image :href="item.previewUrl" :width="item.width" :height="item.height" @load="emit('preview-ready', {url:item.previewUrl})" />
             <g v-for="(box, index) in boxes" :key="index">
               <rect :x="box.x" :y="box.y" :width="box.width" :height="box.height" :stroke="selected === index ? '#ffbe50' : '#3daeff'" fill="#208bdb18" :stroke-width="stroke" @pointerdown.stop="startMove($event, index)" />
               <text :x="box.x + 3" :y="Math.max(fontSize, box.y)" :font-size="fontSize" fill="#fff" stroke="#183047" :stroke-width="stroke / 3" paint-order="stroke" pointer-events="none">{{ index + 1 }} · {{ labelName(box) }}</text>
@@ -50,7 +50,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import PixelAnnotationEditor from './PixelAnnotationEditor.vue'
 
 const props = defineProps({ item: { type: Object, default: null }, labels: { type: Array, default: () => [] }, saving: Boolean, llm: Boolean, readOnly: Boolean, annotationType: { type: String, default: 'object_detection' }, title: { type: String, default: '确认预标注' }, allowSkip: { type: Boolean, default: true } })
-const emit = defineEmits(['close', 'save'])
+const emit = defineEmits(['close', 'save', 'preview-ready'])
 const boxes = ref([])
 const selected = ref(-1)
 const newLabel = ref('')
@@ -68,7 +68,7 @@ watch(() => props.item, item => {
   newLabel.value = props.labels[0] ? String(props.labels[0].id) : ''
   gesture = null
   dirty.value = false
-})
+}, { immediate: true })
 watch(boxes, () => { dirty.value = true }, { deep: true, flush: 'sync' })
 const labelName = box => props.labels.find(label => String(label.id) === box.labelId)?.name || box.className || uiText('未选择标签')
 const confidenceLabel = box => {

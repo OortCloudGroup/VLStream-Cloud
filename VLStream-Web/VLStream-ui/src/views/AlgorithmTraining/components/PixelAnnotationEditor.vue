@@ -1,6 +1,6 @@
 <template>
   <div v-if="kind === 'image_classification'" class="classification-editor">
-    <img :src="imageUrl" :alt="$tp('待分类图片')" />
+    <img :src="imageUrl" :alt="$tp('待分类图片')" @load="emit('preview-ready', {url:imageUrl, acceptHint:classification ? '' : '请先在原图选择类别。'})" />
     <aside><h3>{{ $tp('整图类别') }}</h3>
       <p v-if="readOnly">{{ labelName(classification) }}</p>
       <template v-else>
@@ -52,7 +52,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { translatePhrase as uiText } from '@/i18n'
 
 const props = defineProps({ kind: { type: String, required: true }, imageUrl: { type: String, required: true }, width: { type: Number, required: true }, height: { type: Number, required: true }, regions: { type: Array, default: () => [] }, labels: { type: Array, default: () => [] }, disabled: Boolean, llm: Boolean, readOnly: Boolean })
-const emit = defineEmits(['change'])
+const emit = defineEmits(['change', 'preview-ready'])
 const labelName = id => props.labels.find(label => String(label.id) === id)?.name || uiText('未选择标签')
 const semantic = computed(() => props.kind === 'semantic_segmentation')
 const canvas = ref(null); const entries = ref([]); const selected = ref(-1); const newLabel = ref('')
@@ -115,6 +115,7 @@ const load = async () => {
     }
     entries.value = loaded; selected.value = loaded.length ? 0 : -1
     await nextTick(); draw()
+    if (current === sequence) emit('preview-ready', {url:props.imageUrl, acceptHint:semantic.value && unassigned.value ? '请为剩余像素指定类别后再确认。' : ''})
   } catch (failure) { if (current === sequence) error.value = failure.message }
   finally { if (current === sequence) loading.value = false }
 }
