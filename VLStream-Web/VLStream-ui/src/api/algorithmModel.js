@@ -6,6 +6,7 @@
  */
 
 import { currentIdentityRequest, computePathPart } from '@/utils/computeIdentityRequest'
+import { modelArtifactResponse } from '@/utils/modelArtifactIntegrity.mjs'
 
 // algorithmmodelAPIservice
 
@@ -182,6 +183,11 @@ export function downloadModel(id) {
 export const downloadModelFile = (id, type) => currentIdentityRequest({
   url: `/vlsAlgorithmModel/${computePathPart(id)}/download-file`, method: 'get',
   params: { type }, responseType: 'blob'
+})
+
+export const readModelArtifact = (id, type, signal) => currentIdentityRequest({
+  url: `/vlsAlgorithmModel/${computePathPart(id)}/download-file`, method: 'get',
+  params: { type }, responseType: 'blob', signal, transformResponse: [modelArtifactResponse]
 })
 
 /**

@@ -265,7 +265,7 @@ class VideoRecordPermissionTest {
                 .header("X-Model-Hub-Token", "fixture-token").header("X-Model-Hub-Tenant", "fixture-tenant")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"uid\":\"fixture\"}")).andExpect(status().isOk());
         }
-        verify(modelHub, times(2)).list(1, 12, "", "");
+        verify(modelHub, times(2)).list(1, 12, "", "", false);
         verify(modelHub, times(2)).categories();
         verify(modelHub, times(2)).files("fixture", null, null);
         verify(modelHub, times(2)).download(eq("fixture"), isNull(), isNull(), eq("fixture-token"), eq("fixture-tenant"), any());
