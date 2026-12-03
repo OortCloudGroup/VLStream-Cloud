@@ -17,13 +17,13 @@ export const usesThree = html => /\bTHREE\b/.test(html)
  * Builds the executable document. Host scripts are injected right after <head>; `lines` lets the host map
  * reported line numbers back to the saved source shown to the model.
  */
-export function liveDocument(html, { runtime, three, cameras = [], theme = 'light' }) {
+export function liveDocument(html, { runtime, three, cameras = [], theme = 'light', toolbarInset = 0 }) {
     const source = String(html || '').replace(/<meta[^>]+http-equiv\s*=\s*["']?refresh[^>]*>/gi, '')
     const scripts = '<script>' + escapeScript(runtime) + '</script>'
         + (usesThree(source) && three ? '<script>' + escapeScript(three) + '</script>' : '')
     const inject = '<meta http-equiv="Content-Security-Policy" content="' + LIVE_CSP + '">'
         + '<meta name="referrer" content="no-referrer">'
-        + '<script type="application/json" id="vls-config">' + escapeJson({ cameras, theme }) + '</script>' + scripts
+        + '<script type="application/json" id="vls-config">' + escapeJson({ cameras, theme, toolbarInset }) + '</script>' + scripts
     const head = /<head(?:\s[^>]*)?>/i.exec(source)
     const root = head ? null : /<html(?:\s[^>]*)?>/i.exec(source)
     const anchor = head || root
@@ -80,12 +80,4 @@ export function sampleBindings(devices, limit = 6) {
     const rank = device => device.status === 'ONLINE' ? 0 : device.status === 'OFFLINE' ? 2 : 1
     return Object.fromEntries([...devices].sort((a, b) => rank(a) - rank(b)).slice(0, limit)
         .map((device, index) => ['c' + (index + 1), device.id]))
-}
-
-export function visibleSlot(rect, width, height) {
-    if (!rect || ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) return null
-    const x = Math.max(0, rect.x), y = Math.max(0, rect.y)
-    const w = Math.min(width, rect.x + rect.width) - x, h = Math.min(height, rect.y + rect.height) - y
-    if (w < 160 || h < 100) return null
-    return { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' }
 }

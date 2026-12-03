@@ -13,7 +13,7 @@
       <div class="fullscreen-toolbar-trigger" aria-hidden="true"></div>
       <div ref="bottomWorkspace" class="square-bottom-workspace" :class="{ 'is-bottom': presentationMode === 'bottom' }"
         :style="{ '--toolbar-inset': toolbarInset + 'px' }"></div>
-      <div id="square-scene-overlay"></div>
+      <div id="square-scene-overlay" :style="assistantAnchor"></div>
       <!-- info -->
       <div v-if="showDebugInfo" class="debug-panel">
         <div class="debug-header">
@@ -59,9 +59,9 @@
                   :title="$tp(view.label)" :aria-label="$tp(view.label)" :aria-pressed="viewMode === view.value" @click="setSquareView(view.value)">
                   <span class="square-view-icon" :style="{ maskImage: `url(${view.icon})`, WebkitMaskImage: `url(${view.icon})` }" aria-hidden="true"></span>
                 </button>
-                <button v-if="isSceneView" ref="assistantTrigger" type="button" :class="{ active: assistantOpen }"
-                  :title="$tp('场景助手')" :aria-label="$tp('场景助手')" :aria-expanded="assistantOpen"
-                  :aria-controls="'video-square-chat-' + viewMode" @click="assistantOpen = !assistantOpen"><strong aria-hidden="true">AI</strong></button>
+                <button v-if="businessAssistant" ref="assistantTrigger" type="button" :class="{ active: businessAssistant.visible.value || assistantOpen }"
+                  :title="$tp('VLS 业务助手')" :aria-label="$tp('VLS 业务助手')" :aria-expanded="businessAssistant.visible.value"
+                  aria-haspopup="dialog" aria-controls="vls-business-assistant" @click="businessAssistant.toggle"><strong aria-hidden="true">AI</strong></button>
               </nav>
             </div>
             <VideoLayoutControls
@@ -88,7 +88,9 @@
                工具栏、缩略图行、播放窗口的位置与尺寸与视频展示完全一致，窗口仍可点选 -->
           <template v-for="mode in sceneModes" :key="mode">
             <VideoSquareSceneWorkspace v-if="visitedScenes[mode]" v-show="viewMode === mode" :active="viewMode === mode"
-              :mode="mode" :panel-open="viewMode === mode && assistantOpen" @close-panel="closeAssistant" :devices="visibleDevices" :catalog-error="catalogError" />
+              :ref="bindSceneWorkspace(mode)"
+              :mode="mode" :panel-open="viewMode === mode && assistantOpen" @close-panel="closeAssistant" @play="openDeviceInSingleWindow"
+              :toolbar-inset="toolbarInset" :devices="visibleDevices" :catalog-error="catalogError" />
           </template>
           <section class="square-video-stage">
             <!-- 列表视图：设备表格作为画面区背景，视频窗口浮在表格之上 -->
@@ -308,7 +310,10 @@
 <script setup>
 import { translatePhrase as uiText } from '@/i18n'
 
-import {computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
+import {computed, defineAsyncComponent, inject, nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
+import { useRoute } from 'vue-router'
+import { assistantKey } from '@/utils/assistantConversation.mjs'
+import { authManager as assistantAuth } from '@/utils/auth'
 import vFloatingDrag from '@/utils/floatingDrag'
 import {ElMessage} from 'element-plus'
 import {Close} from '@element-plus/icons-vue'
@@ -376,6 +381,51 @@ const isSceneView = computed(() => sceneModes.includes(viewMode.value))
 const visitedScenes = ref({})
 const assistantOpen = ref(false)
 const assistantTrigger = ref(null)
+const assistantAnchor = ref({})
+const businessAssistant = inject(assistantKey, null)
+const sceneWorkspaces = {}
+let pendingScenePrompt
+function applyScenePrompt(mode) {
+  const draft = pendingScenePrompt
+  const workspace = sceneWorkspaces[mode]
+  if (!workspace || !draft || mode !== viewMode.value || !assistantOpen.value) return
+  pendingScenePrompt = null
+  if (assistantAuth.isIdentityCurrent(draft.identity)) workspace.prefillPrompt(draft.text, draft.selectDevices)
+}
+function bindSceneWorkspace(mode) {
+  return component => {
+    sceneWorkspaces[mode] = component
+    if (component && pendingScenePrompt) nextTick(() => applyScenePrompt(mode))
+  }
+}
+function openSceneEditor(text, selectDevices = false) {
+  if (!isSceneView.value) return
+  if (assistantTrigger.value) {
+    const button = assistantTrigger.value.getBoundingClientRect()
+    const workspace = assistantTrigger.value.closest('.main-content').getBoundingClientRect()
+    assistantAnchor.value = {
+      '--assistant-x': (button.left + button.width / 2 - workspace.left) + 'px',
+      '--assistant-y': (button.bottom - workspace.top + 16) + 'px',
+    }
+  }
+  assistantOpen.value = true
+  pendingScenePrompt = text ? { text, selectDevices, identity: assistantAuth.getIdentitySnapshot() } : null
+  nextTick(() => applyScenePrompt(viewMode.value))
+}
+if (businessAssistant) {
+  watch(isSceneView, enabled => { businessAssistant.sceneEditor.value = enabled ? openSceneEditor : null }, { immediate: true })
+  watch(businessAssistant.visible, open => { if (open) assistantOpen.value = false })
+  onMounted(() => watch(businessAssistant.sceneDraft, async draft => {
+    if (!draft) return
+    businessAssistant.sceneDraft.value = null
+    if (!assistantAuth.isIdentityCurrent(draft.identity)) return
+    if (sceneModes.includes(draft.mode) && viewMode.value !== draft.mode) await setSquareView(draft.mode)
+    if (assistantAuth.isIdentityCurrent(draft.identity)) openSceneEditor(draft.text, draft.selectDevices)
+  }, { immediate: true }))
+  onUnmounted(() => {
+    if (businessAssistant.sceneEditor.value === openSceneEditor) businessAssistant.sceneEditor.value = null
+  })
+}
 function closeAssistant() {
   assistantOpen.value = false
   nextTick(() => assistantTrigger.value?.focus({ preventScroll: true }))
@@ -472,14 +522,17 @@ const handleDeviceSelect = device => {
   active.cameras[0] = catalogVideoCamera(device)
   active.activeWindowIndex = 0
 }
-// 地图信息卡的「实时画面」固定进入单窗口布局：与点击 1x1 布局按钮一致，只保留所选设备。
+// A map or scene point selects a single live feed in the shared playback workspace.
 const openDeviceInSingleWindow = device => {
+  collapsedVideoWorkspace = null
+  defaultAutoPreview.value = false
   closedPreviewIds.value.delete(device.id)
   devicePickerTarget.value = null
   presentationMode.value = 'grid'
   layoutChoice.value = {count:1, variant:'grid'}
   const dialog = ensureLayoutDialog()
-  resizeVideoLayout(dialog, 1, 'grid')
+  resizeVideoLayout(dialog, 1, 'grid', { resetPositions: !dialog.pointPreview })
+  dialog.pointPreview = true
   dialog.cameras[0] = catalogVideoCamera(device)
   dialog.activeWindowIndex = 0
   layoutClosed.value = false
@@ -502,6 +555,7 @@ const selectPresentation = mode => {
   if (!layoutDialogs.value[0]?.layoutCount) restoreLayoutWindows()
   const dialog = layoutDialogs.value[0] || ensureLayoutDialog()
   applyVideoPresentation(dialog, mode)
+  dialog.pointPreview = false
   defaultAutoPreview.value = mode === 'default'
   if (mode === 'default' && visibleDevices.value.length && !visibleDevices.value.some(device => device.id === dialog.cameras[0]?.id)) {
     dialog.cameras[0] = catalogVideoCamera(visibleDevices.value[0])
@@ -753,6 +807,17 @@ const allDeviceTypeOptions = computed(() => VIDEO_PROTOCOLS.filter(protocol => a
 const getDeviceCoordinates = videoDeviceCoordinates
 const isDeviceOnline = status => status === 'ONLINE'
 const currentDevices = computed(() => deviceList.value.map(device => normalizeVideoDevice(device, statusClock.value)))
+const squareRoute = useRoute()
+function openRequestedPreview() {
+  const id = squareRoute.query.assistantPreview
+  if (typeof id !== 'string' || !id) return
+  const device = currentDevices.value.find(item => String(item.id) === id)
+  if (device) openDeviceInSingleWindow(device)
+  else ElMessage.warning(uiText('未找到当前账号可见的设备。'))
+}
+watch(() => squareRoute.query.assistantPreview, () => {
+  if (isComponentMounted && !loading.value) openRequestedPreview()
+})
 const classificationDeviceIds = ref(null)
 const classificationCandidates = computed(() => !displaySettings.value.deviceTypes.length ? [] : currentDevices.value.map(device =>
   videoDeviceForProtocols(device, displaySettings.value.deviceTypes, statusClock.value)).filter(Boolean))
@@ -2393,6 +2458,7 @@ onMounted(async () => {
     if (!isComponentMounted) return
     // Enter the square ready to watch, after the authorized device catalog has arrived.
     selectPresentation('default')
+    openRequestedPreview()
     window.addEventListener('resize', resizeVideoDialogs)
     document.addEventListener('visibilitychange', onCatalogVisibilityChange)
 

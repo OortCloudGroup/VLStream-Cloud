@@ -86,7 +86,7 @@
                   :data-camera-id="dialog.cameras[index - 1]?.id || ''"
                   :data-dialog-id="dialog.id"
                   tabindex="0"
-                  :draggable="presentationMode !== 'bottom'"
+                  :draggable="!movableWindows"
                   @pointerdown="onWindowPointerDown($event, index - 1)"
                   @click="handleVideoWindowClick(index - 1)"
                   @dblclick="handleVideoWindowDoubleClick(index - 1)"
@@ -348,7 +348,14 @@ let frontWindowLayer = 1
 let windowDrag = null
 let suppressWindowClickUntil = 0
 let workspaceObserver
-const windowSize = () => uniformWindowSize(workspaceSize.value.width, workspaceSize.value.height)
+const pointPreview = computed(() => props.dialog.pointPreview && props.presentationMode === 'grid' && props.dialog.layoutCount === 1)
+const movableWindows = computed(() => pointPreview.value || props.presentationMode === 'bottom')
+const windowSize = () => {
+  const {width, height} = workspaceSize.value
+  if (!pointPreview.value) return uniformWindowSize(width, height)
+  const previewWidth = Math.max(1, Math.min(582.4, width * .88, height * .75 * 16 / 9))
+  return {width:previewWidth, height:previewWidth * 9 / 16}
+}
 const carouselSize = computed(() => windowSize())
 const dockedWindowOffset = index => carouselSize.value.width * index
 const carouselLoopWidth = computed(() => props.presentationMode === 'bottom' && props.active && !props.dialog.minimized
@@ -375,19 +382,20 @@ const NARROW_TOOLBAR_WIDTH = 300
 const NARROW_TOOLBAR_HEIGHT = 170
 const compactGridStyle = computed(() => {
   if (!props.dialog.layoutCount) return {flex:'0 0 0px',height:'0px',width:'100%'}
+  if (pointPreview.value) return {display:'block', flex:'1 1 0', width:'100%', minHeight:'0'}
   if (props.presentationMode === 'default' && props.dialog.layoutCount === 1) return { display: 'flex', flex: '1 1 0', width: '100%', minHeight: '0' }
   if (props.presentationMode === 'bottom') return undefined
   if (!availableGridSize.value.width) return undefined
   return {display:'block', flex:'0 0 auto', width:layoutEdge(packedGrid.value.width) + 'px', height:layoutEdge(packedGrid.value.height) + 'px', alignSelf:'center'}
 })
 const compactToolbar = index => {
-  if (props.presentationMode === 'bottom') return windowSize().width < NARROW_TOOLBAR_WIDTH
+  if (movableWindows.value) return windowSize().width < NARROW_TOOLBAR_WIDTH
   const box = packedGrid.value.boxes[index]
   return !box || box.width < NARROW_TOOLBAR_WIDTH || box.height < NARROW_TOOLBAR_HEIGHT
 }
 const windowPlacement = index => {
   if (props.presentationMode === 'default' && props.dialog.layoutCount === 1) return { position: 'relative', inset: 'auto', width: '100%', height: '100%', flex: '1 1 0', margin: '0', padding: '0' }
-  if (props.presentationMode !== 'bottom') {
+  if (!movableWindows.value) {
     // 相邻窗口共用同一条取整后的边，中间不预留 gutter，保证多画面严丝合缝
     const box = packedGrid.value.boxes[index]
     return {position:'absolute', left:`${layoutEdge(box.x)}px`, top:`${layoutEdge(box.y)}px`,
@@ -396,7 +404,10 @@ const windowPlacement = index => {
       right:'auto', bottom:'auto', gridArea:'auto', margin:'0', padding:'0'}
   }
   const size = windowSize()
-  const position = floatingWindows.value[index] || {
+  const initialPointPosition = pointPreview.value && clampVideoWindow({
+    x:workspaceSize.value.width - size.width - 16, y:workspaceSize.value.height - size.height - 48,
+  }, size, workspaceSize.value)
+  const position = floatingWindows.value[index] || initialPointPosition || {
     x: dockedWindowStart(index),
     y: Math.max(0, workspaceSize.value.height - size.height),
   }
@@ -450,7 +461,7 @@ const onWindowPointerDown = (event, index) => {
   startWindowDrag(event, index)
 }
 const startWindowDrag = (event, index) => {
-  if (props.presentationMode !== 'bottom' || event.button !== 0 || event.target.closest('button, input, select, textarea, a, [contenteditable="true"]')) return
+  if (!movableWindows.value || event.button !== 0 || event.target.closest('button, input, select, textarea, a, [contenteditable="true"]')) return
   stopWindowDrag()
   measureWorkspace()
   focusVideoWindow(index)
@@ -864,7 +875,7 @@ const handleVideoWindowDoubleClick = (windowIndex) => {
 
 // start
 const handleDragStart = (event, windowIndex) => {
-  if (props.presentationMode === 'bottom') { event.preventDefault(); return }
+  if (movableWindows.value) { event.preventDefault(); return }
   const dialog = props.dialog
   if (!dialog) {
     event.preventDefault()
@@ -2072,6 +2083,8 @@ const handleDrop = (event, targetWindowIndex) => {
 .video-area.presentation-bottom .video-window,
 .video-area.presentation-bottom .video-window.active { border:0; border-radius:0; touch-action:none; user-select:none; cursor:grab; }
 .video-area.presentation-bottom .video-window.is-moving { cursor:grabbing; }
+.presentation-grid .video-window[draggable="false"] { cursor:grab; touch-action:none; user-select:none; transition:none; }
+.presentation-grid .video-window.is-moving { cursor:grabbing; }
 .video-area.presentation-bottom .window-titlebar { flex:0 0 56px; min-height:56px; padding:8px 12px 8px 16px; }
 .video-area.presentation-bottom .window-titlebar > span { display:none; }
 .video-area.presentation-bottom .window-titlebar :deep(.square-playback-controls) { gap:8px; justify-content:space-between; flex-wrap:nowrap; }

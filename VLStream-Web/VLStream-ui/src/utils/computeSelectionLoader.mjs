@@ -51,19 +51,27 @@ export function createComputeSelectionLoader({ captureIdentity, read, refresh })
     }
     return owner.checks.get(key)
   }
-  return async onUpdate => {
+  return async (onUpdate, { waitForHealth = false } = {}) => {
     const owner = getScope()
     const { response } = await snapshot(owner)
     owner.identity.assertCurrent()
-    // Deliberately detached: the first real inventory is not held behind SSH checks.
-    void prepareSharedCompute(response.data, async id => {
+    // Interactive lists render immediately. A chat with no available node can await the checks.
+    const preparation = prepareSharedCompute(response.data, async id => {
       const completed = await check(owner, id)
       let result = await snapshot(owner)
       // A GET already in flight when this check finished cannot prove its new state.
       if (result.version < completed) result = await snapshot(owner)
       owner.identity.assertCurrent()
       if (typeof onUpdate === 'function') onUpdate(result.response)
-    }).catch(() => {})
+    })
+    if (waitForHealth && Array.isArray(response.data) && !response.data.some(node => node.schedulable)) {
+      if (await preparation) {
+        owner.identity.assertCurrent()
+        return (await snapshot(owner)).response
+      }
+    } else {
+      void preparation.catch(() => {})
+    }
     return response
   }
 }

@@ -80,7 +80,22 @@
         </div>
       </div>
     </el-header>
+    <AssistantOrb ref="assistantOrb" v-model="assistantDraft" v-model:anchor="assistantAnchor"
+      :visible="assistantCompactVisible" :expanded="businessAssistantOpen"
+      :compact-mode="assistantCompactMode" :orb-state="assistantOrbVisualState"
+      :pending="assistantPending || !!capsuleSubmission" :placeholder="assistantPlaceholder"
+      @activate-orb="activateAssistantOrb" @open-panel="openBusinessAssistant"
+      @minimize-orb="minimizeBusinessAssistantToOrb" @submit="submitFromCapsule"
+      @prefetch="prefetchBusinessAssistant" />
 
+    <BusinessAssistant v-if="assistantVisited" ref="assistantPanel" v-model="assistantDraft"
+      v-model:anchor="assistantAnchor" :panel-origin="panelTransformOrigin"
+      :placeholder="assistantPlaceholder" :take-initial-question="takeCapsuleQuestion"
+      :visible="businessAssistantOpen" :scene-editor="sceneEditor"
+      :tenant-mode="tenantMode" :menu-groups="assistantMenuGroups"
+      @close="closeBusinessAssistantToCapsule" @minimize-orb="minimizeBusinessAssistantToOrb"
+      @open-scene="startSceneDraft" @ready="onAssistantPanelReady"
+      @pending-change="onAssistantPendingChange" />
     <!-- main -->
     <div class="layout-main" :class="{ 'compact-video-nav': compactVideoNav }" @keydown.esc="videoNavOpen = false">
       <!-- - only in non- -->
@@ -144,7 +159,7 @@
 <script setup>
 import { translatePhrase as uiText } from '@/i18n'
 
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, shallowRef, provide, defineAsyncComponent, nextTick, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -158,6 +173,14 @@ import { isLocalEventRoute } from '@/utils/localEventAccess.mjs'
 import { filterMenuRoutes } from '@/utils/menuAccess.mjs'
 import { menuIsSystemAdmin, menuPermissions, navigationUser } from '@/utils/menuAccessState'
 import { sidebarDeviceStats } from '@/utils/sidebarDeviceStats.mjs'
+import { assistantKey } from '@/utils/assistantConversation.mjs'
+import { assistantPromptExample } from '@/utils/assistantNavigation.mjs'
+import {
+  computeAnchoredPosition,
+  computeTransformOrigin,
+  createAssistantShellState,
+} from '@/utils/assistantShellState.mjs'
+import AssistantOrb from './AssistantOrb.vue'
 import {
   User,
   ArrowDown,
@@ -204,11 +227,165 @@ import dahuaIcon from '@/assets/img/svg/dahua.svg'
 
 const route = useRoute()
 const router = useRouter()
+let businessAssistantChunk
+const prefetchBusinessAssistant = () => {
+  businessAssistantChunk ||= import('./BusinessAssistant.vue')
+  return businessAssistantChunk
+}
+const BusinessAssistant = defineAsyncComponent(prefetchBusinessAssistant)
+const assistantAnchor = shallowRef(null)
+const panelTransformOrigin = ref('50% 100%')
+const assistantVisited = ref(false)
+const assistantOrb = ref(null)
+const assistantPanel = ref(null)
+const assistantDraft = ref('')
+const capsuleSubmission = ref('')
+const assistantShell = createAssistantShellState({
+  storage: typeof window === 'undefined' ? null : window.localStorage,
+})
+const initialShell = assistantShell.getState()
+const businessAssistantOpen = ref(initialShell.panelVisible)
+const assistantCompactVisible = ref(initialShell.compactVisible)
+const assistantCompactMode = ref(initialShell.compactMode)
+const assistantPending = ref(initialShell.pending)
+const assistantOrbVisualState = ref(initialShell.orbVisualState)
+
+function syncAssistantShellState() {
+  const snapshot = assistantShell.getState()
+  businessAssistantOpen.value = snapshot.panelVisible
+  assistantCompactVisible.value = snapshot.compactVisible
+  assistantCompactMode.value = snapshot.compactMode
+  assistantPending.value = snapshot.pending
+  assistantOrbVisualState.value = snapshot.orbVisualState
+}
+
+function updatePanelOriginFromTrigger(triggerEl) {
+  if (typeof window === 'undefined') return
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  const gutter = vw <= 560 ? 8 : 16
+  const bottomMargin = vw <= 560 ? 10 : 24
+  const width = Math.min(704, Math.max(280, vw - gutter * 2))
+  const height = Math.min(690, Math.max(300, vh - bottomMargin - gutter))
+  const pos = computeAnchoredPosition(assistantAnchor.value, { width, height, vw, vh, gutter, bottomMargin })
+  const sourceRect = triggerEl?.getBoundingClientRect?.() || assistantOrb.value?.getRect?.()
+  panelTransformOrigin.value = computeTransformOrigin(sourceRect, { left: pos.left, top: pos.top, width, height })
+}
+
+const assistantPlaceholder = computed(() => translatePhrase(assistantPromptExample(
+  path => menuContainsPath(assistantMenuGroups.value, path), narrowViewport.value)))
+const sceneEditor = shallowRef(null)
+const sceneDraft = shallowRef(null)
+let assistantTrigger
+
+function restoreAssistantTriggerFocus() {
+  nextTick(() => {
+    if (assistantTrigger?.isConnected && assistantTrigger.getClientRects().length) {
+      assistantTrigger.focus({ preventScroll: true })
+    } else {
+      assistantOrb.value?.focus()
+    }
+  })
+}
+
+function openBusinessAssistant(event) {
+  assistantTrigger = event?.currentTarget
+  updatePanelOriginFromTrigger(assistantTrigger)
+  assistantVisited.value = true
+  prefetchBusinessAssistant()
+  assistantShell.openPanel()
+  syncAssistantShellState()
+}
+
+function closeBusinessAssistantToCapsule() {
+  capsuleSubmission.value = ''
+  assistantShell.collapseToCapsule()
+  syncAssistantShellState()
+  restoreAssistantTriggerFocus()
+}
+
+function minimizeBusinessAssistantToOrb() {
+  capsuleSubmission.value = ''
+  assistantShell.minimizeToOrb()
+  syncAssistantShellState()
+  nextTick(() => assistantOrb.value?.focus())
+}
+
+function activateAssistantOrb(event) {
+  updatePanelOriginFromTrigger(event?.currentTarget)
+  const nextMode = assistantShell.activateOrb()
+  if (nextMode === 'panel') {
+    assistantVisited.value = true
+    prefetchBusinessAssistant()
+  }
+  syncAssistantShellState()
+  if (nextMode === 'capsule') {
+    nextTick(() => assistantOrb.value?.focusInput())
+  }
+}
+
+function toggleBusinessAssistant(event) {
+  if (assistantShell.getState().mode === 'panel') {
+    capsuleSubmission.value = ''
+    assistantShell.togglePanel()
+    syncAssistantShellState()
+    restoreAssistantTriggerFocus()
+    return
+  }
+  openBusinessAssistant(event)
+}
+
+function onAssistantPanelReady() {
+  updatePanelOriginFromTrigger(assistantTrigger)
+  assistantShell.markPanelReady()
+  syncAssistantShellState()
+}
+
+function onAssistantPendingChange(value) {
+  assistantShell.notifyPendingChange(value)
+  syncAssistantShellState()
+}
+
+function submitFromCapsule() {
+  if (assistantShell.getState().mode === 'panel' || assistantPending.value || !assistantDraft.value.trim() || syncDraftIdentity()) return
+  capsuleSubmission.value = assistantDraft.value
+  openBusinessAssistant()
+}
+function takeCapsuleQuestion() {
+  const question = capsuleSubmission.value
+  capsuleSubmission.value = ''
+  return businessAssistantOpen.value && !syncDraftIdentity() && question === assistantDraft.value ? question : ''
+}
+async function startSceneDraft(draft) {
+  const identity = authManager.getIdentitySnapshot()
+  if (route.path !== '/video-square') await router.push('/video-square')
+  if (route.path !== '/video-square' || !authManager.isIdentityCurrent(identity)) return
+  sceneDraft.value = { ...draft, identity }
+  assistantShell.togglePanel()
+  syncAssistantShellState()
+}
+watch(() => route.path, path => { if (path !== '/video-square') sceneDraft.value = null })
+provide(assistantKey, { visible: businessAssistantOpen, toggle: toggleBusinessAssistant, sceneEditor, sceneDraft })
 const localEventRoute = computed(() => isLocalEventRoute(route.meta))
 
 //
 const authManager = new AuthManager()
-
+let draftIdentity = authManager.getIdentitySnapshot()
+const draftEvents = ['vls-identity-changed', 'storage', 'focus', 'tokenUpdated', 'userTokenUpdated', 'crossSystemTokenUpdated', 'autoCrossSystemTokenUpdated']
+function clearAssistantDraft() {
+  assistantDraft.value = ''
+  capsuleSubmission.value = ''
+  assistantShell.resetIdentityState()
+  syncAssistantShellState()
+  draftIdentity = authManager.getIdentitySnapshot()
+}
+function syncDraftIdentity() {
+  if (authManager.isIdentityCurrent(draftIdentity)) return false
+  clearAssistantDraft()
+  return true
+}
+watch(() => JSON.stringify([navigationUser.value?.userId, navigationUser.value?.tenantId,
+  [...(menuPermissions.value || [])].sort()]), clearAssistantDraft, { flush: 'sync' })
 
 const currentUser = computed(() => navigationUser.value || {})
 const rightInfoStatus = ref('loading')
@@ -491,6 +668,9 @@ const currentMenuRoutes = computed(() => {
   return getMenuRoutes(activeTopMenu.value)
 })
 
+const assistantMenuGroups = computed(() => allTopMenus.filter(menu => topMenus.value.some(item => item.key === menu.key))
+  .map(menu => ({ path: menu.key === 'workspace' ? '/workspace' : '', meta: { title: menu.title }, children: getMenuRoutes(menu.key) })))
+
 const menuContainsPath = (items, routePath) => {
   return items.some(item => (
     item.path === routePath
@@ -604,8 +784,13 @@ const loadPlatformLogo = async () => {
 }
 
 onMounted(async () => {
+  draftEvents.forEach(name => window.addEventListener(name, syncDraftIdentity))
   window.addEventListener('platform-logo-changed', loadPlatformLogo)
   llmSessionEvents.forEach(name => window.addEventListener(name, syncDefaultLlmAuthorization))
+  const scheduleIdle = window.requestIdleCallback || (fn => setTimeout(fn, 1200))
+  scheduleIdle(() => {
+    if (layoutActive) void prefetchBusinessAssistant().catch(() => {})
+  })
   void loadPlatformLogo()
   try {
     const mode = await authManager.getTenantMode()
@@ -618,6 +803,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  draftEvents.forEach(name => window.removeEventListener(name, syncDraftIdentity))
   layoutActive = false
   llmSyncGeneration++
   llmSessionEvents.forEach(name => window.removeEventListener(name, syncDefaultLlmAuthorization))

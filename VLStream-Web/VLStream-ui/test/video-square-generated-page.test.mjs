@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { authorizedAliases, draftDocument, excerpt, liveDocument, publicCameras, sampleBindings, sourceLine, usesThree, visibleSlot }
+import { authorizedAliases, draftDocument, excerpt, liveDocument, publicCameras, sampleBindings, sourceLine, usesThree }
     from '../src/generated-page/host.mjs'
 
 const page = '<!doctype html>\n<html lang="zh">\n<head>\n<title>园区</title>\n</head>\n<body>\n<canvas id="c"></canvas>\n<script>\nnew THREE.Scene()\n</script>\n</body>\n</html>'
 
 test('the live page gets the CSP and host scripts before any generated code', () => {
-    const built = liveDocument(page, { runtime: 'const end = "</script>"\nrun()', three: 'window.THREE={}', cameras: [{ id: 'c1', name: '</script><b>' }], theme: 'dark' })
+    const built = liveDocument(page, { runtime: 'const end = "</script>"\nrun()', three: 'window.THREE={}', cameras: [{ id: 'c1', name: '</script><b>' }], theme: 'dark', toolbarInset: 82 })
     const csp = built.html.indexOf('Content-Security-Policy'), title = built.html.indexOf('<title>')
     assert.ok(csp > built.html.indexOf('<head>') && csp < title, 'policy must precede generated head content')
     for (const rule of ["connect-src 'none'", "frame-src 'none'", "form-action 'none'", "base-uri 'none'", "default-src 'none'"]) assert.ok(built.html.includes(rule), rule)
@@ -15,6 +15,7 @@ test('the live page gets the CSP and host scripts before any generated code', ()
     assert.ok(built.html.includes('\\u003c/script>\\u003cb>'), 'camera names are inert JSON')
     assert.ok(built.html.includes('"theme":"dark"'))
     assert.equal(liveDocument('<html><head></head><body><p>静态</p></body></html>', { runtime: 'r()', three: 'THREE_LIB' }).html.includes('THREE_LIB'), false)
+    assert.ok(built.html.includes('"toolbarInset":82'))
     assert.equal(usesThree('const THREEx = 1'), false)
 })
 
@@ -56,13 +57,4 @@ test('built-in pages bind online cameras first', () => {
     const devices = [{ id: 'a', status: 'OFFLINE' }, { id: 'b', status: 'ONLINE' }, { id: 'c' }, { id: 'd', status: 'ONLINE' }]
     assert.deepEqual(sampleBindings(devices, 3), { c1: 'b', c2: 'd', c3: 'c' })
     assert.deepEqual(sampleBindings([]), {})
-})
-
-test('the real player stays inside the visible page and has a fallback for unusable slots', () => {
-    assert.deepEqual(visibleSlot({ x: -20, y: 70, width: 240, height: 280 }, 420, 300), {
-        left: '0px', top: '70px', width: '220px', height: '230px',
-    })
-    assert.equal(visibleSlot({ x: 405, y: 20, width: 240, height: 120 }, 420, 300), null)
-    assert.equal(visibleSlot({ x: NaN, y: 20, width: 240, height: 120 }, 420, 300), null)
-    assert.equal(visibleSlot(null, 420, 300), null)
 })

@@ -8,7 +8,15 @@ const authKeys = ['accessToken', 'access_token', 'token', 'userCenterToken', 'us
   'platformAccessToken', 'wvpAccessToken', 'tenantId', 'tenant_id', 'apaas_token', 'refresh_token', 'tempObj']
 
 export const getIdentityRevision = () => revision
-export const advanceIdentityRevision = () => { revision++; redirecting = false }
+function notifyIdentityChange() {
+  revision++
+  // The auth manager updates this tab's storage synchronously after invalidation.
+  // Native storage events only notify the other tabs.
+  if (typeof window !== 'undefined' && window.dispatchEvent) {
+    queueMicrotask(() => window.dispatchEvent(new Event('vls-identity-changed')))
+  }
+}
+export const advanceIdentityRevision = () => { notifyIdentityChange(); redirecting = false }
 export const isSessionRedirecting = () => redirecting
 export const isSessionExpiryError = error => error?.code === 'VLS_SESSION_EXPIRED'
 export const currentRequestIdentity = () => ({
@@ -67,7 +75,7 @@ export function expireRequestIdentity(config) {
   if (clearLocal) authKeys.forEach(key => localStorage.removeItem(key))
   // Also mask localStorage fallback if this tab originally used the persisted identity.
   if (!clearSession) sessionStorage.setItem('userInfo', 'null')
-  revision++
+  notifyIdentityChange()
   if (!redirecting) {
     redirecting = true
     const base = import.meta.env.BASE_URL

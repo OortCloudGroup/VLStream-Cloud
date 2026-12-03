@@ -1,12 +1,11 @@
 <template>
     <section class="scene-workspace" :data-theme="theme" :aria-label="$tp(mode === 'bim' ? 'BIM视图' : '拓扑视图')">
-        <div ref="studio" class="scene-studio" :class="{ 'chat-open': panelOpen, 'is-narrow': narrow }">
-            <section class="scene-stage" :inert="narrow && panelOpen ? '' : null">
-                <div ref="canvas" class="stage-canvas" :class="{ generating: phase === 'generating' }">
+        <div ref="studio" class="scene-studio">
+            <section class="scene-stage">
+                <div class="stage-canvas" :class="{ generating: phase === 'generating' }">
                     <VideoSquareGeneratedPage v-if="usePage" :scene="pageScene" :devices="devices" :draft="draft"
-                        :active="active && visible" :theme="theme" :preview-id="point?.key || null"
-                        @select="openPreview" @denied="onDenied" @close-preview="point = null" @runtime-error="onRuntimeError"
-                        @slot="slotRect = $event" />
+                        :active="active && visible" :theme="theme" :preview-id="point?.key || null" :toolbar-inset="toolbarInset"
+                        @select="openPreview" @denied="onDenied" @close-preview="point = null" @runtime-error="onRuntimeError" />
                     <VideoSquareScenePage v-else class="legacy-page" :block="shown.page || defaultPage" @select="openPreview">
                         <template #canvas>
                             <VideoSquareTopology v-if="mode === 'topology' && shown.nodes?.length" :scene="shown" :device-map="deviceMap"
@@ -16,60 +15,39 @@
                         </template>
                         <template #preview><span /></template>
                     </VideoSquareScenePage>
-                    <Transition name="preview-pop">
-                        <aside v-if="active && selectedDevice" class="preview-card" :class="{ anchored: slotRect }" :style="previewStyle"
-                            :aria-label="$tp('摄像头预览')">
-                            <header class="preview-head" @pointerdown="startDrag">
-                                <span class="live-dot" :class="{ off: selectedDevice.status === 'OFFLINE' }" aria-hidden="true" />
-                                <strong data-i18n-ignore>{{ selectedDevice.deviceName }}</strong>
-                                <span class="preview-badge">{{ $tp('已授权 · 实时') }}</span>
-                                <button type="button" class="icon-button small" :aria-label="$tp('关闭预览')" @click="point = null"><Close /></button>
-                            </header>
-                            <div class="player">
-                                <VideoSquareDevicePlayer v-if="visible && selectedDevice.status !== 'OFFLINE'" :key="selectedDevice.id" :device="selectedDevice" />
-                                <span v-else>{{ $tp(selectedDevice.status === 'OFFLINE' ? '设备离线' : '预览已暂停') }}</span>
-                            </div>
-                            <footer>
-                                {{ $tp(({ ONLINE: '在线', OFFLINE: '离线' })[selectedDevice.status] || '未知状态') }}
-                                <template v-if="selectedDevice.protocols?.length"> · <span data-i18n-ignore>{{ selectedDevice.protocols.join(' / ') }}</span></template>
-                                <template v-if="point.location"> · <span data-i18n-ignore>{{ point.location }}</span></template>
-                            </footer>
-                        </aside>
-                    </Transition>
                     <Transition name="toast">
                         <div v-if="toast" class="stage-toast" role="status">{{ $tp(toast) }}</div>
                     </Transition>
                 </div>
             </section>
             <Teleport to="#square-scene-overlay">
-            <div class="scene-overlay" :data-theme="theme" :class="{ 'is-narrow': narrow }">
-            <div v-if="narrow && panelOpen" class="drawer-backdrop" aria-hidden="true" @click="closePanel()" />
-            <Transition name="scene-drawer">
-                <aside v-show="panelOpen" :id="panelId" ref="panel" class="chat-panel" :inert="!panelOpen ? '' : null" :role="narrow ? 'dialog' : undefined"
-                    :aria-modal="narrow && panelOpen ? 'true' : undefined" :aria-labelledby="panelId + '-title'" @keydown="panelKeys">
-                    <header class="chat-head">
+            <div class="scene-overlay">
+            <Transition name="scene-card">
+                <aside v-if="panelOpen" :id="panelId" v-floating-drag.contained class="chat-panel" role="dialog"
+                    :aria-labelledby="panelId + '-title'" @keydown.esc="closeOnEscape">
+                    <header class="chat-head" data-drag-handle>
                         <span class="assistant-orb" :class="{ busy }" aria-hidden="true"><MagicStick /></span>
                         <div class="chat-title">
                             <h3 :id="panelId + '-title'">{{ $tp('场景助手') }}</h3>
-                            <span class="provider" data-i18n-ignore>OortCloud<template v-if="modelLabel"> · {{ modelLabel }}</template></span>
+                            <div class="chat-meta">
+                                <span data-i18n-ignore>OortCloud</span>
+                                <span class="scene-status" :class="statusTone" aria-live="polite"><i aria-hidden="true" />{{ $tp(status) }}</span>
+                                <span v-if="revision" :title="$tp('版本')">v{{ revision }}</span>
+                            </div>
                         </div>
-                        <button type="button" class="icon-button" :aria-label="$tp('收起对话')" :title="$tp('收起对话')" :aria-controls="panelId"
-                            :aria-expanded="panelOpen" @click="closePanel()"><Fold aria-hidden="true" /></button>
+                        <div class="stage-actions">
+                            <button v-if="undoCount" type="button" class="icon-button" :disabled="busy" :title="$tp('回退到上一版')"
+                                :aria-label="$tp('回退到上一版')" @click="undoLast"><RefreshLeft aria-hidden="true" /></button>
+                            <button type="button" class="icon-button" :title="$tp(theme === 'dark' ? '切换到白天模式' : '切换到夜间模式')"
+                                :aria-label="$tp(theme === 'dark' ? '切换到白天模式' : '切换到夜间模式')" @click="toggleTheme">
+                                <component :is="theme === 'dark' ? Sunny : Moon" aria-hidden="true" />
+                            </button>
+                            <button type="button" class="icon-button" :title="$tp(fullscreen ? '退出全屏' : '全屏')" :aria-label="$tp(fullscreen ? '退出全屏' : '全屏')"
+                                @click="toggleFullscreen"><FullScreen aria-hidden="true" /></button>
+                            <button type="button" class="icon-button dismiss" :aria-label="$tp('收起对话')" :title="$tp('收起对话')" :aria-controls="panelId"
+                                :aria-expanded="panelOpen" @click="closePanel()"><Close aria-hidden="true" /></button>
+                        </div>
                     </header>
-                <header class="stage-bar">
-                    <span class="status-pill" :class="statusTone" aria-live="polite"><i aria-hidden="true" />{{ $tp(status) }}</span>
-                    <span v-if="revision" class="revision" :title="$tp('版本')">v{{ revision }}</span>
-                    <div class="stage-actions">
-                        <button v-if="undoCount" type="button" class="icon-button" :disabled="busy" :title="$tp('回退到上一版')"
-                            :aria-label="$tp('回退到上一版')" @click="undoLast"><RefreshLeft aria-hidden="true" /></button>
-                        <button type="button" class="icon-button" :title="$tp(theme === 'dark' ? '切换到白天模式' : '切换到夜间模式')"
-                            :aria-label="$tp(theme === 'dark' ? '切换到白天模式' : '切换到夜间模式')" @click="toggleTheme">
-                            <component :is="theme === 'dark' ? Sunny : Moon" aria-hidden="true" />
-                        </button>
-                        <button type="button" class="icon-button" :title="$tp(fullscreen ? '退出全屏' : '全屏')" :aria-label="$tp(fullscreen ? '退出全屏' : '全屏')"
-                            @click="toggleFullscreen"><FullScreen aria-hidden="true" /></button>
-                    </div>
-                </header>
                     <div ref="thread" class="chat-thread" @scroll="trackScroll">
                         <div v-if="!messages.length && phase !== 'loading'" class="starter">
                             <h4>{{ $tp(mode === 'bim' ? '描述你想要的三维场景' : '描述你想要的拓扑页面') }}</h4>
@@ -116,7 +94,7 @@
                                         <span v-if="message.meta.seconds">{{ message.meta.seconds }}s</span>
                                     </div>
                                     <div v-if="message.state === 'failed' && message.retry" class="card-actions">
-                                        <button type="button" :disabled="busy" @click="fresh = !!message.retryFresh; submit(message.retry)">{{ $tp('重试') }}</button>
+                                        <button type="button" :disabled="busy" @click="retryMessage(message)">{{ $tp('重试') }}</button>
                                     </div>
                                 </div>
                             </article>
@@ -130,6 +108,16 @@
                         <button v-if="needsReload" type="button" class="retry" @click="load">{{ $tp('重新载入') }}</button>
                         <p v-if="catalogError" class="notice" role="status">{{ $tp('设备目录暂不可用，已有视图仍可查看。') }}</p>
                         <p v-if="modelError" class="notice error" role="alert">{{ $tp(modelError) }}</p>
+                        <div v-if="selectedCandidateIds !== null" class="device-confirmation">
+                            <label>{{ $tp('确认本次加入场景的设备') }}
+                                <el-select v-model="selectedCandidateIds" multiple filterable collapse-tags :teleported="false"
+                                    :multiple-limit="80" :placeholder="$tp('请选择设备')" :aria-label="$tp('确认本次加入场景的设备')">
+                                    <el-option v-for="device in devices" :key="device.id" :value="device.id"
+                                        :label="device.deviceName + ' · ' + device.id" />
+                                </el-select>
+                            </label>
+                            <button type="button" @click="cancelTransferredDraft">{{ $tp('取消草稿') }}</button>
+                        </div>
                         <form class="composer" @submit.prevent="submit()">
                             <textarea ref="field" v-model="prompt" maxlength="2000" rows="3" :aria-label="$tp('视图描述')"
                                 :placeholder="$tp(fresh ? '描述要从头设计的新页面…' : saved ? '描述想增加的功能，或修改当前画面…' : '输入场景描述…')" @keydown="composerKeys" />
@@ -138,25 +126,28 @@
                                     :title="$tp('下一次生成不参考当前页面，当前页面仍可回退')" @click="fresh = !fresh">
                                     <DocumentAdd aria-hidden="true" />{{ $tp('新页面') }}
                                 </button>
-                                <label v-if="devices.length" class="tool-select" :title="$tp('插入摄像头')"><VideoCamera aria-hidden="true" />
+                                <label v-if="devices.length && selectedCandidateIds === null" class="tool-select" :title="$tp('插入摄像头')"><VideoCamera aria-hidden="true" />
                                     <select value="" :aria-label="$tp('插入摄像头')" @change="insertCamera">
                                         <option value="">{{ $tp('插入摄像头') }}</option>
                                         <option v-for="device in devices" :key="device.id" :value="device.id">{{ device.deviceName }}</option>
                                     </select>
                                 </label>
-                                <button v-if="!choices" type="button" class="tool-select" :disabled="loadingModels || busy" @click="loadModels">
-                                    <SetUp aria-hidden="true" />{{ $tp(loadingModels ? '正在读取模型' : '切换模型') }}
+                                <button v-if="modelError && !choices" type="button" class="tool-select" @click="loadModels">
+                                    <RefreshLeft aria-hidden="true" />{{ $tp('重新读取模型') }}
                                 </button>
-                                <label v-else class="tool-select"><SetUp aria-hidden="true" />
-                                    <select v-model="selectedModel" :aria-label="$tp('本次生成模型')" :disabled="busy">
-                                        <option value="">{{ $tp('租户默认模型') }} · {{ choices.defaultModel }}</option>
-                                        <option v-for="model in choices.models" :key="model" :value="model">{{ model }}</option>
+                                <label v-else class="tool-select model-select" :title="modelLabel">
+                                    <SetUp aria-hidden="true" />
+                                    <span class="model-name" data-i18n-ignore>{{ modelLabel || $tp('正在读取模型') }}</span>
+                                    <ArrowDown aria-hidden="true" />
+                                    <select v-model="selectedModel" :aria-label="$tp('本次生成模型')" :disabled="busy || !choices || loadingModels">
+                                        <option value="">{{ choices?.defaultModel }} · {{ $tp('租户默认模型') }}</option>
+                                        <option v-for="model in choices?.models" :key="model" :value="model">{{ model }}</option>
                                     </select>
                                 </label>
                                 <button v-if="phase === 'generating'" type="button" class="send stop" :title="$tp('停止生成')" :aria-label="$tp('停止生成')" @click="stop">
                                     <i aria-hidden="true" />
                                 </button>
-                                <button v-else type="submit" class="send" :disabled="phase !== 'ready' || !prompt.trim()" :title="$tp('发送描述')" :aria-label="$tp('发送描述')">
+                                <button v-else type="submit" class="send" :disabled="phase !== 'ready' || !prompt.trim() || !candidatesReady" :title="$tp('发送描述')" :aria-label="$tp('发送描述')">
                                     <Top aria-hidden="true" />
                                 </button>
                             </div>
@@ -173,16 +164,16 @@
 
 <script setup>
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { CircleCheck, Close, DocumentAdd, Fold, FullScreen, MagicStick, Moon, RefreshLeft, SetUp, Sunny, Top,
+import { ArrowDown, CircleCheck, Close, DocumentAdd, FullScreen, MagicStick, Moon, RefreshLeft, SetUp, Sunny, Top,
     TopRight, VideoCamera, Warning } from '@element-plus/icons-vue'
 import { authManager } from '@/utils/auth'
+import vFloatingDrag from '@/utils/floatingDrag'
 import { translatePhrase } from '@/i18n'
 import { generateVideoSquareScene, getVideoSquareScene, getVideoSquareSceneModels, undoVideoSquareScene } from '@/api/videoSquareScenes'
 import { codeTail, repairPrompt, sceneDeviceIds, sceneFollowUps, sceneStarters, restoredMessages } from '@/utils/videoSquareScenes.mjs'
 import { sampleBindings } from '@/generated-page/host.mjs'
 import topologySample from '@/generated-page/samples/topology.html?raw'
 import bimSample from '@/generated-page/samples/bim.html?raw'
-import VideoSquareDevicePlayer from './VideoSquareDevicePlayer.vue'
 import VideoSquareTopology from './VideoSquareTopology.vue'
 import VideoSquareBim from './VideoSquareBim.vue'
 import VideoSquareScenePage from './VideoSquareScenePage.vue'
@@ -190,9 +181,9 @@ import VideoSquareScenePage from './VideoSquareScenePage.vue'
 const VideoSquareGeneratedPage = defineAsyncComponent(() => import('./VideoSquareGeneratedPage.vue'))
 
 const props = defineProps({
-    mode: { type: String, required: true }, active: Boolean, panelOpen: Boolean, devices: { type: Array, required: true }, catalogError: String,
+    mode: { type: String, required: true }, active: Boolean, panelOpen: Boolean, devices: { type: Array, required: true }, catalogError: String, toolbarInset: Number,
 })
-const emit = defineEmits(['close-panel'])
+const emit = defineEmits(['close-panel', 'play'])
 const THEME_KEY = 'vls.videoSquare.sceneTheme'
 const samples = {
     topology: { title: '园区视频链路 · 实时拓扑', html: topologySample },
@@ -201,15 +192,17 @@ const samples = {
 const defaultPage = { type: 'row', children: [{ type: 'canvas', grow: 4 }] }
 const phase = ref('loading'), error = ref(''), needsReload = ref(false), field = ref(null)
 const prompt = ref(''), revision = ref(0), saved = shallowRef(null), draft = shallowRef(null)
-const studio = ref(null), panel = ref(null), thread = ref(null), canvas = ref(null)
+const studio = ref(null), thread = ref(null)
 const panelId = computed(() => 'video-square-chat-' + props.mode)
-const narrow = ref(false), messages = ref([]), fullscreen = ref(false)
-const point = ref(null), visible = ref(true), slotRect = shallowRef(null), toast = ref(''), now = ref(Date.now())
+const messages = ref([]), fullscreen = ref(false)
+const point = ref(null), visible = ref(true), toast = ref(''), now = ref(Date.now())
 const choices = shallowRef(null), selectedModel = ref(''), loadingModels = ref(false), modelError = ref('')
 const runtimeErrors = shallowRef([]), fresh = ref(false)
 const theme = ref(readTheme())
-const drag = ref(null)
 const deviceMap = computed(() => new Map(props.devices.map(device => [device.id, device])))
+const selectedCandidateIds = ref(null)
+const candidatesReady = computed(() => selectedCandidateIds.value === null ||
+    (selectedCandidateIds.value.length > 0 && selectedCandidateIds.value.every(id => deviceMap.value.has(id))))
 const selectedDevice = computed(() => deviceMap.value.get(point.value?.deviceId))
 const builtin = computed(() => ({ format: 'web-page-v1', builtin: true, title: samples[props.mode].title, html: samples[props.mode].html,
     cameras: sampleBindings(props.devices) }))
@@ -221,15 +214,14 @@ const undoCount = computed(() => saved.value?.undoCount || 0)
 const busy = computed(() => phase.value === 'generating' || phase.value === 'loading')
 const starters = computed(() => sceneStarters[props.mode])
 const followUps = computed(() => sceneFollowUps[props.mode])
-const modelLabel = computed(() => selectedModel.value || choices.value?.defaultModel || saved.value?.generatedWith || '')
+const modelLabel = computed(() => selectedModel.value || choices.value?.defaultModel || '')
 const lastReplyFailed = computed(() => ['failed', 'stopped'].includes(messages.value.filter(m => m.role === 'assistant').at(-1)?.state))
 const status = computed(() => phase.value === 'generating' ? '正在生成' : phase.value === 'loading' ? '正在载入'
     : phase.value === 'error' ? '需要重新载入' : runtimeErrors.value.length ? '页面运行有问题'
     : lastReplyFailed.value ? '上次生成失败' : saved.value ? '已保存至我的视图' : '内置示例')
 const statusTone = computed(() => ({ generating: phase.value === 'generating', danger: phase.value === 'error' || lastReplyFailed.value,
     warn: !!runtimeErrors.value.length && phase.value !== 'generating', ok: !!saved.value && phase.value === 'ready' && !runtimeErrors.value.length }))
-const previewStyle = computed(() => slotRect.value || (drag.value ? { left: drag.value.left + 'px', top: drag.value.top + 'px', right: 'auto', bottom: 'auto' } : null))
-let request, identity, modelRequest, sizeObserver, clock = 0, toastTimer = 0, userStopped = false
+let request, identity, modelRequest, clock = 0, toastTimer = 0, userStopped = false
 let followLatest = true, nextMessageId = 0
 
 function readTheme() {
@@ -254,26 +246,12 @@ function notify(text) {
     toastTimer = setTimeout(() => { toast.value = '' }, 2600)
 }
 function openPreview(selection) {
-    if (!selection?.deviceId || !deviceMap.value.has(selection.deviceId)) return
-    if (point.value?.deviceId !== selection.deviceId) drag.value = null
-    point.value = { ...selection, location: selection.location || '' }
+    const device = deviceMap.value.get(selection?.deviceId)
+    if (!props.active || !device) return
+    point.value = selection
+    emit('play', device)
 }
 function onDenied() { notify('该点位为示意点位，未绑定已授权摄像头') }
-function startDrag(event) {
-    if (slotRect.value || event.button > 0 || event.target.closest('button')) return
-    const card = event.currentTarget.parentElement, area = canvas.value.getBoundingClientRect(), box = card.getBoundingClientRect()
-    const offset = { x: event.clientX - box.left, y: event.clientY - box.top }
-    const move = moveEvent => {
-        drag.value = {
-            left: Math.min(Math.max(0, moveEvent.clientX - area.left - offset.x), area.width - box.width),
-            top: Math.min(Math.max(0, moveEvent.clientY - area.top - offset.y), area.height - box.height),
-        }
-    }
-    const end = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end) }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', end)
-}
-
 function onRuntimeError(errors) {
     runtimeErrors.value = errors
     if (shown.value.builtin || phase.value === 'generating') return
@@ -314,24 +292,13 @@ watch(() => props.panelOpen, open => {
     if (open) {
         nextTick(() => field.value?.focus({ preventScroll: true }))
         scrollToLatest()
+        loadModels()
     }
-})
-function updateWidth(width) {
-    if (width) narrow.value = width <= 860
-}
-function panelKeys(event) {
+}, { immediate: true })
+function closeOnEscape(event) {
     if (event.isComposing) return
-    if (event.key === 'Escape') {
-        event.preventDefault()
-        closePanel()
-    } else if (event.key === 'Tab' && narrow.value) {
-        const items = panel.value.querySelectorAll('button:not(:disabled), textarea, select:not(:disabled)')
-        const first = items[0], last = items[items.length - 1]
-        if ((event.shiftKey && event.target === first) || (!event.shiftKey && event.target === last)) {
-            event.preventDefault()
-            ;(event.shiftKey ? last : first)?.focus()
-        }
-    }
+    event.preventDefault()
+    closePanel()
 }
 function composerKeys(event) {
     if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return
@@ -339,7 +306,7 @@ function composerKeys(event) {
     submit()
 }
 async function loadModels() {
-    if (checkIdentity()) await load()
+    if (checkIdentity()) load()
     const snapshot = authManager.getIdentitySnapshot()
     modelRequest?.abort()
     const local = new AbortController()
@@ -349,8 +316,9 @@ async function loadModels() {
     try {
         const response = await getVideoSquareSceneModels({ signal: local.signal, localAuthToken: snapshot.token, platformAuthToken: snapshot.platformToken })
         if (local.signal.aborted || !authManager.isIdentityCurrent(snapshot)) return
-        if (!Array.isArray(response.data?.models)) throw new Error('模型列表响应无效')
+        if (!response.data?.defaultModel || !Array.isArray(response.data.models)) throw new Error('模型列表响应无效')
         choices.value = response.data
+        if (selectedModel.value && !response.data.models.includes(selectedModel.value)) selectedModel.value = ''
     } catch (failure) {
         if (!local.signal.aborted && authManager.isIdentityCurrent(snapshot)) modelError.value = failure.message || '模型列表响应无效'
     } finally {
@@ -400,9 +368,27 @@ function useSuggestion(text) {
     prompt.value = translatePhrase(text)
     field.value?.focus()
 }
+defineExpose({
+    prefillPrompt(text, selectDevices) {
+        prompt.value = text
+        selectedCandidateIds.value = selectDevices ? [] : null
+        nextTick(() => field.value?.focus())
+    },
+})
+function cancelTransferredDraft() {
+    selectedCandidateIds.value = null
+    prompt.value = ''
+    field.value?.focus()
+}
+function retryMessage(message) {
+    fresh.value = !!message.retryFresh
+    selectedCandidateIds.value = message.retryIds ? [...message.retryIds] : null
+    prompt.value = message.retry
+    submit(message.retry)
+}
 async function submit(text) {
     const instruction = String(text ?? prompt.value).trim().slice(0, 2000)
-    if (phase.value !== 'ready' || !instruction) return
+    if (phase.value !== 'ready' || !instruction || !candidatesReady.value) return
     if (checkIdentity()) { await load(); return }
     const options = begin()
     phase.value = 'generating'
@@ -411,13 +397,15 @@ async function submit(text) {
     addMessage({ role: 'user', text: instruction, state: 'sent' })
     const reply = addMessage({ role: 'assistant', state: 'pending', text: '', progress: { started: Date.now(), chars: 0, edit: '', edits: 0, notice: '', tail: '' } })
     if (prompt.value.trim() === instruction) prompt.value = ''
-    if (narrow.value && props.panelOpen) closePanel()
+    if (props.panelOpen && studio.value?.clientWidth <= 860) closePanel()
     const startFresh = fresh.value
+    const requestedIds = selectedCandidateIds.value
+    selectedCandidateIds.value = null
     fresh.value = false
     try {
         const result = await generateVideoSquareScene(props.mode, {
             prompt: instruction, model: selectedModel.value || undefined, revision: revision.value, fresh: startFresh || undefined,
-            deviceIds: sceneDeviceIds(props.devices, instruction, startFresh ? null : saved.value),
+            deviceIds: sceneDeviceIds(props.devices, instruction, startFresh ? null : saved.value, requestedIds),
         }, options, scene => {
             if (!current(options)) return
             draft.value = scene
@@ -433,7 +421,7 @@ async function submit(text) {
         if (userStopped) {
             Object.assign(reply, { state: 'stopped', text: '已停止生成，页面保持不变。' })
         } else if (current(options)) {
-            Object.assign(reply, { state: 'failed', text: failure.message || '视图生成失败', retry: instruction, retryFresh: startFresh })
+            Object.assign(reply, { state: 'failed', text: failure.message || '视图生成失败', retry: instruction, retryFresh: startFresh, retryIds: requestedIds })
             needsReload.value = failure.reload === true || failure.code === 409 || failure.code === 'SCENE_STREAM_INTERRUPTED' || failure instanceof TypeError
         }
     } finally {
@@ -478,6 +466,7 @@ function checkIdentity() {
     selectedModel.value = modelError.value = ''
     saved.value = draft.value = point.value = null
     prompt.value = error.value = ''
+    selectedCandidateIds.value = null
     messages.value = []
     runtimeErrors.value = []
     followLatest = true
@@ -488,7 +477,10 @@ function checkIdentity() {
 }
 function refreshIdentity() {
     visible.value = document.visibilityState !== 'hidden'
-    if (checkIdentity() && props.active) load()
+    if (checkIdentity() && props.active) {
+        load()
+        if (props.panelOpen) loadModels()
+    }
 }
 function insertCamera(event) {
     const device = deviceMap.value.get(event.target.value)
@@ -507,9 +499,6 @@ watch(phase, value => {
     if (value === 'generating') clock = setInterval(() => { now.value = Date.now() }, 1000)
 })
 onMounted(() => {
-    updateWidth(studio.value.getBoundingClientRect().width)
-    sizeObserver = new ResizeObserver(([entry]) => updateWidth(entry.contentRect.width))
-    sizeObserver.observe(studio.value)
     refreshIdentity()
     document.addEventListener('visibilitychange', refreshIdentity)
     document.addEventListener('fullscreenchange', syncFullscreen)
@@ -517,7 +506,6 @@ onMounted(() => {
     window.addEventListener('focus', refreshIdentity)
 })
 onBeforeUnmount(() => {
-    sizeObserver?.disconnect()
     request?.abort()
     modelRequest?.abort()
     clearInterval(clock)
@@ -542,43 +530,39 @@ onBeforeUnmount(() => {
     color: var(--sw-text); background: var(--sw-bg); overflow: hidden;
     transition: background .4s ease, color .3s ease;
 }
-.scene-workspace[data-theme="dark"], .scene-overlay[data-theme="dark"] {
+.scene-workspace[data-theme="dark"] {
     --sw-bg: #060b16; --sw-stage: #0b1220; --sw-surface: rgba(14, 23, 41, .9); --sw-surface-2: rgba(22, 35, 60, .72); --sw-raised: #111c31;
     --sw-border: rgba(120, 160, 230, .18); --sw-text: #e6eefc; --sw-muted: #9badc8; --sw-faint: #6f819d;
     --sw-accent: #4d8dff; --sw-accent-2: #22d3ee; --sw-accent-soft: rgba(77, 141, 255, .14);
     --sw-ok: #2dd4a7; --sw-warn: #f5b041; --sw-danger: #ff7a66; --sw-shadow: 0 12px 40px rgba(0, 0, 0, .45);
     --sw-code: #070e1c; --sw-code-text: #8fb6ff;
 }
-.scene-workspace { position: absolute; inset: var(--toolbar-inset, 82px) 0 0; }
-.scene-overlay { position: absolute; inset: var(--toolbar-inset, 82px) 0 0; z-index: 65; pointer-events: none; background: transparent; }
-.scene-overlay .chat-panel, .scene-overlay .drawer-backdrop { pointer-events: auto; }
+.scene-workspace { position: absolute; inset: 0; }
+.scene-overlay { position: absolute; inset: 0; z-index: 65; pointer-events: none; background: transparent; }
 .scene-studio {
     position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden;
     background: var(--sw-stage);
 }
 .scene-studio:fullscreen { border-radius: 0; border: 0; }
 .scene-stage { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
-.stage-bar, .chat-head, .stage-name, .status-pill, .stage-actions, .card-head, .preview-head, .composer-tools, .chips, .system-line, .meta, .card-actions { display: flex; align-items: center; }
-.stage-bar {
-    flex: none; justify-content: flex-end; gap: 8px; min-height: 38px; padding: 3px 12px; box-sizing: border-box;
-    border-bottom: 1px solid var(--sw-border); background: var(--sw-surface); backdrop-filter: blur(16px); z-index: 2;
-}
+.chat-head, .stage-name, .stage-actions, .card-head, .composer-tools, .chips, .system-line, .meta, .card-actions { display: flex; align-items: center; }
 .mode-badge, .assistant-orb { display: inline-grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 10px; color: #fff;
     background: linear-gradient(135deg, var(--sw-accent), var(--sw-accent-2)); box-shadow: 0 6px 16px color-mix(in srgb, var(--sw-accent) 35%, transparent); }
 .mode-badge svg, .assistant-orb svg { width: 17px; height: 17px; }
 .stage-name { gap: 12px; min-width: 0; }
 .stage-name h2, .chat-head h3, .starter h4 { margin: 0; color: var(--sw-text); font-size: 15px; font-weight: 650; line-height: 1.3; white-space: nowrap; }
 .scene-title { padding-left: 12px; border-left: 1px solid var(--sw-border); color: var(--sw-muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.status-pill { flex: none; gap: 7px; height: 26px; padding: 0 10px; margin-left: auto; border-radius: 999px; font-size: 12px; color: var(--sw-muted);
-    background: var(--sw-surface-2); border: 1px solid var(--sw-border); white-space: nowrap; }
-.status-pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--sw-faint); }
-.status-pill.ok i { background: var(--sw-ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--sw-ok) 22%, transparent); }
-.status-pill.warn { color: var(--sw-warn); } .status-pill.warn i { background: var(--sw-warn); }
-.status-pill.danger { color: var(--sw-danger); } .status-pill.danger i { background: var(--sw-danger); }
-.status-pill.generating { color: var(--sw-accent); border-color: color-mix(in srgb, var(--sw-accent) 40%, transparent); }
-.status-pill.generating i { background: var(--sw-accent); animation: sw-pulse 1.2s ease-in-out infinite; }
-.revision { flex: none; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--sw-muted); background: var(--sw-surface-2); }
-.stage-actions { flex: none; gap: 4px; }
+.chat-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; margin-top: 3px; font-size: 11px; line-height: 1.4; color: var(--sw-muted); }
+.scene-status { display: inline-flex; align-items: center; gap: 5px; }
+.scene-status i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+.scene-status.ok { color: var(--sw-ok); }
+.scene-status.warn { color: var(--sw-warn); }
+.scene-status.danger { color: var(--sw-danger); }
+.scene-status.generating { color: var(--sw-accent); }
+.scene-status.generating i { animation: sw-pulse 1.2s ease-in-out infinite; }
+.stage-actions { flex: none; gap: 1px; }
+.stage-actions .icon-button { width: 30px; min-width: 0; height: 30px; }
+.stage-actions .dismiss { margin-left: 3px; }
 button, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .5; }
@@ -605,45 +589,33 @@ button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2p
 @keyframes sw-spin { to { --sw-angle: 360deg; } }
 @keyframes sw-pulse { 50% { opacity: .35; transform: scale(.8); } }
 .legacy-page { flex: 1; min-height: 0; overflow: auto; padding: 16px; background: var(--sw-stage); color: var(--sw-text); }
-.preview-card {
-    position: absolute; right: 16px; bottom: 16px; z-index: 4; width: min(380px, calc(100% - 32px)); display: flex; flex-direction: column;
-    border-radius: 14px; overflow: hidden; background: var(--sw-surface); border: 1px solid var(--sw-border); box-shadow: 0 18px 50px rgba(0, 0, 0, .3); backdrop-filter: blur(16px);
-}
-.preview-card.anchored { right: auto; bottom: auto; width: auto; border-radius: 10px; }
-.preview-card.anchored footer, .preview-card.anchored .preview-badge { display: none; }
-.preview-card.anchored .preview-head { position: absolute; inset: 0 0 auto; z-index: 1; cursor: default; color: #fff; background: linear-gradient(rgb(0 0 0 / 65%), transparent); }
-.preview-card.anchored .preview-head .icon-button { color: #fff; }
-.preview-card.anchored .player { height: 100%; aspect-ratio: auto; }
-.preview-head { gap: 8px; padding: 9px 10px 9px 12px; cursor: grab; user-select: none; touch-action: none; }
-.preview-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-.preview-badge { flex: none; margin-left: auto; padding: 2px 8px; border-radius: 999px; font-size: 11px; color: var(--sw-ok); background: color-mix(in srgb, var(--sw-ok) 14%, transparent); }
-.live-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--sw-ok); animation: sw-live 2s ease-out infinite; }
-.live-dot.off { background: var(--sw-faint); animation: none; }
-@keyframes sw-live { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--sw-ok) 60%, transparent); } 100% { box-shadow: 0 0 0 8px transparent; } }
-.player { display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; background: #05080f; color: #cfd8e6; font-size: 12px; }
-.preview-card footer { padding: 8px 12px 10px; font-size: 12px; color: var(--sw-muted); overflow-wrap: anywhere; }
-.preview-pop-enter-active, .preview-pop-leave-active { transition: opacity .25s ease, transform .3s cubic-bezier(.2, .8, .2, 1); }
-.preview-pop-enter-from, .preview-pop-leave-to { opacity: 0; transform: translateY(14px) scale(.97); }
 .stage-toast { position: absolute; left: 50%; bottom: 20px; z-index: 5; transform: translateX(-50%); padding: 8px 16px; border-radius: 999px; font-size: 12.5px;
     background: var(--sw-surface); border: 1px solid var(--sw-border); box-shadow: var(--sw-shadow); backdrop-filter: blur(12px); white-space: nowrap; }
 .toast-enter-active, .toast-leave-active { transition: opacity .25s, transform .25s; }
 .toast-enter-from, .toast-leave-to { opacity: 0; transform: translate(-50%, 10px); }
 
 .chat-panel {
-    position: absolute; inset: 0 0 0 auto; width: clamp(300px, 27%, 380px); box-shadow: var(--sw-shadow); z-index: 4; display: flex; flex-direction: column; min-width: 0; min-height: 0; box-sizing: border-box;
-    border-left: 1px solid var(--sw-border); background: var(--sw-surface); backdrop-filter: blur(18px); text-align: left;
+    --card-width: min(390px, calc(100% - 16px));
+    --card-height: min(690px, calc(100% - var(--toolbar-inset, 82px) - 12px), calc(100dvh - 100px));
+    position: absolute; width: var(--card-width); height: var(--card-height);
+    left: clamp(8px, var(--floating-left, calc(var(--assistant-x, 200px) - var(--card-width) / 2)), calc(100% - var(--card-width) - 8px));
+    top: clamp(8px, var(--floating-top, max(var(--toolbar-inset, 82px), var(--assistant-y, 82px))), calc(100% - var(--card-height) - 8px));
+    display: flex; flex-direction: column; box-sizing: border-box; overflow: hidden; pointer-events: auto; text-align: left;
+    border: 1px solid rgb(255 255 255 / 72%); border-radius: 22px;
+    background: linear-gradient(145deg, rgb(255 255 255 / 94%), rgb(239 245 255 / 88%));
+    backdrop-filter: blur(28px) saturate(150%); box-shadow: inset 0 1px 0 #fff, 0 16px 48px #0003, 0 2px 8px #0001;
 }
-.scene-drawer-enter-active, .scene-drawer-leave-active { overflow: hidden; transition: transform .32s cubic-bezier(.2, .8, .2, 1), opacity .22s ease; }
-.scene-drawer-enter-from, .scene-drawer-leave-to { transform: translateX(100%); opacity: 0; }
-.scene-drawer-leave-active { pointer-events: none; }
-.is-narrow .scene-drawer-enter-from, .is-narrow .scene-drawer-leave-to { transform: translateX(100%); }
+.scene-card-enter-active, .scene-card-leave-active { transition: transform .18s ease-out, opacity .16s ease; transform-origin: top center; }
+.scene-card-enter-from, .scene-card-leave-to { transform: translateY(-6px) scale(.98); opacity: 0; }
+.scene-card-leave-active { pointer-events: none; }
+.chat-head[data-drag-handle] { cursor: grab; touch-action: none; user-select: none; }
+.is-dragging-card .chat-head { cursor: grabbing; }
 .chat-head { gap: 10px; flex: none; min-height: 60px; padding: 10px 12px 10px 14px; box-sizing: border-box; border-bottom: 1px solid var(--sw-border); }
 .assistant-orb { width: 34px; height: 34px; border-radius: 50%; position: relative; }
 .assistant-orb::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid transparent; border-top-color: var(--sw-accent-2); opacity: 0; }
 .assistant-orb.busy::after { opacity: 1; animation: sw-turn 1s linear infinite; }
 @keyframes sw-turn { to { transform: rotate(360deg); } }
 .chat-title { min-width: 0; flex: 1; }
-.provider { display: block; margin-top: 2px; color: var(--sw-muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-thread { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 16px 14px; }
 .starter h4 { font-size: 16px; white-space: normal; }
 .starter p { margin: 6px 0 14px; color: var(--sw-muted); font-size: 13px; line-height: 1.65; }
@@ -701,14 +673,23 @@ textarea { display: block; box-sizing: border-box; width: 100%; min-height: 66px
     color: var(--sw-text); background: transparent; font-size: 13px; line-height: 1.6; }
 textarea:focus-visible { outline: none; }
 textarea::placeholder { color: var(--sw-faint); }
-.composer-tools { gap: 2px; min-height: 38px; padding: 0 6px 6px 8px; overflow-x: auto; scrollbar-width: none; }
+.composer-tools { flex-wrap: wrap; gap: 3px; min-height: 38px; padding: 0 6px 6px 8px; }
 .tool-select select { max-width: 92px; }
+.device-confirmation { display: flex; align-items: end; gap: 6px; padding: 5px 0 9px; font-size: 12px; color: var(--sw-muted); }
+.device-confirmation label { flex: 1; min-width: 0; }
+.device-confirmation .el-select { display: block; margin-top: 4px; }
+.device-confirmation button { padding: 4px; border: 0; background: transparent; color: var(--sw-accent); }
 .tool-select { display: inline-flex; flex: none; align-items: center; gap: 4px; min-width: 0; height: 28px; padding: 0 6px; border: 0; border-radius: 8px; font-size: 12px; white-space: nowrap; color: var(--sw-muted); background: transparent; }
 .tool-select:hover:not(:disabled) { background: var(--sw-accent-soft); color: var(--sw-accent); }
 .fresh-toggle[aria-pressed="true"] { color: var(--sw-accent); background: var(--sw-accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sw-accent) 45%, transparent); }
 .tool-select svg { flex: none; width: 14px; height: 14px; }
 .tool-select select { max-width: 112px; min-width: 0; border: 0; font-size: 12px; color: inherit; background: transparent; }
 .tool-select select option { color: #13223a; }
+.model-select { position: relative; max-width: min(190px, 100%); background: var(--sw-surface-2); color: var(--sw-text); }
+.model-select .model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.model-select svg:last-of-type { width: 11px; height: 11px; }
+.model-select select { position: absolute; inset: 0; width: 100%; max-width: none; height: 100%; opacity: 0; cursor: pointer; }
+.model-select:focus-within { outline: 2px solid var(--sw-accent); outline-offset: 1px; }
 .send { flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px; margin-left: auto; border: 0; border-radius: 10px; color: #fff;
     background: linear-gradient(135deg, var(--sw-accent), var(--sw-accent-2)); box-shadow: 0 4px 12px color-mix(in srgb, var(--sw-accent) 35%, transparent); }
 .send svg { width: 16px; height: 16px; }
@@ -719,19 +700,12 @@ textarea::placeholder { color: var(--sw-faint); }
 .notice { margin: 0 0 8px; color: var(--sw-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .notice.error { color: var(--sw-danger); }
 .retry { margin: 0 0 8px; padding: 4px 10px; border: 1px solid var(--sw-border); border-radius: 8px; background: var(--sw-raised); color: var(--sw-accent); font-size: 12px; }
-.drawer-backdrop { position: absolute; inset: 0; z-index: 3; background: rgb(8 16 32 / 40%); backdrop-filter: blur(2px); }
-.is-narrow .chat-panel { width: min(370px, calc(100% - 24px)); box-shadow: -10px 0 40px rgb(0 0 0 / 25%); }
 @container scene-workspace (max-width: 620px) {
-    .stage-bar { height: auto; padding: 4px 8px; }
     .stage-name { flex-direction: column; align-items: flex-start; gap: 1px; }
     .scene-title { border: 0; padding: 0; font-size: 11px; max-width: 100%; }
-    .revision, .status-pill { display: none; }
-}
-@media (max-width: 700px) {
-    .scene-workspace { min-height: 480px; height: min(76dvh, 760px); padding: 0; flex-basis: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
-    .scene-drawer-enter-active, .scene-drawer-leave-active, .preview-pop-enter-active, .preview-pop-leave-active { transition: none; }
-    .stage-canvas.generating::after, .progress-track i, .live-dot, .status-pill.generating i, .assistant-orb.busy::after, .message { animation: none; }
+    .scene-card-enter-active, .scene-card-leave-active { transition: none; }
+    .stage-canvas.generating::after, .progress-track i, .scene-status.generating i, .assistant-orb.busy::after, .message { animation: none; }
 }
 </style>

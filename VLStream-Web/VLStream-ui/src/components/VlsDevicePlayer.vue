@@ -18,7 +18,7 @@ import { monitorDevicePreview } from '@/utils/devicePreviewGuard'
 import { CAMERA_RTC_SOCKET_URL, parseCameraRtcConfig } from '@/utils/oplayer'
 import { squareCameraRtcConfig } from '@/utils/squareCameraRtc.mjs'
 
-const props = defineProps({ device: { type: Object, required: true }, compactStatus: { type: Boolean, default: false }, square: { type: Boolean, default: false } })
+const props = defineProps({ device: { type: Object, required: true }, streamId: { type: [String, Number], default: null }, compactStatus: { type: Boolean, default: false }, square: { type: Boolean, default: false } })
 const loading = ref(false)
 const playerRoot = ref(null)
 const error = ref('')
@@ -31,7 +31,7 @@ let stopMonitor = () => {}
 const retryVersion = ref(0)
 usePreviewReconnect({ enabled: () => props.compactStatus && !cameraConfig.value, failed: () => !!error.value || rtcStatus.value === 'failed',
   busy: () => loading.value, reconnect: () => { retryVersion.value++ }, media: () => playerRoot.value?.querySelector('video') })
-watch([() => props.device.id, () => props.device.online, retryVersion], async ([id, online]) => {
+watch([() => props.device.id, () => props.device.online, () => props.streamId, retryVersion], async ([id, online, streamId]) => {
   stopMonitor()
   const current = ++generation
   cameraConfig.value = null
@@ -54,7 +54,9 @@ watch([() => props.device.id, () => props.device.online, retryVersion], async ([
     }
     const streams = (await (props.square ? getMqttSquareStreams(id) : getMqttDeviceStreams(id, requestOptions)))?.data || []
     if (current !== generation) return
-    const preferred = streams.find(stream => stream.defaultStream) || streams[0]
+    const preferred = streamId == null
+      ? streams.find(stream => stream.defaultStream) || streams[0]
+      : streams.find(stream => String(stream.id) === String(streamId))
     if (!preferred) { error.value = '设备没有上报可用视频流'; return }
     const preview = (await (props.square ? createMqttSquarePreview(id, preferred.id) : createMqttDevicePreview(id, preferred.id, requestOptions)))?.data || {}
     if (current !== generation) return

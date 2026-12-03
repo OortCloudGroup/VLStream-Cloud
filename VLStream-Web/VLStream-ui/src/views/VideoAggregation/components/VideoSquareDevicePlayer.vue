@@ -1,5 +1,5 @@
 <template>
-  <div ref="playerElement" class="square-device-player" :class="{ 'is-recording': isRecording }">
+  <div ref="playerElement" class="square-device-player" :data-preview-device="thumbnail ? null : device.id" :class="{ 'is-recording': isRecording }">
     <span v-if="isRecording" class="recording-indicator" role="status"><span class="recording-dot" aria-hidden="true"></span>{{ $tp('录像中') }}</span>
     <PlatformRecordingActions v-if="recordingControls && selected" class="square-recording" :protocol="selected.protocol" :row-id="selected.rowId" :online="videoSourceOnline(selected)" />
     <el-select v-if="!thumbnail && device.sources?.length > 1" v-model="selectedKey" size="small" class="source-selector"

@@ -117,7 +117,14 @@ export const sceneSamples = {
 // Without an explicit "all cameras" request, a page binds a handful of cameras (online first): dozens of
 // nodes crowd generated layouts. Named and already bound cameras always stay.
 const ALL_CAMERAS = /全部|所有|全体|每一?台|\ball\b|\bevery\b/i
-export function sceneDeviceIds(devices, prompt, previous) {
+export function sceneDeviceIds(devices, prompt, previous, selectedIds = null) {
+    if (selectedIds !== null) {
+        const visibleIds = new Set(devices.map(device => device.id))
+        if (!selectedIds.length || selectedIds.length > 80 || selectedIds.some(id => !visibleIds.has(id))) {
+            throw new Error('请重新确认本次加入场景的设备')
+        }
+        return [...new Set(selectedIds)]
+    }
     const mentioned = []
     const retained = []
     const others = []

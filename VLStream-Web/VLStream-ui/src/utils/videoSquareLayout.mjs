@@ -107,7 +107,10 @@ export function resizeVideoLayout(dialog, count, variant = 'grid', {resetPositio
   dialog.layoutCount = count
   dialog.layoutVariant = variant
   ensureVideoWindowIds(dialog)
-  if (resetPositions) dialog.layoutRevision = (dialog.layoutRevision || 0) + 1
+  if (resetPositions) {
+    dialog.pointPreview = false
+    dialog.layoutRevision = (dialog.layoutRevision || 0) + 1
+  }
 }
 
 // A layout is display state. Device binding happens only through an explicit user selection.

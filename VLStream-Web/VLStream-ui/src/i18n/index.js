@@ -4,6 +4,7 @@ import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import en from 'element-plus/es/locale/lang/en'
 import es from 'element-plus/es/locale/lang/es'
 import ar from 'element-plus/es/locale/lang/ar'
+import fa from 'element-plus/es/locale/lang/fa'
 import de from 'element-plus/es/locale/lang/de'
 import fr from 'element-plus/es/locale/lang/fr'
 import ja from 'element-plus/es/locale/lang/ja'
@@ -23,6 +24,7 @@ const aliases = {
   en: 'en-US', 'en-us': 'en-US', 'en_us': 'en-US',
   es: 'es-MX', 'es-mx': 'es-MX', 'es_mx': 'es-MX',
   ar: 'ar',
+  fa: 'fa-IR', 'fa-ir': 'fa-IR', 'fa_ir': 'fa-IR',
   de: 'de-DE', 'de-de': 'de-DE', 'de_de': 'de-DE',
   fr: 'fr-FR', 'fr-fr': 'fr-FR', 'fr_fr': 'fr-FR',
   ja: 'ja-JP', 'ja-jp': 'ja-JP', 'ja_jp': 'ja-JP',
@@ -50,6 +52,7 @@ const elementLocales = {
   'en-US': en,
   'es-MX': es,
   ar,
+  'fa-IR': fa,
   'de-DE': de,
   'fr-FR': fr,
   'ja-JP': ja,

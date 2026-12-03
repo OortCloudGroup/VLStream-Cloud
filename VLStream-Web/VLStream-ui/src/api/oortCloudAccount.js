@@ -8,6 +8,7 @@
 import axios from 'axios'
 import { getPlatformOrigin } from '@/utils/modelHubAuth'
 import { getModelHubRequestHeaders } from '@/api/modelHubUser'
+import { getOortCloudSession } from '@/utils/oortCloudSession'
 
 const PLATFORM_ORIGIN = getPlatformOrigin()
 const NEW_API_BASE = import.meta.env.DEV
@@ -82,6 +83,25 @@ export async function getOortCloudTokenKey(tokenId, session) {
 export async function getOortCloudAccountStats(session) {
   const request = createRequest(NEW_API_BASE, getPlatformHeaders(session))
   return unwrapData(await request.get('/api/user/self')) || {}
+}
+
+// Read once per complex task using the current platform identity. The relay is
+// authoritative for available levels; older deployments can use their default.
+export async function getAssistantHighReasoningModels(tenantMode, signal) {
+  const session = getOortCloudSession(tenantMode)
+  if (!session.accessToken) return []
+  try {
+    const request = createRequest(NEW_API_BASE, getPlatformHeaders(session))
+    const rows = unwrapData(await request.get('/api/user/model-capabilities', { signal }))
+    if (!Array.isArray(rows)) return []
+    return rows.filter(row => row?.configured === true && row.reasoning?.adjustable === true
+      && Array.isArray(row.reasoning.supported_levels) && row.reasoning.supported_levels.includes('high')
+      && typeof row.model === 'string' && row.model.length > 0 && row.model.length <= 200)
+      .slice(0, 256).map(row => row.model)
+  } catch (error) {
+    if (signal?.aborted) throw error
+    return []
+  }
 }
 
 export async function getOortCloudQuotaConfig(session) {

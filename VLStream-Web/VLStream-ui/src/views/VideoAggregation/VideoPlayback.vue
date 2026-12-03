@@ -33,8 +33,8 @@
       </template>
       <div v-loading="loading" class="playback-content">
         <div class="source-toolbar">
-          <el-select v-if="device?.sources?.length > 1" v-model="sourceKey" :aria-label="$tp('设备来源')" @change="loadSources"><el-option v-for="item in device.sources" :key="key(item)" :value="key(item)" :label="`${item.protocol} · ${item.deviceName || item.rowId}`" /></el-select>
-          <el-select v-model="sourceId" :placeholder="$tp(loading || queryError || sources.length ? '选择录像通道' : '暂无录像通道')" :disabled="!sources.length" @change="loadSegments"><el-option v-for="item in sources" :key="item.id" :value="item.id" :label="item.source?.channelName || item.source?.name || $tp('设备主码流')" /></el-select>
+          <el-select v-if="device?.sources?.length > 1" v-model="sourceKey" :aria-label="$tp('设备来源')" @change="loadSources()"><el-option v-for="item in device.sources" :key="key(item)" :value="key(item)" :label="`${item.protocol} · ${item.deviceName || item.rowId}`" /></el-select>
+          <el-select v-model="sourceId" :placeholder="$tp(loading || queryError || sources.length ? '选择录像通道' : '暂无录像通道')" :disabled="!sources.length" @change="loadSegments()"><el-option v-for="item in sources" :key="item.id" :value="item.id" :label="item.source?.channelName || item.source?.name || $tp('设备主码流')" /></el-select>
           <el-tag v-if="recordSource" :type="recordSource.state === 'RECORDING' ? 'success' : 'info'">{{ $tp(recordingState(recordSource)) }}</el-tag>
         </div>
         <div class="date-panels">
@@ -54,7 +54,7 @@
               </button>
             </div>
           </section>
-          <section class="player-panel">
+          <section class="player-panel" :data-playback-clip="active?.id">
             <div class="screen"><video v-if="url" ref="video" :src="url" controls playsinline @loadedmetadata="mediaReady" @loadeddata="capturePoster" @timeupdate="updateTime" @ended="next" @error="mediaError = $tp('录像解码失败，请下载片段检查或选择其他录像')" /><div v-else class="empty"><el-icon><VideoPlay /></el-icon><strong>{{ $tp(playerStatus) }}</strong><p v-if="!loading && !queryError && !recordSource">{{ $tp('开启手动录制或定时计划后，已保存的片段会显示在这里。') }}</p></div></div>
             <div class="player-toolbar"><span>{{ currentTime || '00:00:00' }}</span><el-select v-model="speed" size="small" :aria-label="$tp('播放速度')" @change="setSpeed"><el-option v-for="rate in [0.5, 1, 1.5, 2, 4]" :key="rate" :value="rate" :label="`${rate}×`" /></el-select><el-button text :disabled="!active || loadingMedia" @click="download">{{ $tp('下载当前片段') }}</el-button></div>
             <div class="track" role="group" :aria-label="$tp('录像时间轴')"><button v-for="segment in segments" :key="segment.id" :style="segmentStyle(segment)" :class="{ active: active?.id === segment.id }" :title="range(segment)" :aria-label="range(segment)" @click="play(segment)" /></div>
@@ -155,15 +155,20 @@ async function loadCatalog() {
     if (disposed || ticket !== catalogGeneration) return
     devices.value = result.devices
     const target = devices.value.find(item => item.sources?.some(s => s.protocol === route.query.protocol && String(s.rowId) === String(route.query.rowId)))
-    if (target) await selectDevice(target, `${route.query.protocol}:${route.query.rowId}`)
+    if (target) {
+      const { clip, sourceId, day } = route.query
+      const requested = typeof clip === 'string' && typeof sourceId === 'string' && typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) && day <= today
+        ? { clip, sourceId, day } : null
+      await selectDevice(target, `${route.query.protocol}:${route.query.rowId}`, requested)
+    }
   } catch (failure) { if (!disposed && ticket === catalogGeneration) catalogError.value = recordingError(failure) }
   finally { if (!disposed && ticket === catalogGeneration) catalogLoading.value = false }
 }
-async function selectDevice(value, preferred) {
+async function selectDevice(value, preferred, requested) {
   device.value = value
   playerOpen.value = true
   sourceKey.value = typeof preferred === 'string' ? preferred : (value.sources?.length ? key(value.sources[0]) : '')
-  await loadSources()
+  await loadSources(requested?.clip ? requested : null)
 }
 function beginQuery() {
   queryRequest?.abort()
@@ -173,7 +178,7 @@ function beginQuery() {
 function retryQuery() {
   return recordSource.value ? loadSegments() : loadSources()
 }
-async function loadSources() {
+async function loadSources(requested) {
   const ticket = ++generation
   const signal = beginQuery()
   clearMedia()
@@ -184,12 +189,13 @@ async function loadSources() {
     const rows = await api.sources(source.value.protocol, source.value.rowId, signal)
     if (disposed || ticket !== generation) return
     sources.value = rows
-    sourceId.value = rows[0]?.id ?? ''
-    if (recordSource.value) await loadSegments()
+    sourceId.value = requested?.clip ? rows.find(row => String(row.id) === requested.sourceId)?.id ?? '' : rows[0]?.id ?? ''
+    if (requested?.clip) date.value = requested.day
+    if (recordSource.value) await loadSegments(requested?.clip)
   } catch (failure) { if (ticket === generation) queryError.value = recordingError(failure) }
   finally { if (ticket === generation) loading.value = false }
 }
-async function loadSegments() {
+async function loadSegments(requestedClip) {
   const ticket = ++generation
   const signal = beginQuery()
   clearMedia()
@@ -200,6 +206,8 @@ async function loadSegments() {
     const rows = await api.segments(sourceId.value, date.value, signal)
     if (disposed || ticket !== generation) return
     segments.value = rows
+    const clip = typeof requestedClip === 'string' && rows.find(row => String(row.id) === requestedClip)
+    if (clip) await play(clip)
   } catch (failure) { if (ticket === generation) queryError.value = recordingError(failure) }
   finally { if (ticket === generation) loading.value = false }
 }
@@ -245,7 +253,7 @@ async function refresh() {
   } catch { /* Keep the last successful list available during background refresh failures. */ }
   finally { polling = false }
 }
-watch(() => [route.query.protocol, route.query.rowId], loadCatalog)
+watch(() => [route.query.protocol, route.query.rowId, route.query.sourceId, route.query.day, route.query.clip, route.query.playRequest], loadCatalog)
 onMounted(() => { loadCatalog(); poll = setInterval(refresh, 10000) })
 onBeforeUnmount(() => { disposed = true; catalogGeneration++; clearInterval(poll); closePlayer() })
 </script>

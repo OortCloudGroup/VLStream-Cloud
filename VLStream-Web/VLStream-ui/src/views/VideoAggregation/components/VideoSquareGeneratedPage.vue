@@ -22,17 +22,17 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { draftSource as draftBootstrap, runtimeSource, threeSource } from 'virtual:vls-generated-page-runtime'
-import { authorizedAliases, draftDocument, excerpt, liveDocument, publicCameras, sourceLine, visibleSlot } from '@/generated-page/host.mjs'
+import { authorizedAliases, draftDocument, excerpt, liveDocument, publicCameras, sourceLine } from '@/generated-page/host.mjs'
 
 const props = defineProps({
     scene: { type: Object, required: true }, devices: { type: Array, default: () => [] },
     draft: { type: Object, default: null }, active: { type: Boolean, default: true },
-    theme: { type: String, default: 'light' }, previewId: { type: String, default: null },
+    theme: { type: String, default: 'light' }, previewId: { type: String, default: null }, toolbarInset: Number,
 })
-const emit = defineEmits(['select', 'denied', 'close-preview', 'runtime-error', 'ready', 'slot'])
+const emit = defineEmits(['select', 'denied', 'close-preview', 'runtime-error', 'ready'])
 const root = ref(null), liveFrame = ref(null), draftFrame = ref(null)
 const liveKey = ref(0), liveReady = ref(false), hung = ref(false)
-const slotRect = shallowRef(null), draftSource = ref(''), draftVisible = ref(false)
+const draftSource = ref(''), draftVisible = ref(false)
 const aliases = computed(() => authorizedAliases(props.scene.cameras, props.devices))
 const cameras = computed(() => publicCameras(aliases.value))
 const live = shallowRef(null)
@@ -46,10 +46,8 @@ function build() {
     errors = []
     liveReady.value = false
     hung.value = false
-    slotRect.value = null
-    emit('slot', null)
     live.value = props.active && props.scene?.html
-        ? liveDocument(props.scene.html, { runtime: runtimeSource, three: threeSource, cameras: cameras.value, theme: props.theme })
+        ? liveDocument(props.scene.html, { runtime: runtimeSource, three: threeSource, cameras: cameras.value, theme: props.theme, toolbarInset: props.toolbarInset })
         : null
     liveKey.value++
 }
@@ -85,6 +83,7 @@ function receive(event) {
         hung.value = false
         if (releaseOnReady) hideDraft()
         postLive({ type: 'preview', id: props.previewId })
+        postLive({ type: 'toolbar', inset: props.toolbarInset })
         emit('ready')
     } else if (data.type === 'error') {
         reportError(data)
@@ -95,10 +94,6 @@ function receive(event) {
         emit('denied', String(data.id || ''))
     } else if (data.type === 'close-preview') {
         emit('close-preview')
-    } else if (data.type === 'slot') {
-        const frame = liveFrame.value
-        slotRect.value = visibleSlot(data.rect, frame.clientWidth, frame.clientHeight)
-        emit('slot', slotRect.value)
     }
 }
 function sendDraft() {
@@ -147,6 +142,7 @@ watch([() => props.scene?.html, () => props.active], ([, active], previous) => {
         if (live.value) live.value.source = props.scene.html
     }
 }, { immediate: true })
+watch(() => props.toolbarInset, inset => postLive({ type: 'toolbar', inset }))
 watch(cameras, value => postLive({ type: 'cameras', cameras: value }))
 watch(() => props.theme, theme => {
     postLive({ type: 'theme', theme })

@@ -8,6 +8,18 @@ const deferred = () => {
   return { promise, resolve, reject }
 }
 const tick = () => new Promise(resolve => setImmediate(resolve))
+
+test('requesting a schedulable snapshot waits for an already triggered free-pool health check', async () => {
+  let ready = false
+  const f = fixture(async () => ({data:[{ ...node('shared'), schedulable:ready, healthState:ready ? 'READY' : 'UNKNOWN' }]}))
+  await f.load()
+  const waiting = f.load(undefined, { waitForHealth:true })
+  await tick()
+  assert.equal(f.checks.length, 1)
+  ready = true
+  f.checks[0].resolve()
+  assert.equal((await waiting).data[0].schedulable, true)
+})
 const node = id => ({ id, billingType: 'FREE', schedulingMode: 'SHARED_GPU_QUEUE', canRefreshEnvironment: true, healthState: 'UNKNOWN' })
 function fixture(read) {
   let actor = 0

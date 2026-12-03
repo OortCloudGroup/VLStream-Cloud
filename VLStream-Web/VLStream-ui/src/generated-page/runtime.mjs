@@ -69,6 +69,10 @@ function applyTheme() {
     root.style.colorScheme = theme
 }
 applyTheme()
+function setToolbarInset(value) {
+    if (Number.isFinite(value)) document.documentElement.style.setProperty('--vls-toolbar-inset', Math.max(0, value) + 'px')
+}
+setToolbarInset(config.toolbarInset)
 
 const api = Object.freeze({
     get cameras() { return cameras.map(camera => ({ ...camera })) },
@@ -112,6 +116,8 @@ addEventListener('message', event => {
         theme = data.theme
         applyTheme()
         emit('theme', theme)
+    } else if (data.type === 'toolbar') {
+        setToolbarInset(data.inset)
     } else if (data.type === 'cameras' && Array.isArray(data.cameras)) {
         cameras = data.cameras
         emit('cameras', api.cameras)
@@ -122,30 +128,8 @@ addEventListener('message', event => {
     }
 })
 
-// The host overlays the real player on an element marked data-vls-preview, when the page provides one.
-let slotKey = ''
-let slotTask = 0
-function measureSlot() {
-    slotTask = 0
-    const element = document.querySelector('[data-vls-preview]')
-    const box = element?.getBoundingClientRect()
-    const visible = box && box.width > 0 && box.height > 0 && getComputedStyle(element).visibility !== 'hidden'
-    const rect = visible ? { x: box.x, y: box.y, width: box.width, height: box.height } : null
-    const key = JSON.stringify(rect)
-    if (key !== slotKey) {
-        slotKey = key
-        post('slot', { rect })
-    }
-}
-const scheduleSlot = () => { if (!slotTask) slotTask = setTimeout(() => requestAnimationFrame(measureSlot), 120) }
-addEventListener('resize', scheduleSlot)
-addEventListener('scroll', scheduleSlot, true)
-
 function ready() {
-    new MutationObserver(scheduleSlot).observe(document.documentElement, { subtree: true, childList: true, attributes: true,
-        attributeFilter: ['class', 'style', 'hidden', 'data-vls-preview'] })
     requestAnimationFrame(() => requestAnimationFrame(() => {
-        measureSlot()
         post('ready', { canvases: document.querySelectorAll('canvas').length })
     }))
 }

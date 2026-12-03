@@ -1,0 +1,144 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { assistantAnswerParagraphs, createAssistantConversation } from '../src/utils/assistantConversation.mjs'
+import { sceneDeviceIds } from '../src/utils/videoSquareScenes.mjs'
+
+function fixture(query, options = {}) {
+    let identity = 'session-a'
+    const auth = { getIdentitySnapshot: () => identity, isIdentityCurrent: snapshot => snapshot === identity }
+    return { ...createAssistantConversation({ auth, query, ...options }), switchTenant() { identity = 'session-b' } }
+}
+const result = tools => ({ data: { answer: 'Fixture answer', tools, sources: [] } })
+
+test('connection failures expose a recoverable business message without raw database errors', async () => {
+    const chat = fixture(async () => { throw Error('Failed to obtain JDBC Connection; ### SQL: SELECT private_table') })
+    await chat.send('查询数据集')
+    assert.match(chat.turns.value[0].error, /业务数据库暂时不可用/)
+    assert.doesNotMatch(chat.turns.value[0].error, /private_table|SELECT|JDBC/)
+})
+
+test('does not display session keys returned inside a cache driver error', async () => {
+    const chat = fixture(async () => { throw Error('Redis server response timeout. Command: GET, params: [private-test-argument]') })
+    await chat.send('查看标签')
+    assert.match(chat.turns.value[0].error, /业务缓存暂时不可用/)
+    assert.doesNotMatch(chat.turns.value[0].error, /private-test-argument|GET/)
+})
+
+test('preserves paragraphs and lists while omitting duplicate trailing tool citations', () => {
+    const answer = '设备摘要\r\n列出 2 台\r\n来源：北门（离线）\r\nEast gate（离线）\r\n来源：WVP 授权设备目录\r\n\r\n角色摘要'
+    const turn = { answer, sources: ['WVP 设备目录', 'VLS 角色管理'], tools: ['device_list', 'role_count'] }
+    assert.deepEqual(assistantAnswerParagraphs(turn), ['设备摘要\n列出 2 台\n来源：北门（离线）\nEast gate（离线）', '角色摘要'])
+    const english = text => ({ '设备摘要': 'Devices', '列出 2 台': 'Showing 2 devices', '（离线）': ' (offline)', '角色摘要': 'Roles' })[text] || text
+    assert.deepEqual(assistantAnswerParagraphs(turn, english), ['Devices\nShowing 2 devices\n来源：北门 (offline)\nEast gate (offline)', 'Roles'])
+    assert.deepEqual(assistantAnswerParagraphs({ answer: 'First\nSource: directory\n\nSecond', sources: [] }), ['First\nSource: directory', 'Second'])
+})
+
+test('a transferred device request proposes only the explicitly selected current devices', () => {
+    const devices = [{ id: 'a', deviceName: 'One' }, { id: 'b', deviceName: 'Two' }]
+    const previous = { cameras: { c1: 'a' } }
+    assert.deepEqual(sceneDeviceIds(devices, '把这些设备画到园区图上', previous, ['b']), ['b'])
+    for (const missing of [[], ['b','revoked']]) {
+        assert.throws(() => sceneDeviceIds(devices, '全部设备', previous, missing), /重新确认/)
+    }
+})
+
+test('follow-ups send only opaque conversation and request IDs; uncertain retries reuse the request ID', async () => {
+    const sent = []
+    const chat = fixture(async data => {
+        sent.push(data)
+        if (data.question === 'denied') throw Error('Forbidden')
+        return result(data.question === 'unsupported' ? [] : ['device_stats'])
+    })
+    for (const q of ['0','1','2','unsupported','3','denied','4','5','6','7']) await chat.send(q)
+    assert.deepEqual(Object.keys(sent.at(-1)).sort(), ['conversationId', 'question', 'referenceSnapshots', 'requestId'])
+    assert.equal(new Set(sent.map(r => r.conversationId)).size, 1)
+    assert.equal(new Set(sent.map(r => r.requestId)).size, sent.length)
+    assert.equal(chat.turns.value.find(turn => turn.question === 'denied').error, 'Forbidden')
+    await chat.send('denied')
+    await chat.send('denied')
+    assert.equal(sent.at(-2).requestId, sent.at(-1).requestId)
+})
+
+test('ordinal references are bound to the exact list displayed, and are cleared on missing receipts', async () => {
+    const sent = []
+    const chat = fixture(req => {
+        sent.push(req)
+        const receipt = result(req.question === 'ordinary' ? [] : ['dataset_list'])
+        if (req.question === 'list') receipt.data.listSnapshotId = req.requestId
+        return receipt
+    })
+    for (const q of ['list','ordinary','unbound list','ordinary']) await chat.send(q)
+    assert.deepEqual(sent[0].referenceSnapshots,{})
+    assert.deepEqual(sent[1].referenceSnapshots,{dataset_list: sent[0].requestId})
+    assert.deepEqual(sent[2].referenceSnapshots,{dataset_list: sent[0].requestId})
+    assert.deepEqual(sent[3].referenceSnapshots,{})
+})
+
+test('old requests and history cannot cross an identity switch', async () => {
+    let resolve
+    let oldSignal
+    let oldId
+    const chat = fixture((data, signal) => {
+        if (data.question === 'new identity') {
+            assert.notEqual(data.conversationId, oldId)
+            return Promise.resolve(result(['device_stats']))
+        }
+        oldSignal = signal
+        oldId = data.conversationId
+        return new Promise(done => { resolve = done })
+    })
+    const oldRequest = chat.send('old identity')
+    chat.switchTenant()
+    assert.equal(chat.syncIdentity(), true)
+    assert.equal(oldSignal.aborted, true)
+    await chat.send('new identity')
+    resolve(result(['old tool']))
+    await oldRequest
+    assert.deepEqual(chat.turns.value.map(turn => turn.result.tools), [['device_stats']])
+})
+
+test('refresh restores questions, never old answers or executable actions; new chat forgets the previous handle', async () => {
+    const values = new Map()
+    const storage = {getItem: k => values.get(k), setItem: (k,v) => values.set(k,v)}
+    const sent = [], loaded = [], erased = []
+    const options = { storage, loadMemory: async id => { loaded.push(id); return {data: ['有哪些设备？']} },
+        eraseMemory: async id => { erased.push(id) } }
+    const query = req => { sent.push(req); return result(['device_list']) }
+    const oldChat = fixture(query, options)
+    await oldChat.send('有哪些设备？')
+    oldChat.clear()
+    const refreshed = fixture(query, options)
+    await refreshed.restore()
+    assert.equal(loaded[0], sent[0].conversationId)
+    assert.equal(values.size, 1)
+    assert.deepEqual([...values.values()], [sent[0].conversationId])
+    assert.equal(refreshed.turns.value[0].question, '有哪些设备？')
+    assert.equal(refreshed.turns.value[0].result.action, undefined)
+    assert.deepEqual(refreshed.turns.value[0].result.tools, [])
+    await refreshed.newConversation()
+    await refreshed.send('新问题')
+    assert.deepEqual(erased,[sent[0].conversationId])
+    assert.notEqual(sent[0].conversationId, sent[1].conversationId)
+})
+
+test('late restores cannot leak previous permissions or overwrite a new conversation', async () => {
+    let complete
+    const chat = fixture(() => result([]), {loadMemory: () => new Promise(done => { complete = done })})
+    const loading = chat.restore()
+    chat.syncScope()
+    await chat.send('新问题')
+    complete({data:['先前身份的私密问题']})
+    await loading
+    assert.deepEqual(chat.turns.value.map(t=>t.question), ['新问题'])
+})
+
+test('reset discards late requests and failure results even without an identity event', async () => {
+    let reject
+    const chat = fixture(() => new Promise((_, fail) => { reject = fail }))
+    const request = chat.send('question')
+    chat.switchTenant()
+    reject(Error('Tenant A private error'))
+    await request
+    assert.equal(chat.pending.value, false)
+    assert.deepEqual(chat.turns.value, [])
+})

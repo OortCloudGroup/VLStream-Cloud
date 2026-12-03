@@ -11,7 +11,7 @@ const code=compiled.content.replace(/^import .*$/gm,'').replaceAll('import.meta.
 function square(view='video',presentation='default',count=1,closed=false,configureWorkspace=true) {
     const scope=Vue.effectScope(),calls=[]
     const deps=Object.fromEntries(Object.keys(compiled.imports).map(name=>[name,()=>{}]))
-    Object.assign(deps,Vue,layout,{onMounted:()=>{},onUnmounted:()=>{},applyVideoPresentation,
+    Object.assign(deps,Vue,layout,{onMounted:()=>{},onUnmounted:()=>{},useRoute:()=>({query:{}}),applyVideoPresentation,
         readVideoSquarePreferences:()=>({view,presentation,layout:{count,variant:'grid'},closed}),saveVideoSquarePreferences:()=>{},
         useCustomAvailabilityClock:()=>Vue.ref(Date.now()),createVideoAddressResolver:()=>()=>Promise.resolve(''),
         WEBRTC_SERVER_BASE_URL:'',VIDEO_PROTOCOLS:[],ElMessage:{warning(){},info(){},success(){},error(){}},
@@ -171,5 +171,40 @@ test('explicit source selection after closing creates one new window and never p
         s.handleDeviceSelect({id:'new',deviceName:'New'})
         assert.equal(d.layoutCount,1);assert.equal(d.cameras[0].id,'new')
         assert.notEqual(d.windowIds[0],old);assert.equal(s.viewMode.value,'list');h.stop()
+    }
+})
+
+test('a scene point opens only its selected camera, including after a manual layout change or collapse', () => {
+    const playHandler = descriptor.template.content.match(/<VideoSquareSceneWorkspace\b[^>]*@play="(\w+)"/)?.[1]
+    assert.ok(playHandler)
+    for (const view of ['topology', 'bim']) {
+        for (const presentation of ['default', 'grid', 'bottom']) {
+            const h = square(view, presentation, 4)
+            try {
+                const s = h.state
+                const dialog = s.layoutDialogs.value[0]
+                const before = { id: 'entrance', deviceName: 'Entrance' }
+                const selected = { id: 'lobby', deviceName: 'Lobby' }
+                s.displaySettings.value.deviceTypes = ['CUSTOM']
+                s.deviceList.value = [before, selected]
+                dialog.cameras[0] = before
+                for (const collapse of [false, true]) {
+                    if (collapse) {
+                        s.handleLayoutSelect(4)
+                        s.closeAllVideos()
+                    }
+                    s[playHandler](selected)
+                    assert.equal(s.viewMode.value, view)
+                    assert.equal(s.presentationMode.value, 'grid')
+                    assert.equal(s.layoutClosed.value, false)
+                    assert.equal(dialog.layoutCount, 1)
+                    assert.deepEqual(dialog.cameras.map(camera => camera.id), [selected.id])
+                    s[playHandler](before)
+                    assert.deepEqual(dialog.cameras.map(camera => camera.id), [before.id])
+                }
+            } finally {
+                h.stop()
+            }
+        }
     }
 })

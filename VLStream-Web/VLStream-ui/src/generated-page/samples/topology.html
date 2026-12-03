@@ -12,12 +12,12 @@ body::before{content:"";position:fixed;inset:0;background-image:linear-gradient(
 #stage{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none;user-select:none}
 #stage.panning{cursor:grabbing}
 .panel{position:absolute;z-index:2;background:var(--panel);border:1px solid var(--stroke);border-radius:14px;box-shadow:var(--shadow);backdrop-filter:blur(14px)}
-.title{left:18px;top:16px;padding:12px 16px;max-width:min(420px,60vw)}
+.title{left:18px;top:var(--vls-toolbar-inset,16px);padding:12px 16px;max-width:min(420px,60vw)}
 .title h1{margin:0;font-size:17px;font-weight:650;letter-spacing:.02em}
 .title p{margin:4px 0 0;color:var(--muted);font-size:12px}
 .stats{display:flex;gap:14px;margin-top:9px;font-size:12px;color:var(--muted)}
 .stats b{color:var(--text);font-size:15px;margin-right:4px;font-variant-numeric:tabular-nums}
-.tools{right:18px;top:16px;display:flex;gap:6px;padding:6px}
+.tools{right:18px;top:var(--vls-toolbar-inset,16px);display:flex;gap:6px;padding:6px}
 .tools button{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--text);font:inherit;font-size:12.5px;cursor:pointer;transition:background .2s,border-color .2s}
 .tools button:hover{background:color-mix(in srgb,var(--accent) 12%,transparent)}
 .tools button[aria-pressed=true]{border-color:color-mix(in srgb,var(--accent) 50%,transparent);background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
@@ -32,7 +32,7 @@ body::before{content:"";position:fixed;inset:0;background-image:linear-gradient(
 #tip.show{opacity:1;transform:none}
 #tip strong{display:block;font-size:13px}
 #tip em{font-style:normal;color:var(--muted)}
-#toast{position:absolute;left:50%;top:18px;z-index:4;transform:translate(-50%,-12px);opacity:0;padding:8px 14px;border-radius:999px;background:var(--panel);border:1px solid var(--stroke);box-shadow:var(--shadow);font-size:12.5px;transition:opacity .25s,transform .25s;pointer-events:none}
+#toast{position:absolute;left:50%;top:var(--vls-toolbar-inset,18px);z-index:4;transform:translate(-50%,-12px);opacity:0;padding:8px 14px;border-radius:999px;background:var(--panel);border:1px solid var(--stroke);box-shadow:var(--shadow);font-size:12.5px;transition:opacity .25s,transform .25s;pointer-events:none}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 .node{cursor:pointer;outline:none}
 .node:focus-visible .card{stroke:var(--accent);stroke-width:2.4}
@@ -158,8 +158,8 @@ function layout() {
   const cols = [0, 1, 2, 3, 4].map(c => state.nodes.filter(n => n.col === c));
   const w = state.vertical ? 172 : 204, h = 64;
   // Screen area left free by the title, toolbar and legend panels.
-  const area = { left: 24, right: 24, top: width < 640 ? 150 : 124, bottom: 70 };
-  const freeW = width - area.left - area.right, freeH = height - area.top - area.bottom;
+  const area = { left: 24, right: 24, top: document.querySelector('.title').getBoundingClientRect().bottom + 16, bottom: 70 };
+  const freeW = width - area.left - area.right, freeH = Math.max(1, height - area.top - area.bottom);
   const gapMain = state.vertical ? Math.min(170, Math.max(h + 56, (freeH - h) / 4)) : Math.min(320, Math.max(w + 40, (freeW - w) / 4));
   const gapCross = state.vertical ? w + 18 : Math.min(96, Math.max(h + 14, freeH / Math.max(...cols.map(l => l.length))));
   cols.forEach((list, c) => list.forEach((n, i) => {
