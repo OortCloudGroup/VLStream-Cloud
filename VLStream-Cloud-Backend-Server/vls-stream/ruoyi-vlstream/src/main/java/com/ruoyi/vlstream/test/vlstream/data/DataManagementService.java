@@ -116,6 +116,21 @@ public class DataManagementService {
         return project;
     }
 
+    public List<AlgorithmAnnotation> projectsNamed(String name) {
+        return projects.selectList(new QueryWrapper<AlgorithmAnnotation>().eq("tenant_id", tenant())
+            .eq("annotation_name", name).last("LIMIT 2"));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void renameProject(Long id, String expectedName, String newName) {
+        AlgorithmAnnotation project = lock(id);
+        if (!Objects.equals(project.getAnnotationName(), expectedName)) throw new ServiceException("数据集名称已变更，请重新选择", 409);
+        if (newName == null || newName.trim().isEmpty() || newName.length() > 100) throw new ServiceException("数据集名称须为 1 至 100 个字符");
+        // Display-only rename leaves the published training artifact and annotation settings intact.
+        if (!Objects.equals(project.getAnnotationName(), newName) && projects.update(null, new UpdateWrapper<AlgorithmAnnotation>()
+            .eq("tenant_id", tenant()).eq("id", id).set("annotation_name", newName)) != 1) throw new ServiceException("数据集改名失败");
+    }
+
     private AlgorithmAnnotation lock(Long id) {
         AlgorithmAnnotation project = versions.lockProject(id, tenant());
         if (project == null) throw new ServiceException("数据集不存在、正在删除或无权访问");
@@ -282,9 +297,21 @@ public class DataManagementService {
 
     @Transactional(rollbackFor = Exception.class)
     public void batch(Long projectId, DataRequests.Batch request) {
-        lock(projectId);
+        AlgorithmAnnotation project = lock(projectId);
         if (!Arrays.asList("accepted", "low", "excluded", "pending", "delete").contains(request.getAction())) throw new ServiceException("不支持的样本操作");
         List<AnnotationImage> selected = requireSelection(projectId, request.getIds());
+        DataRequests.SampleQualityExpectation expected = request.getExpected();
+        if (expected != null) {
+            if (selected.size() != 1 || "delete".equals(request.getAction())) throw new ServiceException("质检确认仅适用于单个样本");
+            AnnotationImage row = selected.get(0);
+            if (!Objects.equals(expected.getImageName(), row.getImageName())
+                || !Objects.equals(expected.getQualityStatus(), row.getQualityStatus())
+                || !Objects.equals(expected.getQualityNote(), Objects.toString(row.getQualityNote(), ""))
+                || !Objects.equals(expected.getDatasetSplit(), Objects.toString(row.getDatasetSplit(), ""))
+                || !Objects.equals(expected.getDatasetPath(), Objects.toString(project.getDatasetPath(), ""))) {
+                throw new ServiceException("样本或当前训练引用已变化，请重新选择并核对");
+            }
+        }
         for (AnnotationImage sample : selected) {
             if ("delete".equals(request.getAction())) {
                 samples.deleteById(sample.getId());

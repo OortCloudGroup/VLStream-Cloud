@@ -55,6 +55,8 @@ public class DatasetImportTestConfiguration {
             for(String sql:text.split(";"))if(!sql.trim().isEmpty())statement.execute(sql);
             Path frames=DataTestConfiguration.root().resolve("VLStream-Cloud-Backend-Server/vls-stream/ruoyi-admin/src/main/resources/db/migration/V1_2_0_014__dataset_video_frame_origins.sql");
             for(String sql:new String(Files.readAllBytes(frames),java.nio.charset.StandardCharsets.UTF_8).split(";"))if(!sql.trim().isEmpty())statement.execute(sql);
+            Path retryRevision=migration.resolveSibling("V1_2_0_089__dataset_import_retry_revision.sql");
+            statement.execute(new String(Files.readAllBytes(retryRevision),java.nio.charset.StandardCharsets.UTF_8));
         }
     }
 }

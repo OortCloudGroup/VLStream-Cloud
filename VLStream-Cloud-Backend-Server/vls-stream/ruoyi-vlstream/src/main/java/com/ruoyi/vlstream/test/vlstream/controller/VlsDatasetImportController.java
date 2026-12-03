@@ -28,7 +28,10 @@ public class VlsDatasetImportController {
     @PostMapping("/uploads/{id}/complete") public R<DatasetImportJob> complete(@PathVariable Long id){return R.data(uploads.complete(id));}
     @DeleteMapping("/uploads/{id}") public R<String> cancel(@PathVariable Long id){uploads.cancel(id);return R.data("任务已取消");}
     @GetMapping("/imports") public R<List<DatasetImportJob>> jobs(@RequestParam(required=false) Long datasetId){return R.data(uploads.list(datasetId));}
-    @PostMapping("/imports/{id}/retry") public R<String> retry(@PathVariable Long id){uploads.retry(id);return R.data("已重新排队");}
+    @PostMapping("/imports/{id}/retry") public R<String> retry(@PathVariable Long id, @RequestParam(required=false) @PositiveOrZero Integer expectedRevision) {
+        uploads.retry(id, expectedRevision);
+        return R.data("已重新排队");
+    }
     @GetMapping("/sources") public R<?> list(@RequestParam(required=false) @Size(max=100) String keyword,@RequestParam(defaultValue="1") @Min(1) int page){return R.data(sources.list(keyword,page));}
     @PostMapping("/sources") public R<DatasetSource> create(@RequestBody @Valid DatasetImportRequests.Source request){return R.data(sources.save(null,request));}
     @PutMapping("/sources/{id}") public R<DatasetSource> update(@PathVariable Long id,@RequestBody @Valid DatasetImportRequests.Source request){return R.data(sources.save(id,request));}

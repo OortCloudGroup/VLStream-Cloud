@@ -56,6 +56,38 @@ class DataTrainingPublisherObjectStoreTest {
         assertThrows(ServiceException.class, () -> publisher.publish(1L));
         verify(data, never()).recordPublishedDataset(anyLong(), anyLong(), anyString());
     }
+    @Test void checksWorkingMediaAndOnlyFreezesUnderTheUsersConditions() throws Exception {
+        DatasetSnapshot prepared = new DatasetSnapshot();
+        AnnotationImage sample = new AnnotationImage();
+        sample.setId(12L);
+        sample.setContentSha256("first-read");
+        prepared.setSamples(java.util.Collections.singletonList(sample));
+        report.setOriginalJson("original-working-set");
+        report.setPrepared(prepared);
+        assertEquals("CHECKED", publisher.checkCurrent(1L, false, null).getStatus());
+        report.setRepartitioned(true);
+        assertEquals("CHECKED", publisher.checkCurrent(1L, true, null).getStatus());
+        String approved = report.getCheckedFingerprint();
+        sample.setContentSha256("different-media");
+        assertThrows(ServiceException.class, () -> publisher.checkCurrent(1L, true, approved));
+        verify(data, never()).savePreparedTrainingVersion(anyLong(), any());
+        sample.setContentSha256("first-read");
+        assertEquals("READY", publisher.checkCurrent(1L, false, approved).getStatus());
+        verify(data).recordPublishedDataset(1L, version.getId(), artifact.getReference());
+    }
+
+    @Test void conditionalGenerationPublishesCleanInputsAndExplainsValidationFailures() throws Exception {
+        DatasetSnapshot prepared = new DatasetSnapshot();
+        prepared.setSamples(java.util.Collections.emptyList());
+        report.setPrepared(prepared);
+        report.setOriginalJson("original-working-set");
+        assertEquals("READY", publisher.checkCurrent(1L, true, null).getStatus());
+        when(preflight.check(eq(1L), any())).thenThrow(new ServiceException("至少需要两张有标注的图片"));
+        DatasetGenerationReport blocked = publisher.checkCurrent(1L, true, null);
+        assertEquals("BLOCKED", blocked.getStatus());
+        assertEquals("1", blocked.getDatasetId());
+        verify(data, times(1)).savePreparedTrainingVersion(anyLong(), any());
+    }
     @Test void concurrentDatasetEditDoesNotReplaceTheCurrentReference() {
         doThrow(new ServiceException("changed working set")).when(data).recordPublishedDataset(1L, 2L, artifact.getReference());
         assertThrows(ServiceException.class, () -> publisher.publish(1L));

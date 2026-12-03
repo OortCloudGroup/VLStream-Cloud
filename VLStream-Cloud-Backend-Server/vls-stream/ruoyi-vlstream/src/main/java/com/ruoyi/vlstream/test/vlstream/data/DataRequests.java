@@ -31,6 +31,17 @@ public final class DataRequests {
         @NotEmpty @Size(max = 500) private List<@NotNull Long> ids;
         @NotBlank private String action;
         @Size(max = 1000) private String note = "";
+        @javax.validation.Valid private SampleQualityExpectation expected;
+    }
+
+    /** State displayed to a reviewer before a conditional, single-sample quality update. */
+    @Data
+    public static class SampleQualityExpectation {
+        @NotBlank private String imageName;
+        @NotBlank private String qualityStatus;
+        @NotNull private String qualityNote;
+        @NotNull private String datasetSplit;
+        @NotNull private String datasetPath;
     }
 
     @Data

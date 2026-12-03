@@ -89,8 +89,22 @@ class DatasetCleanupTest {
 
     @Test void activeTrainingPreventsEveryFileMutation() {
         jdbc.update("INSERT INTO vls_algorithm_training(id,tenant_id,dataset_id,train_status) VALUES(50,'tenant-a',1,'training')");
+        String reason = assertThrows(RuntimeException.class, () -> service.describeImpact(1L)).getMessage();
+        assertTrue(reason.contains("关联训练记录 1 条") && reason.contains("运行或转换中的训练任务"));
         assertThrows(RuntimeException.class,()->service.delete(1L)); verifyNoInteractions(client,remote);
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM vls_dataset_cleanup",Integer.class));
+    }
+
+    @Test void previewCountsScopedRecordsAndChangedImpactRequiresNewConfirmation() {
+        jdbc.update("INSERT INTO vls_dataset_version(id,tenant_id,annotation_id) VALUES(1,'tenant-a',1)");
+        jdbc.update("INSERT INTO vls_training_dataset_artifact(tenant_id,dataset_id,storage_state) VALUES('tenant-a',1,'READY')");
+        String preview = service.describeImpact(1L);
+        assertTrue(preview.contains("2 个样本、1 个版本、1 个就绪训练包"));
+        assertThrows(RuntimeException.class, () -> service.describeImpact(2L));
+        jdbc.update("INSERT INTO vls_annotation_image(id,tenant_id,annotation_id) VALUES(13,'tenant-a',1)");
+        assertTrue(assertThrows(RuntimeException.class, () -> service.delete(1L, null, preview)).getMessage().contains("重新预览"));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM vls_dataset_cleanup",Integer.class));
+        verifyNoInteractions(storage,remote);
     }
 
     @Test void rknnCalibrationStillProtectsDatasetAfterOnnxAndOmFinish() {

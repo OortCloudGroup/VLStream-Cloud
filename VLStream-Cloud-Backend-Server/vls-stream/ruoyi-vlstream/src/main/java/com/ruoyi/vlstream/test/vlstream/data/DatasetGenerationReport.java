@@ -18,4 +18,5 @@ public class DatasetGenerationReport {
     private List<Map<String, Object>> errors = new ArrayList<>();
     @JsonIgnore private String originalJson;
     @JsonIgnore private DatasetSnapshot prepared;
+    @JsonIgnore private String checkedFingerprint;
 }

@@ -26,6 +26,7 @@ public class DatasetImportJob extends TenantEntity {
     @JsonIgnore private String remotePath;
     private Integer chunkSize;
     private String jobState;
+    private Integer retryRevision;
     private Long transferredBytes;
     private Integer totalFiles;
     private Integer importedFiles;

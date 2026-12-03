@@ -5,17 +5,18 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.helper.TenantContextHolder;
 import com.ruoyi.oss.core.OssClient;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.AlgorithmTraining;
-import com.ruoyi.vlstream.test.vlstream.pojo.entity.AnnotationImage;
 import com.ruoyi.vlstream.test.vlstream.service.ModelClassFileService;
 import com.ruoyi.vlstream.test.vlstream.service.ModelClassSnapshotStore;
 import com.ruoyi.vlstream.test.vlstream.service.impl.AnnotationImageObjectKey;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import java.util.*;
+import java.util.function.Consumer;
 
 /** Durable cleanup intent is committed before any irreversible file operation. */
 @Service
@@ -31,12 +32,20 @@ public class DatasetCleanupService {
     private final ObjectMapper json;
 
     public boolean delete(Long id) {
+        return delete(id, null);
+    }
+
+    public boolean delete(Long id, String expectedName) {
+        return delete(id, expectedName, null);
+    }
+
+    public boolean delete(Long id, String expectedName, String expectedImpact) {
         String tenant = TenantContextHolder.getTenantId();
         if (tenant == null || tenant.trim().isEmpty() || id == null || id <= 0) throw new ServiceException("缺少有效项目或租户");
         TransactionTemplate tx = new TransactionTemplate(transactions);
         // Never join an outer transaction: the manifest and class snapshots must survive failure.
         tx.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        tx.execute(status -> { prepare(id, tenant); return null; });
+        tx.execute(status -> { prepare(id, tenant, expectedName, expectedImpact); return null; });
         try {
             tx.execute(status -> {
                 jdbc.queryForObject("SELECT id FROM vls_algorithm_annotation WHERE tenant_id=? AND id=? FOR UPDATE", Long.class, tenant, id);
@@ -53,7 +62,7 @@ public class DatasetCleanupService {
                         try { client.abortMultipart(upload.getKey(), upload.getUploadId()); }
                         catch (com.amazonaws.services.s3.model.AmazonS3Exception e) { if (!"NoSuchUpload".equals(e.getErrorCode())) throw e; }
                     }
-                    Set<String> shared = otherReferences(id, tenant, client.getBucketName());
+                    Set<String> shared = otherReferences(id, tenant, client.getBucketName(), entry.getValue());
                     for (String key : entry.getValue()) if (!shared.contains(key)) {
                         client.delete(key);
                         jdbc.update("DELETE FROM sys_oss WHERE service=? AND file_name=?", entry.getKey(), key);
@@ -75,11 +84,63 @@ public class DatasetCleanupService {
         return true;
     }
 
-    private void prepare(Long id, String tenant) {
+    @org.springframework.transaction.annotation.Transactional(readOnly = true)
+    public String describeImpact(Long id) {
+        String tenant = TenantContextHolder.getTenantId();
+        if (!text(tenant) || id == null || id <= 0) throw new ServiceException("缺少有效项目或租户");
+        List<String> paths = jdbc.queryForList("SELECT dataset_path FROM vls_algorithm_annotation WHERE tenant_id=? AND id=? AND is_deleted=0", String.class, tenant, id);
+        if (paths.isEmpty()) throw new ServiceException("数据集不存在或无权访问");
+        String summary = describeRecords(id, tenant, paths.get(0));
+        try {
+            checkDependencies(id, tenant);
+        } catch (ServiceException blocked) {
+            throw new ServiceException(summary + " 当前无法删除。" + blocked.getMessage(), 409);
+        }
+        return summary;
+    }
+
+    /** A retained cleanup manifest prevents edits but the tenant can still retry the deletion. */
+    public String nameForDeletion(Long id) {
+        String tenant = TenantContextHolder.getTenantId();
+        if (!text(tenant) || id == null || id <= 0) throw new ServiceException("缺少有效项目或租户");
+        List<String> names = jdbc.queryForList("SELECT annotation_name FROM vls_algorithm_annotation WHERE tenant_id=? AND id=? AND is_deleted=0", String.class, tenant, id);
+        if (names.isEmpty()) throw new ServiceException("数据集不存在或无权访问", 404);
+        return names.get(0);
+    }
+
+    private String describeRecords(Long id, String tenant, String datasetPath) {
+        int samples = count("SELECT COUNT(*) FROM vls_annotation_image WHERE tenant_id=? AND annotation_id=?", tenant, id);
+        int versions = count("SELECT COUNT(*) FROM vls_dataset_version WHERE tenant_id=? AND annotation_id=?", tenant, id);
+        int packages = count("SELECT COUNT(*) FROM vls_training_dataset_artifact WHERE tenant_id=? AND dataset_id=? AND storage_state='READY'", tenant, id);
+        int trainings = count("SELECT COUNT(*) FROM vls_algorithm_training WHERE tenant_id=? AND dataset_id=?", tenant, id);
+        String reference = TrainingDatasetArtifactService.isReference(datasetPath) ? "，当前引用 " + datasetPath : "";
+        return "含 " + samples + " 个样本、" + versions + " 个版本、" + packages + " 个就绪训练包" + reference
+            + "。将清理此项目独占的数据文件，保留关联训练记录 " + trainings + " 条及模型。";
+    }
+
+    private void prepare(Long id, String tenant, String expectedName, String expectedImpact) {
         List<Map<String, Object>> projects = jdbc.queryForList("SELECT dataset_path,is_deleted FROM vls_algorithm_annotation WHERE id=? AND tenant_id=? FOR UPDATE", id, tenant);
         if (projects.isEmpty()) throw new ServiceException("数据集不存在或无权访问");
+        if (expectedName != null && !expectedName.equals(jdbc.queryForObject(
+            "SELECT annotation_name FROM vls_algorithm_annotation WHERE tenant_id=? AND id=? FOR UPDATE", String.class, tenant, id))) {
+            throw new ServiceException("数据集名称已变更，请重新确认", 409);
+        }
         if (count("SELECT COUNT(*) FROM vls_dataset_cleanup WHERE tenant_id=? AND annotation_id=?", tenant, id) > 0) return;
         if (((Number) projects.get(0).get("is_deleted")).intValue() != 0) throw new ServiceException("数据集已删除");
+        String datasetPath = Objects.toString(projects.get(0).get("dataset_path"), "").trim();
+        if (expectedImpact != null && !expectedImpact.equals(describeRecords(id, tenant, datasetPath))) {
+            throw new ServiceException("数据集的删除影响已变化，请重新预览后确认", 409);
+        }
+        checkDependencies(id, tenant);
+        String root = DatasetRemoteCleanup.root(id);
+        boolean objectDataset = TrainingDatasetArtifactService.isReference(datasetPath);
+        if (objectDataset) artifacts.require(id, datasetPath);
+        else if (text(datasetPath) && !datasetPath.startsWith(root + "/")) throw new ServiceException("数据集路径不属于当前项目的生成目录，需先核对归属");
+
+        prepareFiles(id, tenant, datasetPath, objectDataset);
+    }
+
+    private void checkDependencies(Long id, String tenant) {
         if (count("SELECT COUNT(*) FROM vls_training_dataset_artifact WHERE tenant_id=? AND dataset_id=? AND storage_state IN ('PENDING','BUILDING')", tenant, id) > 0) throw new ServiceException("训练数据包正在生成，请等待生成结束后再删除数据集");
         if (count("SELECT COUNT(*) FROM vls_dataset_conversion_guard WHERE tenant_id=? AND dataset_id=?", tenant, id) > 0) throw new ServiceException("模型转换仍在使用数据集，请等待转换结束后再删除");
         String activeAnnotationStates = "'" + String.join("','", SmartAnnotationService.ACTIVE_TASK_STATES) + "'";
@@ -93,12 +154,9 @@ public class DatasetCleanupService {
         String root = DatasetRemoteCleanup.root(id);
         if (count("SELECT COUNT(*) FROM vls_container_instance WHERE env_config LIKE ? AND instance_status IN ('queued','pending','starting','running','creating','stopping')", "%" + root + "/%") > 0) throw new ServiceException("有活动容器引用此训练目录，不能删除");
         if (count("SELECT COUNT(*) FROM vls_algorithm_annotation WHERE NOT (tenant_id=? AND id=?) AND (dataset_path=? OR dataset_path LIKE ?)", tenant, id, root, root + "/%") > 0) throw new ServiceException("训练目录被其他项目引用，不能删除");
-        Object path = projects.get(0).get("dataset_path");
-        String datasetPath = path == null ? null : path.toString().trim();
-        boolean objectDataset = TrainingDatasetArtifactService.isReference(datasetPath);
-        if (objectDataset) artifacts.require(id, datasetPath);
-        else if (text(datasetPath) && !datasetPath.startsWith(root + "/")) throw new ServiceException("数据集路径不属于当前项目的生成目录，需先核对归属");
+    }
 
+    private void prepareFiles(Long id, String tenant, String datasetPath, boolean objectDataset) {
         List<AlgorithmTraining> models = jdbc.query("SELECT id,tenant_id,model_output_path,onnx_model_output_path,om_model_output_path,rknn_model_output_path,int8_rknn_model_output_path,dataset_id,config_params FROM vls_algorithm_training WHERE tenant_id=? AND dataset_id=?",
             (rs, n) -> { AlgorithmTraining t = new AlgorithmTraining(); t.setId(rs.getLong(1)); t.setTenantId(rs.getString(2)); t.setModelOutputPath(rs.getString(3)); t.setOnnxModelOutputPath(rs.getString(4)); t.setOmModelOutputPath(rs.getString(5)); t.setRknnModelOutputPath(rs.getString(6)); t.setInt8RknnModelOutputPath(rs.getString(7)); t.setDatasetId(rs.getLong("dataset_id")); t.setConfigParams(rs.getString("config_params")); return t; }, tenant, id);
         for (AlgorithmTraining training : models) {
@@ -113,9 +171,8 @@ public class DatasetCleanupService {
             if (!Objects.equals(client.getBucketName(), artifact.getStorageBucket())) throw new ServiceException("训练数据集的存储桶已变更，已停止删除");
             add(plan, client, artifact.getObjectKey());
         }
-        List<String> paths = new ArrayList<>(jdbc.queryForList("SELECT local_path FROM vls_annotation_image WHERE tenant_id=? AND annotation_id=?", String.class, tenant, id));
-        List<String> versions = jdbc.queryForList("SELECT snapshot_json FROM vls_dataset_version WHERE tenant_id=? AND annotation_id=?", String.class, tenant, id);
-        for (String version : versions) paths.addAll(snapshotPaths(version));
+        Set<String> paths = new LinkedHashSet<>(jdbc.queryForList("SELECT local_path FROM vls_annotation_image WHERE tenant_id=? AND annotation_id=?", String.class, tenant, id));
+        readSnapshotPaths("tenant_id=? AND annotation_id=?", tenant, id, paths::add);
         if (paths.stream().anyMatch(DatasetCleanupService::text)) {
             OssClient client = storage.current();
             for (String stored : paths) if (text(stored)) {
@@ -170,21 +227,39 @@ public class DatasetCleanupService {
         return key;
     }
 
-    private Set<String> otherReferences(Long id, String tenant, String bucket) {
+    private Set<String> otherReferences(Long id, String tenant, String bucket, Set<String> candidates) {
         Set<String> references = new HashSet<>();
-        List<String> paths = new ArrayList<>(jdbc.queryForList("SELECT local_path FROM vls_annotation_image WHERE tenant_id IS NULL OR annotation_id IS NULL OR NOT (tenant_id=? AND annotation_id=?)", String.class, tenant, id));
-        for (String version : jdbc.queryForList("SELECT snapshot_json FROM vls_dataset_version WHERE tenant_id IS NULL OR annotation_id IS NULL OR NOT (tenant_id=? AND annotation_id=?)", String.class, tenant, id)) paths.addAll(snapshotPaths(version));
-        paths.addAll(jdbc.queryForList("SELECT object_key FROM vls_dataset_import_job WHERE NOT (tenant_id=? AND dataset_id=?)", String.class, tenant, id));
-        paths.addAll(jdbc.queryForList("SELECT object_key FROM vls_training_dataset_artifact WHERE storage_bucket=? AND (tenant_id IS NULL OR dataset_id IS NULL OR NOT (tenant_id=? AND dataset_id=?))", String.class, bucket, tenant, id));
-        for (String path : paths) if (text(path)) references.add(AnnotationImageObjectKey.normalize(path, bucket));
+        Consumer<String> collect = path -> {
+            if (text(path)) {
+                String key = AnnotationImageObjectKey.normalize(path, bucket);
+                if (candidates.contains(key)) references.add(key);
+            }
+        };
+        String outside = "tenant_id IS NULL OR annotation_id IS NULL OR NOT (tenant_id=? AND annotation_id=?)";
+        RowCallbackHandler directPath = row -> collect.accept(row.getString(1));
+        scan("SELECT local_path FROM vls_annotation_image WHERE " + outside, directPath, tenant, id);
+        readSnapshotPaths(outside, tenant, id, collect);
+        scan("SELECT object_key FROM vls_dataset_import_job WHERE NOT (tenant_id=? AND dataset_id=?)", directPath, tenant, id);
+        scan("SELECT object_key FROM vls_training_dataset_artifact WHERE storage_bucket=? AND (tenant_id IS NULL OR dataset_id IS NULL OR NOT (tenant_id=? AND dataset_id=?))", directPath, bucket, tenant, id);
         return references;
     }
 
-    private List<String> snapshotPaths(String value) {
-        DatasetSnapshot snapshot = read(value, DatasetSnapshot.class);
-        List<String> paths = new ArrayList<>();
-        if (snapshot.getSamples() != null) for (AnnotationImage sample : snapshot.getSamples()) paths.add(sample.getLocalPath());
-        return paths;
+    private void readSnapshotPaths(String scope, String tenant, Long id, Consumer<String> visit) {
+        // Some histories contain many full annotation payloads. Only the saved sample paths participate in cleanup.
+        scan("SELECT JSON_TYPE(JSON_EXTRACT(snapshot_json,'$.samples')), JSON_EXTRACT(snapshot_json,'$.samples[*].localPath') FROM vls_dataset_version WHERE " + scope, row -> {
+            String type = row.getString(1);
+            if (type != null && !"NULL".equals(type) && !"ARRAY".equals(type)) throw new ServiceException("数据集历史清单无法解析，已停止删除");
+            String paths = row.getString(2);
+            if (paths != null) for (String path : read(paths, String[].class)) visit.accept(path);
+        }, tenant, id);
+    }
+
+    private void scan(String sql, RowCallbackHandler visit, Object... arguments) {
+        jdbc.query(sql, statement -> {
+            // Connector/J streams forward-only rows when this fetch size is set.
+            statement.setFetchSize(Integer.MIN_VALUE);
+            for (int index = 0; index < arguments.length; index++) statement.setObject(index + 1, arguments[index]);
+        }, visit);
     }
 
     private void finish(Long id, String tenant) {

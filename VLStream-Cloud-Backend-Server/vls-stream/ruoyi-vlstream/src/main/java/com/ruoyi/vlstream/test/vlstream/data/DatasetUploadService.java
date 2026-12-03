@@ -146,12 +146,24 @@ public class DatasetUploadService {
     }
     @Transactional(rollbackFor=Exception.class)
     public void retry(Long id) {
-        DatasetImportJob job=get(id);
-        data.lockDatasetForTask(job.getDatasetId());
+        retry(id, null);
+    }
+
+    @Transactional(rollbackFor=Exception.class)
+    public void retry(Long id, Integer expectedRevision) {
+        DatasetImportJob visible = get(id);
+        data.lockDatasetForTask(visible.getDatasetId());
+        DatasetImportJob job = jobs.lock(id, data.tenant());
+        if (job == null || !Objects.equals(job.getDatasetId(), visible.getDatasetId()))
+            throw new ServiceException("导入任务不存在或无权访问");
+        if (expectedRevision != null && !Objects.equals(expectedRevision, job.getRetryRevision()))
+            throw new ServiceException("这条导入工单已重试过，请重新核对状态", 409);
         if (!Arrays.asList("FAILED","PARTIAL").contains(job.getJobState())) throw new ServiceException("仅失败或部分成功的任务可重试");
-        if (job.getExpiresAt().before(new Date())) throw new ServiceException("任务已过期，请重新创建导入");
-        jobs.update(null,new UpdateWrapper<DatasetImportJob>().eq("id",id).eq("tenant_id",data.tenant()).in("job_state","FAILED","PARTIAL")
-            .set("job_state","QUEUED").set("error_message","").set("heartbeat_at",null));
+        if (!job.getExpiresAt().after(new Date())) throw new ServiceException("任务已过期，请重新创建导入");
+        int changed = jobs.update(null, new UpdateWrapper<DatasetImportJob>().eq("id", id).eq("tenant_id", data.tenant())
+            .in("job_state", "FAILED", "PARTIAL").eq("retry_revision", job.getRetryRevision()).apply("expires_at > CURRENT_TIMESTAMP")
+            .setSql("retry_revision = retry_revision + 1").set("job_state", "QUEUED").set("error_message", "").set("heartbeat_at", null));
+        if (changed != 1) throw new ServiceException("工单状态或有效期已变化，请重新核对", 409);
     }
 
     @Transactional(rollbackFor=Exception.class)

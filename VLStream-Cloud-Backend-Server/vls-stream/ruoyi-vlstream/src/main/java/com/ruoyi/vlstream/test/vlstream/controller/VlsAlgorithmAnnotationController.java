@@ -545,6 +545,19 @@ public class VlsAlgorithmAnnotationController extends BladeController {
 	}
 
 	@SaCheckPermission(value = {"vls:menu:algorithm-standard", "vls:menu:data-management"}, mode = SaMode.OR)
+	@PostMapping("/{id}/training-readiness")
+	public R<com.ruoyi.vlstream.test.vlstream.data.DatasetGenerationReport> checkTrainingReadiness(
+		@PathVariable Long id, @RequestParam(defaultValue = "false") boolean generateIfReady) {
+		return R.data(datasetGenerationJobs.checkCurrent(id, generateIfReady));
+	}
+
+	@SaCheckPermission(value = {"vls:menu:algorithm-standard", "vls:menu:data-management"}, mode = SaMode.OR)
+	@PostMapping("/{id}/training-readiness/{checkId}/generate")
+	public R<com.ruoyi.vlstream.test.vlstream.data.DatasetGenerationReport> generateCheckedDataset(@PathVariable Long id, @PathVariable String checkId) {
+		return R.data(datasetGenerationJobs.generateFromCheck(id, checkId));
+	}
+
+	@SaCheckPermission(value = {"vls:menu:algorithm-standard", "vls:menu:data-management"}, mode = SaMode.OR)
 
 	@GetMapping("/{id}/dataset-generation/{jobId}")
 	public R<com.ruoyi.vlstream.test.vlstream.data.DatasetGenerationReport> generationStatus(@PathVariable Long id, @PathVariable String jobId) {

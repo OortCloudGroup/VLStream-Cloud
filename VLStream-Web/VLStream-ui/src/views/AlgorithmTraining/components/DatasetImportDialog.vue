@@ -30,22 +30,16 @@ import { translatePhrase as uiText } from '@/i18n'
 
 import { onUnmounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import CryptoJS from 'crypto-js'
+import { uploadDatasetFile } from '@/utils/datasetFileUpload'
 import * as api from '@/api/datasetImport'
-import HashWorker from '@/utils/datasetHash.worker.js?worker'
 import DatasetImportHistory from './DatasetImportHistory.vue'
 const props = defineProps({ modelValue: Boolean, annotationType: { type: String, default: 'object_detection' }, datasetId: { type: [String, Number], required: true }, initialSource: { type: Object, default: null } })
 const emit = defineEmits(['update:modelValue', 'completed', 'sources'])
 const annotated = ref(false), annotationFormat = ref('vls'), method = ref('local'), files = ref([]), directoryInput = ref(null), uploading = ref(false), progress = ref(0), phase = ref(''), currentName = ref(''), history = ref(null)
 const sources = ref([]), sourceId = ref(''), remotePath = ref(''), directory = ref(false), remoteFiles = ref([]), nextToken = ref(''), submitting = ref(false)
-let controller, worker, rejectHash, stopped = false
+let controller, stopped = false
 const size = bytes => `${(Number(bytes || 0) / 1024 / 1024).toFixed(1)} MB`
-const hash = file => new Promise((resolve, reject) => {
-  worker = new HashWorker(); rejectHash = reject
-  worker.onmessage = ({ data }) => { if (data.error) { worker.terminate(); reject(new Error(data.error)) } else if (data.sha256) { worker.terminate(); worker = null; rejectHash = null; resolve(data.sha256) } else progress.value = data.progress * 100 }
-  worker.onerror = () => { worker.terminate(); reject(new Error('文件校验失败，请重试')) }; worker.postMessage(file)
-})
-const pause = () => { stopped = true; controller?.abort(); worker?.terminate(); rejectHash?.(new Error('PAUSED')); worker = null; rejectHash = null; phase.value = '已暂停，已完成的分片保留，可继续上传' }
+const pause = () => { stopped = true; controller?.abort(); phase.value = '已暂停，已完成的分片保留，可继续上传' }
 const close = () => { if (uploading.value) pause(); emit('update:modelValue', false) }
 const selectDirectory = event => {
   const selected = Array.from(event.target.files || []).filter(file => /\.(jpg|jpeg|png|bmp|mp4|mov|zip)$/i.test(file.name))
@@ -60,31 +54,10 @@ const start = async () => {
     for (const item of files.value) {
       if (stopped) break
       const file = item.raw; currentName.value = item.name
-      if (!file || file.size > Number(limits.maxFileBytes)) throw new Error('文件超过当前服务器允许的最大容量')
-      if (annotated.value && !file.name.toLowerCase().endsWith('.zip')) throw new Error('有标注数据请使用同时包含媒体与标注的 ZIP 归档')
-      phase.value = '校验文件，以便识别并恢复之前的上传'; progress.value = 0
-      const sha256 = await hash(file)
-      if (stopped) break
-      const state = await api.beginDatasetUpload({ datasetId: props.datasetId, filename: file.name, fileSize: file.size, sha256, annotationFormat: annotated.value ? annotationFormat.value : 'none', sourceName: 'local' })
-      if (['QUEUED', 'PROCESSING', 'COMPLETED', 'PARTIAL'].includes(state.job.jobState)) { phase.value = '该文件已有导入任务，请查看记录'; continue }
-      if (state.job.jobState === 'FAILED') { await api.retryDatasetImport(state.job.id); continue }
-      let confirmed = Number(state.uploadedBytes || 0); const chunkSize = Number(state.job.chunkSize); const existing = new Set(state.parts.map(part => Number(part.partNumber)))
-      phase.value = '上传中，断网后可继续'; progress.value = confirmed / file.size * 100
-      for (let offset = 0, number = 1; offset < file.size; offset += chunkSize, number++) {
-        if (stopped) break
-        if (existing.has(number)) continue
-        const chunk = file.slice(offset, offset + chunkSize)
-        const partHash = CryptoJS.SHA256(CryptoJS.lib.WordArray.create(new Uint8Array(await chunk.arrayBuffer()))).toString()
-        let success = false
-        for (let attempt = 0; attempt < 3 && !stopped; attempt++) {
-          controller = new AbortController()
-          try { await api.uploadDatasetPart(state.job.id, number, chunk, partHash, controller.signal, event => { progress.value = (confirmed + Math.min(event.loaded, chunk.size)) / file.size * 100 }); success = true; break }
-          catch (error) { if (stopped) break; if (attempt === 2) throw error }
-        }
-        if (!success) break
-        confirmed += chunk.size; progress.value = confirmed / file.size * 100
-      }
-      if (!stopped) { phase.value = '上传完成，正在提交后台导入'; await api.completeDatasetUpload(state.job.id); history.value?.refresh() }
+      controller = new AbortController()
+      await uploadDatasetFile({ file, datasetId: props.datasetId, annotationFormat: annotated.value ? annotationFormat.value : 'none',
+        limits, signal: controller.signal, progress: (label, percent) => { phase.value = label; progress.value = percent } })
+      if (!stopped) history.value?.refresh()
     }
     if (!stopped) { phase.value = '上传已提交，后台继续解析，请查看导入记录'; ElMessage.success(uiText('已提交导入任务')) }
   } catch (error) { if (!stopped && error.message !== 'PAUSED') { phase.value = '上传中断，重新点击可继续'; ElMessage.error(error.message || uiText('上传失败')) } }

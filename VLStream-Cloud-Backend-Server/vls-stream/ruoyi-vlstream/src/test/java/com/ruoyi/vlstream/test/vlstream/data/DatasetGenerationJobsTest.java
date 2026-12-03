@@ -39,6 +39,27 @@ class DatasetGenerationJobsTest {
         ServiceException error=assertThrows(ServiceException.class,()->jobs.get(1L,"missing"));
         assertTrue(error.getMessage().contains("服务已重启"));
     }
+    @Test void currentChecksCannotReuseHistoricalReportsAndTheirConfirmationIsIdempotent() throws Exception {
+        DatasetGenerationReport checked = new DatasetGenerationReport();
+        checked.setDatasetId("1");
+        checked.setCheckedFingerprint("approved");
+        when(publisher.checkCurrent(1L, false, null)).thenReturn(checked);
+        String id = jobs.checkCurrent(1L, false).getJobId();
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
+        while (!"CHECKED".equals(jobs.get(1L, id).getStatus()) && System.nanoTime() < until) Thread.sleep(4);
+        assertEquals("CHECKED", jobs.get(1L, id).getStatus());
+        verifyNoInteractions(artifacts);
+        assertThrows(ServiceException.class, () -> jobs.generateFromCheck(2L, id));
+        TenantContextHolder.setTenantId("tenant-b");
+        assertThrows(ServiceException.class, () -> jobs.generateFromCheck(1L, id));
+        TenantContextHolder.setTenantId("tenant-a");
+        DatasetGenerationReport ready = new DatasetGenerationReport(); ready.setStatus("READY");
+        when(publisher.checkCurrent(1L, false, "approved")).thenReturn(ready);
+        String writeId = jobs.generateFromCheck(1L, id).getJobId();
+        assertEquals(writeId, jobs.generateFromCheck(1L, id).getJobId());
+        verify(publisher, timeout(2000).times(1)).checkCurrent(1L, false, "approved");
+        assertThrows(ServiceException.class, () -> jobs.generateFromCheck(1L, writeId));
+    }
     @Test void reviewsStoredReportAfterRestartWithoutPublishingANewDataset() throws Exception {
         TrainingDatasetArtifact saved=new TrainingDatasetArtifact(); saved.setId("11111111-1111-1111-1111-111111111111"); saved.setDatasetId(1L);
         when(artifacts.latestReady(1L)).thenReturn(saved);

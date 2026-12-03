@@ -13,7 +13,9 @@ export const uploadDatasetPart = (id, part, file, sha256, signal, onUploadProgre
 }
 export const completeDatasetUpload = id => call(`/uploads/${id}/complete`, 'post')
 export const listDatasetImports = datasetId => call('/imports', 'get', undefined, { datasetId })
-export const retryDatasetImport = id => call(`/imports/${id}/retry`, 'post')
+export const getDatasetUpload = (id, signal) => call('/uploads/' + encodeURIComponent(id), 'get', undefined, undefined, { signal })
+export const retryDatasetImport = (id, expectedRevision) => call(`/imports/${id}/retry`, 'post', undefined,
+  expectedRevision == null ? undefined : { expectedRevision })
 export const cancelDatasetImport = id => call(`/uploads/${id}`, 'delete')
 export const listDatasetSources = params => call('/sources', 'get', undefined, params)
 export const saveDatasetSource = (id, data) => call(id ? `/sources/${id}` : '/sources', id ? 'put' : 'post', data)

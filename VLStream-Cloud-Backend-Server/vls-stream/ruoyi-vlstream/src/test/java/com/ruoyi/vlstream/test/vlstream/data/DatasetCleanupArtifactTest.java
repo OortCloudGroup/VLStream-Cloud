@@ -12,6 +12,7 @@ import org.mockito.Answers;
 import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import java.util.*;
@@ -41,12 +42,14 @@ class DatasetCleanupArtifactTest {
     private String artifactState;
     private List<String> remoteIdentities;
     private List<String> sharedArtifacts;
+    private List<String> sharedVersionPaths;
 
     @BeforeEach void setup() {
         TenantContextHolder.setTenantId(TENANT);
         datasetPath = REFERENCE;
         remoteIdentities = Collections.emptyList();
         sharedArtifacts = Collections.emptyList();
+        sharedVersionPaths = Collections.emptyList();
         jdbc = mock(JdbcTemplate.class, invocation -> {
             Object[] args = invocation.getArguments();
             String sql = args.length > 0 && args[0] instanceof String ? (String) args[0] : "";
@@ -67,10 +70,24 @@ class DatasetCleanupArtifactTest {
                 }
                 if (sql.contains("multipart_id,job_state FROM vls_dataset_import_job") && importJob != null) return Collections.singletonList(importJob);
                 if (sql.startsWith("SELECT remote_identity")) return remoteIdentities;
-                if (sql.startsWith("SELECT object_key FROM vls_training_dataset_artifact")) return sharedArtifacts;
                 return Collections.emptyList();
             }
             if ("query".equals(method)) {
+                if (args.length == 3 && args[2] instanceof RowCallbackHandler) {
+                    RowCallbackHandler visit = (RowCallbackHandler) args[2];
+                    if (sql.startsWith("SELECT object_key FROM vls_training_dataset_artifact")) {
+                        for (String path : sharedArtifacts) {
+                            ResultSet row = mock(ResultSet.class); when(row.getString(1)).thenReturn(path); visit.processRow(row);
+                        }
+                    }
+                    if (!sharedVersionPaths.isEmpty() && sql.contains("$.samples[*].localPath") && sql.contains("NOT (tenant_id=")) {
+                        ResultSet row = mock(ResultSet.class);
+                        when(row.getString(1)).thenReturn("ARRAY");
+                        when(row.getString(2)).thenReturn(new ObjectMapper().writeValueAsString(sharedVersionPaths));
+                        visit.processRow(row);
+                    }
+                    return null;
+                }
                 if (trainingRow != null && sql.contains(" FROM vls_algorithm_training ")) {
                     String columns = sql.substring(0, sql.indexOf(" FROM "));
                     assertTrue(columns.contains("dataset_id"));
@@ -225,6 +242,12 @@ class DatasetCleanupArtifactTest {
         assertEquals(2, plan.getObjects().get("fixed-config").size());
         verify(client).delete("training/tenant-a/current.zip");
         verify(client, never()).delete("training/shared/old.zip");
+    }
+
+    @Test void anotherProjectsVersionProtectsAnObjectAbsentFromLiveSamples() {
+        sharedVersionPaths = Collections.singletonList("training/tenant-a/current.zip");
+        assertTrue(service.delete(1L));
+        verify(client, never()).delete("training/tenant-a/current.zip");
     }
 
     @Test void changedArtifactBucketStopsBeforePreparingCleanup() {
