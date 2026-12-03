@@ -65,7 +65,7 @@ user:
 # Spring配置
 spring:
   config:
-    import: optional:classpath:private/compute-billing/application.yml,optional:file:./ruoyi-admin/config/application.yml
+    import: classpath:application-compute-legacy.yml,optional:classpath:private/compute-billing/application.yml,optional:file:./ruoyi-admin/config/application.yml
   application:
     name: ${ruoyi.name}
   # 资源信息
@@ -79,9 +79,9 @@ spring:
   servlet:
     multipart:
       # 单个文件大小
-      max-file-size: ${VLS_UPLOAD_MAX_FILE_SIZE:500MB}
+      max-file-size: 500MB
       # 设置总上传的文件大小
-      max-request-size: ${VLS_UPLOAD_MAX_REQUEST_SIZE:512MB}
+      max-request-size: 512MB
   # 服务模块
   devtools:
     restart:
@@ -108,7 +108,8 @@ spring:
     baseline-version: "1.1.2"
     baseline-description: VLStream Cloud v1.1.2 baseline
     validate-on-migrate: true
-    out-of-order: false
+    # 发布物曾遗漏低版本迁移时，可临时设为 true 补齐；稳定后恢复 false。
+    out-of-order: ${FLYWAY_OUT_OF_ORDER:false}
     deserialization:
       # 允许对象忽略json中不存在的属性
       fail_on_unknown_properties: false
@@ -138,13 +139,31 @@ sa-token:
 vlstream:
   # Optional CPU sidecar. Enable only with the shared work volume and matching SVP toolkit.
   om-conversion:
-    enabled: ${VLSTREAM_OM_CONVERSION_ENABLED:false}
+    enabled: ${VLSTREAM_OM_CONVERSION_ENABLED:true}
     work-dir: ${VLSTREAM_OM_WORK_DIR:/app/om-work}
 
   # 线上算力 SSH 密码的加密密钥，在 VLS 后端配置，不在 GPU 实例上配置。
   # 默认无需填写：首次使用自动生成随机密钥并保存到下方持久化文件。
   # 已配置的旧密钥优先使用，仍需保持原值；不要提交真实密钥。
   compute:
+    catalog:
+      # 目录请求直接使用 vls.model-hub 的 deployment 地址和应用身份。
+      refresh-millis: 15000
+      maximum-age-millis: 60000
+      snapshot-file: ${user.dir}/data/security/compute-catalog.snapshot
+    # 平台计费（正式中转站）。实际冻结额度按当前用户可用余额计算，
+    # maximum-run-seconds 只是技术上限，maximum-hold-quota 留空表示不设固定上限。
+    # 商户密钥与供应商 Token 不写入仓库：启动时用 --spring.config.additional-location
+    # 指向私有配置，或放在工作目录 config/application.yml（该路径已加入 .gitignore）。
+    # Maven 默认将本机 ruoyi-admin/config/application.yml 打入 JAR 的私有资源目录。
+    external-billing:
+      base-url: ${VLS_BILLING_BASE_URL:https://workup.oortcloudsmart.com:2443/bus/apaas-newapi}
+      merchant-id: ${VLS_BILLING_MERCHANT_ID:mch_261106170657d6Kw}
+      api-key: ${VLS_BILLING_API_KEY:}
+      maximum-run-seconds: ${VLS_BILLING_MAXIMUM_RUN_SECONDS:2592000}
+      settlement-interval-seconds: ${VLS_BILLING_SETTLEMENT_INTERVAL_SECONDS:60}
+      hold-stop-lead-seconds: ${VLS_BILLING_HOLD_STOP_LEAD_SECONDS:360}
+      maximum-hold-quota: ${VLS_BILLING_MAXIMUM_HOLD_QUOTA:}
     encryption-key: ${VLSTREAM_COMPUTE_ENCRYPTION_KEY:}
     # 多副本必须共享这个文件所在的数据目录；备份数据库时一起备份该目录。
     encryption-key-file: ${VLSTREAM_COMPUTE_ENCRYPTION_KEY_FILE:${user.dir}/data/security/compute-credential.key}
@@ -166,50 +185,50 @@ vlstream:
   # The configured OSS endpoint remains the internal Docker route used by service uploads.
   annotation-media:
     public-endpoint: ${VLSTREAM_ANNOTATION_MEDIA_PUBLIC_ENDPOINT:}
-    signed-url-ttl-seconds: ${VLSTREAM_ANNOTATION_MEDIA_SIGNED_URL_TTL_SECONDS:600}
+    signed-url-ttl-seconds: 6000
 
   # 多租户事件先本地落库，再通过可靠 Outbox 匿名上报第三方
   event-report:
     enabled: ${VLSTREAM_EVENT_REPORT_ENABLED:true}
     url: ${VLSTREAM_EVENT_REPORT_URL:http://apaas-location-service.p-lvgemgroup/task/v1/event_report_cameras}
-    scan-interval-millis: ${VLSTREAM_EVENT_REPORT_SCAN_INTERVAL_MILLIS:5000}
-    batch-size: ${VLSTREAM_EVENT_REPORT_BATCH_SIZE:50}
-    timeout-millis: ${VLSTREAM_EVENT_REPORT_TIMEOUT_MILLIS:5000}
-    max-retries: ${VLSTREAM_EVENT_REPORT_MAX_RETRIES:10}
-    base-retry-millis: ${VLSTREAM_EVENT_REPORT_BASE_RETRY_MILLIS:10000}
-    max-retry-millis: ${VLSTREAM_EVENT_REPORT_MAX_RETRY_MILLIS:1800000}
-    stale-lock-millis: ${VLSTREAM_EVENT_REPORT_STALE_LOCK_MILLIS:60000}
-    media-url-ttl-seconds: ${VLSTREAM_EVENT_REPORT_MEDIA_URL_TTL_SECONDS:3600}
+    scan-interval-millis: 5000
+    batch-size: 50
+    timeout-millis: 5000
+    max-retries: 10
+    base-retry-millis: 10000
+    max-retry-millis: 1800000
+    stale-lock-millis: 60000
+    media-url-ttl-seconds: 3600
   # YOLO 结构化事件的大模型二次复核总开关；算法级开关在算法管理中配置
   llm-review:
-    enabled: ${VLSTREAM_LLM_REVIEW_ENABLED:true}
+    enabled: true
     # 内置 OortCloud 的固定入口和默认模型；API Key 由登录后的 NewAPI 管理接口获取并加密入库。
     base-url: https://workup.oortcloudsmart.com:2443/bus/apaas-newapi/v1/chat/completions
     model-name: qwen3.6-flash
-    timeout-seconds: ${VLSTREAM_LLM_REVIEW_TIMEOUT_SECONDS:120}
+    timeout-seconds: 120
     # 用于加密内置 OortCloud 与外部提供商的 API Key。
     encryption-key: VLStream-Llm-Key-2026-Default-01
-    scan-interval-millis: ${VLSTREAM_LLM_REVIEW_SCAN_INTERVAL_MILLIS:3000}
-    batch-size: ${VLSTREAM_LLM_REVIEW_BATCH_SIZE:10}
-    stale-lock-millis: ${VLSTREAM_LLM_REVIEW_STALE_LOCK_MILLIS:120000}
-    first-retry-millis: ${VLSTREAM_LLM_REVIEW_FIRST_RETRY_MILLIS:10000}
-    max-retry-millis: ${VLSTREAM_LLM_REVIEW_MAX_RETRY_MILLIS:60000}
-    max-image-bytes: ${VLSTREAM_LLM_REVIEW_MAX_IMAGE_BYTES:10485760}
+    scan-interval-millis: 3000
+    batch-size: 10
+    stale-lock-millis: 120000
+    first-retry-millis: 10000
+    max-retry-millis: 60000
+    max-image-bytes: 10485760
   # VLStream 原生 MQTT 设备（独立于旧 vls_device_info 自定义协议设备）
   native-device:
     # 无预绑定关系的设备首次上报时归属的默认租户
     default-tenant-id: ${VLSTREAM_NATIVE_DEVICE_DEFAULT_TENANT_ID:000000}
     # 超过该秒数未收到心跳时，页面可判定设备离线
-    offline-timeout-seconds: ${VLSTREAM_NATIVE_DEVICE_OFFLINE_TIMEOUT_SECONDS:180}
+    offline-timeout-seconds: 180
     # QoS 1 幂等消息记录保留时长
-    message-retention-hours: ${VLSTREAM_NATIVE_DEVICE_MESSAGE_RETENTION_HOURS:24}
+    message-retention-hours: 24
   # IPC 本机 Agent + rathole 远程 Web 管理控制面。默认启用，可通过环境变量关闭；内部接口继续校验权限和会话状态。
   tunnel:
     enabled: ${VLSTREAM_TUNNEL_ENABLED:true}
     # WVP 原生设备尚未建立可靠的多租户所有权字段，MVP 无条件禁止多租户签发激活码。
     # 设备主动连接的 rathole Server 控制地址，例如 tunnel.example.com:2333。
     remote-address: ${VLSTREAM_TUNNEL_REMOTE_ADDRESS:}
-    transport: ${VLSTREAM_TUNNEL_TRANSPORT:noise}
+    transport: noise
     noise-remote-public-key: ${VLSTREAM_TUNNEL_NOISE_REMOTE_PUBLIC_KEY:}
     # 至少 32 字节，仅通过部署环境注入；用于按端点和配置版本派生 rathole service token。
     service-signing-secret: ${VLSTREAM_TUNNEL_SERVICE_SIGNING_SECRET:}
@@ -225,21 +244,8 @@ vlstream:
     enrollment-ttl-seconds: ${VLSTREAM_TUNNEL_ENROLLMENT_TTL_SECONDS:36000}
     # 浏览器每次请求校验后续期，默认空闲 10 小时过期；入口令牌仍只允许兑换一次。
     access-session-ttl-seconds: ${VLSTREAM_TUNNEL_ACCESS_SESSION_TTL_SECONDS:36000}
-    heartbeat-interval-seconds: ${VLSTREAM_TUNNEL_HEARTBEAT_INTERVAL_SECONDS:30}
-    heartbeat-timeout-seconds: ${VLSTREAM_TUNNEL_HEARTBEAT_TIMEOUT_SECONDS:90}
-  # ZLMediaKit 按需拉流与 WebRTC 播放配置
-  zlm:
-    enabled: ${VLSTREAM_ZLM_ENABLED:true}
-    # 仅后端调用 ZLM REST API；本地默认使用 Docker Desktop 中的 ZLM
-    internal-base-url: ${VLSTREAM_ZLM_INTERNAL_URL:http://127.0.0.1:8090}
-    # 浏览器可访问的 ZLM HTTP(S) 地址；部署环境通过环境变量覆盖
-    public-base-url: ${VLSTREAM_ZLM_PUBLIC_URL:http://127.0.0.1:8090}
-    # ZLM API 密钥不写入任何环境配置文件，统一通过环境变量注入
-    secret: ${ZLMEDIAKIT_SECRET:su6TiedN2rVAmBbIDX0aa0QTiBJLBdcf}
-    app: ${VLSTREAM_ZLM_APP:vlstream}
-    connect-timeout-millis: ${VLSTREAM_ZLM_CONNECT_TIMEOUT_MILLIS:3000}
-    read-timeout-millis: ${VLSTREAM_ZLM_READ_TIMEOUT_MILLIS:10000}
-    proxy-timeout-seconds: ${VLSTREAM_ZLM_PROXY_TIMEOUT_SECONDS:10}
+    heartbeat-interval-seconds: 30
+    heartbeat-timeout-seconds: 90
   # OAuth2/JWT 认证配置
   auth:
     # JWT 公钥，用于验证 token 签名（ECDSA 非对称加密）
@@ -250,8 +256,8 @@ vlstream:
   webrtc:
     # 是否启用 WebRTC 功能
     enabled: ${VLSTREAM_WEBRTC_ENABLED:true}
-    # WebRTC 服务提供者（如 webrtc-streamer）
-    provider: ${VLSTREAM_WEBRTC_PROVIDER:webrtc-streamer}
+    # 当前集成的固定 WebRTC 提供者标识；运行镜像和访问地址仍由部署配置。
+    provider: webrtc-streamer
     # WebRTC Streamer 运行时镜像；仅用于声明和状态展示，容器由部署脚本负责启动
     # 与 deploy/release/.env.example 中的 WEBRTC_STREAMER_IMAGE 保持一致
     runtime-image: ${VLSTREAM_WEBRTC_RUNTIME_IMAGE:mpromonet/webrtc-streamer:v0.8.16}
@@ -260,19 +266,24 @@ vlstream:
     # 仅 Java 后端健康探测使用的内网地址；Compose 中通过服务名覆盖
     internal-base-url: ${VLSTREAM_WEBRTC_INTERNAL_URL:http://127.0.0.1:8000}
     # 健康检查接口路径
-    health-path: ${VLSTREAM_WEBRTC_HEALTH_PATH:/api/getMediaList}
+    health-path: /api/getMediaList
     # HTTP 连接超时时间（毫秒）
-    connect-timeout-millis: ${VLSTREAM_WEBRTC_CONNECT_TIMEOUT_MILLIS:1000}
+    connect-timeout-millis: 1000
     # HTTP 读取超时时间（毫秒）
-    read-timeout-millis: ${VLSTREAM_WEBRTC_READ_TIMEOUT_MILLIS:1500}
+    read-timeout-millis: 1500
     # 健康检查结果缓存时间（毫秒），避免频繁探测
-    health-cache-millis: ${VLSTREAM_WEBRTC_HEALTH_CACHE_MILLIS:5000}
+    health-cache-millis: 5000
   # 最终模型产物使用当前默认 OSS/MinIO；SSH 路径保留为训练/转换输入及历史回退。
   model-storage:
-    scan-delay-ms: ${VLSTREAM_MODEL_STORAGE_SCAN_DELAY_MS:60000}
+    scan-delay-ms: 60000
     temp-dir: ${VLSTREAM_MODEL_STORAGE_TEMP_DIR:${java.io.tmpdir}/vls-model-storage}
   # SSH 远程连接配置（用于远程执行训练/转换等命令）
   ssh:
+    # YAML is the only source; old positive IDs are explicit historical aliases.
+    server-id: -1
+    legacy-server-ids: ${VLSTREAM_SSH_LEGACY_SERVER_IDS:}
+    conda-env: ${VLSTREAM_SSH_CONDA_ENV:yolo8}
+    work-dir: ${VLSTREAM_SSH_WORK_DIR:/data/work/ultralytics_yolov8-main/datasets}
     # SSH 服务器地址
     host: ${VLSTREAM_SSH_HOST:192.168.88.173}
     # SSH 端口
@@ -280,7 +291,7 @@ vlstream:
     # SSH 登录用户名
     username: ${VLSTREAM_SSH_USERNAME:oort}
     # SSH 登录密码
-    password: ${VLSTREAM_SSH_PASSWORD:oort301}
+    password: ${VLSTREAM_SSH_PASSWORD:}
   # AI 模型训练配置
   training:
     # Conda 环境初始化脚本路径
@@ -290,9 +301,9 @@ vlstream:
     # 训练数据集默认工作目录
     default-work-dir: ${VLSTREAM_TRAINING_WORK_DIR:/data/work/ultralytics_yolov8-main/datasets}
     # 训练日志存放目录
-    log-dir: ${VLSTREAM_TRAINING_LOG_DIR:logs}
+    log-dir: logs
     # 类别标签文件名（如 synset.txt 包含所有检测类别名称）
-    synset-file-name: ${VLSTREAM_TRAINING_SYNSET_FILE_NAME:synset.txt}
+    synset-file-name: synset.txt
   # 训练容器（Docker）资源配置
   training-container:
     # 训练使用的 Docker 镜像（含 YOLOv8 等依赖）
@@ -314,7 +325,7 @@ vlstream:
     # Ultralytics 持久化配置和字体缓存目录，必须位于宿主机数据挂载目录内
     ultralytics-config-dir: ${VLSTREAM_ULTRALYTICS_CONFIG_DIR:/data/work/ultralytics_yolov8-main/.ultralytics}
     # 训练任务状态轮询间隔（毫秒）
-    schedule-interval-millis: ${VLSTREAM_TRAINING_SCHEDULE_INTERVAL_MILLIS:3000}
+    schedule-interval-millis: 3000
   # 模型转换配置（YOLOv8 → 海思/昇腾芯片格式）
   model-conversion:
     # 海思模型导出脚本路径（PyTorch → ONNX → OM）
@@ -326,24 +337,24 @@ vlstream:
     # 目标芯片型号（如 Hi3519DV500）
     soc-version: ${VLSTREAM_ATC_SOC_VERSION:Hi3519DV500}
     # 量化校准图片数量
-    calibration-image-count: ${VLSTREAM_ATC_CALIBRATION_IMAGE_COUNT:20}
+    calibration-image-count: 20
   # 模型下发配置（通过 MQTT 将模型文件推送到边缘设备）
   model-dispatch:
     # 模型文件下载服务的公共地址
-    public-base-url: ${VLSTREAM_MODEL_PUBLIC_BASE_URL:http://192.168.88.31:8080}
+    public-base-url: ${VLSTREAM_MODEL_PUBLIC_BASE_URL:http://192.168.75.11:8080}
     # 下载 URL 的 HMAC-SHA256 签名密钥（必填；由部署方随机生成，仅保存在后端）
     signing-secret: ${VLSTREAM_MODEL_DOWNLOAD_SIGNING_SECRET:}
     # 下载链接有效期（秒）
-    download-url-ttl-seconds: ${VLSTREAM_MODEL_DOWNLOAD_URL_TTL_SECONDS:1800}
+    download-url-ttl-seconds: 1800
     # MQTT 客户端标识
     mqtt-client-id: ${VLSTREAM_MODEL_DISPATCH_MQTT_CLIENT_ID:vls-model-dispatch-backend}
   # 硬件识别事件图片（预签名 PUT 直传 MinIO）
   # 数据集导入：沿用当前默认 OSS/MinIO；单文件 4 GiB 内验收，更大文件按资源尽力导入。
   data-management:
-    max-file-bytes: ${VLS_DATASET_MAX_FILE_BYTES:17179869184}
-    max-unpacked-bytes: ${VLS_DATASET_MAX_UNPACKED_BYTES:34359738368}
+    max-file-bytes: 17179869184
+    max-unpacked-bytes: 34359738368
     allow-private-s3: ${VLS_DATASET_ALLOW_PRIVATE_S3:false}
-    scan-interval-ms: ${VLS_DATASET_IMPORT_SCAN_MS:3000}
+    scan-interval-ms: 3000
   device-media:
     # 对应 sys_oss_config.config_key；为空时复用当前默认 OSS 配置
     oss-config-key: ${VLSTREAM_DEVICE_MEDIA_OSS_CONFIG_KEY:}
@@ -364,13 +375,13 @@ vlstream:
     # 例如 https://minio.example.com，不能填写仅容器内可解析的 minio:9000
     public-endpoint: ${VLSTREAM_FIRMWARE_PUBLIC_ENDPOINT:}
     # 摄像头访问的平台短链接根地址；平台校验任务后从私有 MinIO 流式返回固件
-    platform-base-url: ${VLSTREAM_FIRMWARE_PLATFORM_BASE_URL:http://192.168.88.31:8080}
-    upload-url-ttl-seconds: ${VLSTREAM_FIRMWARE_UPLOAD_TTL_SECONDS:600}
-    download-url-ttl-seconds: ${VLSTREAM_FIRMWARE_DOWNLOAD_TTL_SECONDS:1800}
+    platform-base-url: ${VLSTREAM_FIRMWARE_PLATFORM_BASE_URL:http://192.168.75.11:8080}
+    upload-url-ttl-seconds: 600
+    download-url-ttl-seconds: 1800
     # OTA 指令中的地址需要覆盖排队、下载和校验启动时间，默认 2 小时
-    ota-download-url-ttl-seconds: ${VLSTREAM_FIRMWARE_OTA_DOWNLOAD_TTL_SECONDS:7200}
-    # VLS 2.2 OTA 协议上限 160 MiB
-    max-package-bytes: ${VLSTREAM_FIRMWARE_MAX_PACKAGE_BYTES:167772160}
+    ota-download-url-ttl-seconds: 7200
+    # VLS 2.2 OTA 协议固定上限 160 MiB，不作为部署环境调节项。
+    max-package-bytes: 167772160
   # RTSP 视频录制配置
   rtsp-recording:
     # 是否启用 RTSP 录制功能
@@ -380,13 +391,11 @@ vlstream:
     # 录制文件默认存储路径
     default-storage-path: ${VLSTREAM_RTSP_STORAGE_PATH:recordings}
     # 视频分段时长（秒），默认 300 秒即 5 分钟一段
-    segment-seconds: ${VLSTREAM_RTSP_SEGMENT_SECONDS:300}
+    segment-seconds: 300
     # 停止录制进程时的等待超时（秒）
-    process-stop-wait-seconds: ${VLSTREAM_RTSP_PROCESS_STOP_WAIT_SECONDS:5}
+    process-stop-wait-seconds: 5
     # 文件被视为过期的阈值（秒），超过此时间未更新则认为录制异常
-    stale-file-seconds: ${VLSTREAM_RTSP_STALE_FILE_SECONDS:5}
-    # 录制状态刷新检查间隔（毫秒）
-    refresh-interval-millis: ${VLSTREAM_RTSP_REFRESH_INTERVAL_MILLIS:10000}
+    stale-file-seconds: 5
   # MQTT 消息队列配置（用于设备通信和指令下发）
   mqtt:
 #    # MQTT Broker 地址
@@ -401,37 +410,35 @@ vlstream:
     username: ${VLSTREAM_MQTT_USERNAME:VLStream}
     # MQTT 认证密码
     password: ${VLSTREAM_MQTT_PASSWORD:oort@123}
-    # 主题前缀（所有自定义主题的公共前缀）
-    topic-prefix: ${VLSTREAM_MQTT_TOPIC_PREFIX:oortcloud}
     # MQTT 客户端 ID 前缀（实际 ID 会追加随机后缀避免冲突）
     client-id-prefix: ${VLSTREAM_MQTT_CLIENT_ID_PREFIX:vls-dispatch}
     # QoS 服务质量等级（0=至多一次，1=至少一次，2=恰好一次）
-    qos: ${VLSTREAM_MQTT_QOS:1}
+    qos: 1
     # 连接保活心跳间隔（秒）
-    keep-alive-seconds: ${VLSTREAM_MQTT_KEEP_ALIVE_SECONDS:60}
+    keep-alive-seconds: 60
     # 连接超时时间（秒）
-    connection-timeout-seconds: ${VLSTREAM_MQTT_CONNECTION_TIMEOUT_SECONDS:10}
+    connection-timeout-seconds: 10
     # 摄像头显示设置下发主题
-    vls-camera-display-setting-topic: ${VLSTREAM_MQTT_TOPIC_CAMERA_DISPLAY:oortcloud/vlsCameraDisplaySetting}
+    vls-camera-display-setting-topic: oortcloud/vlsCameraDisplaySetting
     # 摄像头 OSD（屏幕叠加显示）设置下发主题
-    vls-camera-osd-setting-topic: ${VLSTREAM_MQTT_TOPIC_CAMERA_OSD:oortcloud/vlsCameraOsdSetting}
+    vls-camera-osd-setting-topic: oortcloud/vlsCameraOsdSetting
     # 音频异常检测设置下发主题
-    vls-audio-anomaly-detection-setting-topic: ${VLSTREAM_MQTT_TOPIC_AUDIO_ANOMALY:oortcloud/vlsAudioAnomalyDetectionSetting}
+    vls-audio-anomaly-detection-setting-topic: oortcloud/vlsAudioAnomalyDetectionSetting
     # 音频防御时间设置下发主题
-    vls-audio-defense-time-setting-topic: ${VLSTREAM_MQTT_TOPIC_AUDIO_DEFENSE:oortcloud/vlsAudioDefenseTimeSetting}
+    vls-audio-defense-time-setting-topic: oortcloud/vlsAudioDefenseTimeSetting
     # 音频联动模式设置下发主题
-    vls-audio-linkage-mode-setting-topic: ${VLSTREAM_MQTT_TOPIC_AUDIO_LINKAGE:oortcloud/vlsAudioLinkageModeSetting}
+    vls-audio-linkage-mode-setting-topic: oortcloud/vlsAudioLinkageModeSetting
     # 时间策略下发主题（定时任务调度）
-    vls-time-strategy-topic: ${VLSTREAM_MQTT_TOPIC_TIME_STRATEGY:oortcloud/vlsTimeStrategy}
+    vls-time-strategy-topic: oortcloud/vlsTimeStrategy
     # 录像事件策略下发主题
-    vls-record-event-strategy-topic: ${VLSTREAM_MQTT_TOPIC_RECORD_EVENT:oortcloud/vlsRecordEventStrategy}
+    vls-record-event-strategy-topic: oortcloud/vlsRecordEventStrategy
 
 vls:
   model-hub:
-    base-url: ${VLS_MODEL_HUB_BASE_URL:}
-    guest-token: ${VLS_MODEL_HUB_GUEST_TOKEN:}
-    app-id: ${VLS_MODEL_HUB_APP_ID:}
-    secret-key: ${VLS_MODEL_HUB_SECRET_KEY:}
+    base-url: ${VLS_MODEL_HUB_BASE_URL:https://workup.oortcloudsmart.com:2443/bus/apaas-deployment-service}
+    guest-token: ${VLS_MODEL_HUB_GUEST_TOKEN:g02dce3c79a42653f0314ae2e1bdbebd0}
+    app-id: ${VLS_MODEL_HUB_APP_ID:6551b0147c4649a894e86bf8de248da4}
+    secret-key: ${VLS_MODEL_HUB_SECRET_KEY:58f9eeefc65f4b318204ba21f39a8861}
   tenant:
     id: ${VLS_SINGLE_TENANT_ID:${SINGLE_TENANT_ID:000000}}
   data-initialization:
@@ -441,8 +448,8 @@ vls:
     enabled: ${VLS_APAAS_SYNC_ENABLED:false}
   location-task:
     workflow:
-      app-package: ${VLS_LOCATION_TASK_WORKFLOW_APP_PACKAGE:com.oort-event.demo}
-      jump-path: ${VLS_LOCATION_TASK_WORKFLOW_JUMP_PATH:/event-detail}
+      app-package: com.oort-event.demo
+      jump-path: /event-detail
       # JSON 模板的默认值由配置类提供，避免 YAML 占位符与 {{event_id}} 冲突
       jump-params: ${VLS_LOCATION_TASK_WORKFLOW_JUMP_PARAMS:}
 

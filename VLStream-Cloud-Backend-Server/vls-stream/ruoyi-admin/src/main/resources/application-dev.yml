@@ -1,3 +1,5 @@
+--- # 本机 IPC 局域网联调参数；实际密钥位于 Git 忽略目录。
+spring.config.import: optional:file:D:/work/ide/WorkSpace/VLStream-Cloud/codex/ipc-lan-runtime/private/backend.yml,optional:file:D:/work/ide/WorkSpace/VLStream-Cloud/codex/autodl-acceptance/private/backend.yml,optional:file:D:/work/ide/WorkSpace/VLStream-Cloud/codex/model-hub-production/private/backend.yml
 --- # 监控中心配置
 spring.boot.admin.client:
   # 增加客户端开关
@@ -44,8 +46,8 @@ spring:
     type: com.zaxxer.hikari.HikariDataSource
     # 动态数据源文档 https://www.kancloud.cn/tracy5546/dynamic-datasource/content
     dynamic:
-      # 性能分析插件(有性能损耗 不建议生产环境使用)
-      p6spy: true
+      # 默认关闭逐条 SQL/耗时输出，排查 SQL 时通过环境变量临时开启。
+      p6spy: ${VLSTREAM_P6SPY_ENABLED:false}
       # 设置默认的数据源或者数据源组,默认值即为 master
       primary: master
       # 严格模式 匹配不到数据源则报错
@@ -200,6 +202,18 @@ sms:
 auth:
   report:
     excludeClasses: ReModeJsonController,ProcessTemplateController,WfTXController
+
+--- # 开发环境后台消息日志
+logging:
+  level:
+    # 未注册的设备状态消息仅用于协议调试，默认不逐条打印。
+    com.ruoyi.vlstream.test.vlstream.service.VlsMqttInboundDispatcher: ${VLSTREAM_MQTT_DISPATCH_LOG_LEVEL:INFO}
+--- # 本机和线上共用 Broker，事件数据独立入库，线上媒体不伪造为本机图片。
+vlstream:
+  model-dispatch:
+    mqtt-client-id: ${VLSTREAM_MODEL_DISPATCH_MQTT_CLIENT_ID:vls-model-dispatch-local-${COMPUTERNAME:developer}}
+  device-media:
+    allow-external-event-media: ${VLSTREAM_ALLOW_EXTERNAL_EVENT_MEDIA:true}
 ---
 token:
   #租户类型配置 单租户还是多租户 single multi
@@ -212,10 +226,10 @@ token:
   multiTenantUserTenantsUrl: ${SSO_MULTI_TENANT_USER_TENANTS_URL:https://workup.oortcloudsmart.com:2443/bus/apaas-sso/sso/v1/getUserTenants}
   #平台确认并切换目标租户
   multiTenantLoginUrl: ${SSO_MULTI_TENANT_LOGIN_URL:https://workup.oortcloudsmart.com:2443/bus/apaas-sso/sso/v1/login}
-  #影子用户角色与权限模板
-  multiTenantRoleKey: ${SSO_MULTI_TENANT_ROLE_KEY:tenant_admin}
-  multiTenantRoleName: ${SSO_MULTI_TENANT_ROLE_NAME:租户管理员}
-  multiTenantRoleTemplateKey: ${SSO_MULTI_TENANT_ROLE_TEMPLATE_KEY:admin}
+  #仅后续新增影子用户默认普通角色；既有用户不重映射，管理员模板配置拒绝作为默认值
+  multiTenantRoleKey: ${SSO_MULTI_TENANT_ROLE_KEY:vls_member}
+  multiTenantRoleName: ${SSO_MULTI_TENANT_ROLE_NAME:普通用户}
+  multiTenantRoleTemplateKey: ${SSO_MULTI_TENANT_ROLE_TEMPLATE_KEY:vls_member}
   #单租户id
   singleTenantId: ${SINGLE_TENANT_ID:000000}
 ---
