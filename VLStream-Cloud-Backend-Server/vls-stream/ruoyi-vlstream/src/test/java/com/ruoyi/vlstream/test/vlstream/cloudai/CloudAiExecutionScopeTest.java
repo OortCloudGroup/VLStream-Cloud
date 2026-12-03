@@ -155,7 +155,7 @@ class CloudAiExecutionScopeTest {
                 CloudDeviceService service = mock(CloudDeviceService.class);
                 when(service.executionScope()).thenReturn(scope);
                 when(service.read(anyString())).thenAnswer(call -> json.readTree(call.<String>getArgument(0)));
-                worker = new CloudDeviceWorker(jdbc, service, mock(CloudAiSources.class), mock(CloudDeviceEvents.class),
+                worker = new CloudDeviceWorker(jdbc, service, mock(CloudAiSources.class), mock(CloudDeviceEvents.class), mock(CloudDevicePassages.class),
                     mock(CloudAiEvidenceStore.class), mock(ModelArtifactObjectStore.class), nodes, configured, queue, ssh);
             } else {
                 CloudAiService service = mock(CloudAiService.class);

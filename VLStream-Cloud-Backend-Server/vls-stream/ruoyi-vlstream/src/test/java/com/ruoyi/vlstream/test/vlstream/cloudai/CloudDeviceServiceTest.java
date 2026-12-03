@@ -2,9 +2,26 @@ package com.ruoyi.vlstream.test.vlstream.cloudai;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import cn.dev33.satoken.SaManager;
+import cn.dev33.satoken.context.SaHolder;
+import cn.dev33.satoken.context.SaTokenContext;
+import cn.dev33.satoken.context.SaTokenContextForThreadLocal;
+import cn.dev33.satoken.context.SaTokenContextForThreadLocalStorage;
+import cn.dev33.satoken.servlet.model.SaRequestForServlet;
+import cn.dev33.satoken.servlet.model.SaResponseForServlet;
+import cn.dev33.satoken.servlet.model.SaStorageForServlet;
+import com.ruoyi.common.helper.LoginHelper;
+import com.ruoyi.common.helper.TenantContextHolder;
+import com.ruoyi.vlstream.test.vlstream.compute.ComputeNode;
+import com.ruoyi.vlstream.test.vlstream.compute.ComputeNodeService;
+import com.ruoyi.vlstream.test.vlstream.compute.ComputeSharedQueueService;
+import com.ruoyi.vlstream.test.vlstream.compute.ConfiguredComputeRegistry;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.util.ReflectionTestUtils;
 import java.util.*;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -12,6 +29,58 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Tag("dev")
 class CloudDeviceServiceTest {
+    @Test void savingInactiveBindingLeavesRunningGroupAlone() {
+        ObjectMapper json = new ObjectMapper();
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        ComputeNodeService nodes = mock(ComputeNodeService.class);
+        ConfiguredComputeRegistry configured = mock(ConfiguredComputeRegistry.class);
+        ComputeSharedQueueService queue = mock(ComputeSharedQueueService.class);
+        CloudAiSources sources = mock(CloudAiSources.class);
+        CloudAiModels models = mock(CloudAiModels.class);
+        ComputeNode node = new ComputeNode();
+        node.setId(7L);
+        node.setBillingType("FREE");
+        node.setProvider("self");
+        when(configured.canonicalId(7L)).thenReturn(7L);
+        when(nodes.get(7L)).thenReturn(node);
+        when(nodes.requireReady(7L)).thenReturn(node);
+        when(nodes.canUsePrivate(node)).thenReturn(true);
+        when(queue.executionEnvironment()).thenReturn("local");
+        when(sources.owned("grant")).thenReturn(json.createObjectNode().put("protocol","RTSP").put("deviceRowId","1"));
+        when(models.snapshot(8L,node)).thenReturn(json.createObjectNode().put("modelId","8").put("algorithmId","9"));
+        when(jdbc.queryForList(startsWith("SELECT id FROM vls_cloud_device_group"),eq(String.class),
+            eq("tenant"),eq("operator"),eq("local:single"),eq(7L))).thenReturn(Collections.singletonList("existing-group"));
+        CloudDeviceService service = new CloudDeviceService(jdbc,json,nodes,configured,queue,sources,models);
+        ReflectionTestUtils.setField(service, "executionMode", "single");
+        CloudDeviceService.Batch request = new CloudDeviceService.Batch();
+        request.operationId = UUID.randomUUID().toString();
+        request.config = new CloudAiConfiguration();
+        request.config.nodeId = 7L;
+        request.config.enabled = false;
+        request.config.cameras.add("grant");
+        CloudAiConfiguration.ModelRule rule = new CloudAiConfiguration.ModelRule();
+        rule.modelId = 8L;
+        request.config.models.add(rule);
+        SaTokenContext previous = SaManager.getSaTokenContext();
+        try {
+            SaManager.setSaTokenContext(new SaTokenContextForThreadLocal());
+            MockHttpServletRequest http = new MockHttpServletRequest();
+            SaTokenContextForThreadLocalStorage.setBox(new SaRequestForServlet(http), new SaResponseForServlet(new MockHttpServletResponse()), new SaStorageForServlet(http));
+            SaHolder.getStorage().set(LoginHelper.USER_KEY, "operator");
+            TenantContextHolder.setTenantId("tenant");
+            assertEquals(true, service.apply(request).get("accepted"));
+            List<String> updates = new ArrayList<>();
+            mockingDetails(jdbc).getInvocations().stream().filter(call -> "update".equals(call.getMethod().getName()))
+                .forEach(call -> updates.add(call.getArgument(0)));
+            assertTrue(updates.stream().anyMatch(sql -> sql.startsWith("INSERT INTO vls_cloud_device_binding")));
+            assertFalse(updates.stream().anyMatch(sql -> sql.startsWith("UPDATE vls_cloud_device_group") || sql.startsWith("UPDATE vls_cloud_device_run")));
+        } finally {
+            TenantContextHolder.clear();
+            SaTokenContextForThreadLocalStorage.clearBox();
+            SaManager.setSaTokenContext(previous);
+        }
+    }
+
     private Map<String,Object> binding(String id,String key,String grant,String model,double confidence) {
         Map<String,Object> b=new HashMap<>();b.put("id",id);b.put("camera_key",key);
         b.put("camera_json","{\"grantId\":\""+grant+"\"}");

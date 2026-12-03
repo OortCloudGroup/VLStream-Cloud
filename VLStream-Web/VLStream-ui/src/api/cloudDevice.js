@@ -16,6 +16,13 @@ export const cloudDevice = {
   list: params => call(request, { url: '/cloud-device/bindings', params }),
   events: params => call(request, { url: '/cloud-device/events', params }),
   event: id => call(request, { url: `/cloud-device/events/${encodeURIComponent(id)}` }),
+  calibration: id => call(request, { url: `/cloud-device/bindings/${encodeURIComponent(id)}/calibration` }),
+  setLineCrossing: (id, revision, lineCrossing) => call(request, {
+    url: `/cloud-device/bindings/${encodeURIComponent(id)}/line-crossing`,
+    method: 'put',
+    data: { revision, lineCrossing }
+  }),
+  passageReport: day => call(request, { url: '/cloud-device/passage-report', params: { day } }),
   save: data => call(request, { url: '/cloud-device/bindings', method: 'post', data }),
   toggle: row => call(request, { url: `/cloud-device/bindings/${encodeURIComponent(row.id)}/enabled`, method: 'put', data: { revision: row.revision, enabled: !row.enabled } }),
   async bind(selection) {

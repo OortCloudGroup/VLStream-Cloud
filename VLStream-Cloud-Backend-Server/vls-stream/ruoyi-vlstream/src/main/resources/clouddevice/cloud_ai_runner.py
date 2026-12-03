@@ -14,6 +14,7 @@ import threading
 import time
 import uuid
 from cloud_ai_media import atomic_json, digest, file_evidence, FrameHistory, ReportIntervals, encode_clip, save_event_images
+from line_crossing import LineCounter, PassageOutbox
 from gpu_shared_queue import context, confirmed_exit, process_alive, read_json, verify_physical_gpu
 
 FINAL = {'COMPLETED', 'FAILED', 'CANCELLED', 'SKIPPED'}
@@ -67,7 +68,7 @@ def final_result(root, state, message):
         eventCount=len(current['events']), manifestSha256=digest(root / 'manifest.json')))
 
 
-def status(root):
+def process_status(root):
     state = read_json(root / 'state.json') or read_json(root / 'launch.json')
     alive = process_alive(state.get('supervisorPid'), state.get('supervisorStart'))
     result = read_json(root / 'result.json')
@@ -91,8 +92,12 @@ def status(root):
                     event.update(mediaState='FAILED', mediaError='执行器异常退出，录像未完成')
                     atomic_json(metadata, event)
             final_result(root, 'FAILED', '执行器异常退出，已确认进程结束')
-        return status(root)
+        return process_status(root)
     return dict(state='NEW', exited=True, detail=state, manifest=pending_manifest(root))
+
+
+def status(root):
+    return dict(process_status(root), **PassageOutbox.read(root))
 
 
 def refreshed_source(root, original):
@@ -108,13 +113,20 @@ def refreshed_source(root, original):
 async def source_loop(root, original, history, detail, stop):
     from camera_rtc_receiver import CameraRtcReceiver
     from aiortc.contrib.media import MediaPlayer
+    generation = 0
     while not stop.is_set():
         player = None
+        generation += 1
+
+        def receive(frame, session=generation):
+            history.receive(frame)
+            detail['frameGeneration'] = session
+
         try:
             source = refreshed_source(root, original)
             detail.update(state='CONNECTING', message='正在连接视频源')
             if source['type'] == 'CAMERA_RTC':
-                receiver = CameraRtcReceiver(source['socketUrl'], source['cameraId'], history.receive,
+                receiver = CameraRtcReceiver(source['socketUrl'], source['cameraId'], receive,
                     lambda value: detail.update(sourceState=value), ice_attempt=detail.get('failures', 0))
                 await receiver.run(stop)
             elif source['type'] in {'RTSP', 'RTMP', 'HTTP', 'MEDIA'}:
@@ -138,7 +150,7 @@ async def source_loop(root, original, history, detail, stop):
                 check_source_at = time.monotonic() + 2
                 while not stop.is_set():
                     frame = await asyncio.wait_for(player.video.recv(), 20)
-                    history.receive(frame)
+                    receive(frame)
                     if time.monotonic() >= check_source_at:
                         check_source_at = time.monotonic() + 2
                         if refreshed_source(root, original).get('url') != source['url']:
@@ -165,6 +177,15 @@ async def source_loop(root, original, history, detail, stop):
 
 def binding_rule(config, camera, model):
     return next((rule for rule in config['rules'] if rule['cameraKey'] == camera and rule['modelId'] == model), None)
+
+
+def inference_classes(rule, counting):
+    alerts = rule['classes']
+    if not counting:
+        return alerts or None
+    if not counting['keepAlerts']:
+        return [counting['classId']]
+    return sorted(set(alerts) | {counting['classId']}) if alerts else None
 
 
 def prune_archived(root, value):
@@ -209,6 +230,9 @@ async def detect(root, config, base_state):
     stop = asyncio.Event()
     sources = [asyncio.create_task(source_loop(root, source, captures[source['grantId']], details[source['grantId']], stop)) for source in config['cameras']]
     intervals, pending, last_inference, pairs = ReportIntervals(), [], {}, {}
+    counters = {rule['bindingId']: LineCounter(rule['lineCrossing']) for rule in config['rules'] if rule.get('lineCrossing')}
+    outbox = PassageOutbox(root) if counters else None
+    counted_frames = {}
     total_events = 0
     last_prune = 0
     start, deadline = None, config.get('plannedEnd')
@@ -277,17 +301,24 @@ async def detect(root, config, base_state):
                 if not latest or instant - latest[0] > 15000:
                     continue
                 frame_at, frame = latest
+                frame_generation = details[key].get('frameGeneration', 0)
                 for fixed, model in models:
                     if cancelled(root) or deadline is not None and now() >= deadline:
                         break
                     pair_key = key + ':' + fixed['modelId']
                     rule = binding_rule(config, key, fixed['modelId'])
-                    if rule is None or instant - last_inference.get(pair_key, 0) < 1000 / rule['sampleFps']:
+                    if rule is None:
+                        continue
+                    counting = rule.get('lineCrossing')
+                    sample_fps = max(8, rule['sampleFps']) if counting else rule['sampleFps']
+                    if instant - last_inference.get(pair_key, 0) < 1000 / sample_fps:
+                        continue
+                    if counting and counted_frames.get(pair_key) == (frame_generation, frame_at):
                         continue
                     fixed = dict(fixed, **rule)
                     last_inference[pair_key] = instant
                     result = await asyncio.to_thread(model.predict, source=frame, device=0, conf=fixed['confidence'],
-                        classes=fixed['classes'] or None, verbose=False, max_det=300)
+                        classes=inference_classes(rule, counting), verbose=False, max_det=300)
                     if start is None:
                         start = now()
                         if config.get('durationSeconds'):
@@ -298,6 +329,16 @@ async def detect(root, config, base_state):
                     boxes = result[0].boxes
                     detected = [dict(classId=int(box.cls.item()), confidence=round(float(box.conf.item()), 5),
                         box=[round(float(number), 2) for number in box.xyxy[0].tolist()]) for box in boxes]
+                    if counting:
+                        counted_frames[pair_key] = (frame_generation, frame_at)
+                        height, width = frame.shape[:2]
+                        binding = rule['bindingId']
+                        crossings = counters[binding].observe(detected, frame_at, width, height, frame_generation)
+                        outbox.observe(binding, counting['classId'], frame_at, crossings)
+                        if not counting['keepAlerts']:
+                            continue
+                        if rule['classes']:
+                            detected = [item for item in detected if item['classId'] in rule['classes']]
                     eligible = intervals.eligible(key, fixed['modelId'], detected, frame_at, fixed['reportInterval'])
                     if not eligible:
                         continue
@@ -320,6 +361,8 @@ async def detect(root, config, base_state):
         if final == 'COMPLETED' and (len(pairs) != len(captures) * len(models) or any(not item.latest or now() - item.latest[0] > 15000 for item in captures.values())):
             final = 'FAILED'
     finally:
+        if outbox:
+            outbox.close()
         # Keep only capture alive for the already reported alerts' post-event evidence.
         tail_until = min(now() + config['postSeconds'] * 1000,
             max([event['detectedAt'] + event['requestedPostSeconds'] * 1000 for event in pending] or [now()]))
@@ -479,10 +522,14 @@ def main():
             atomic_json(root / 'acknowledged.json', dict(events=sorted(acknowledged)))
         print('VLS_CLOUD_AI=' + json.dumps(dict(acknowledged=event_id)))
         return
+    elif action == 'ack-passages':
+        PassageOutbox.acknowledge(root, int(sys.argv[3]))
     elif action == 'release':
         result = status(root)
         if not result.get('exited') or result['state'] not in FINAL:
             raise ValueError('EXIT_NOT_CONFIRMED')
+        if result['passages'] or result['passageCoverage']:
+            raise ValueError('PASSAGE_ARCHIVE_PENDING')
         queue, ticket = context(config, root)
         queue.release(ticket, dict(state='DETECTION_ARCHIVED', manifestSha256=result['manifestSha256'], eventCount=result['eventCount']))
     elif action != 'status':

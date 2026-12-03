@@ -108,6 +108,21 @@ public class CloudDeviceEvents {
         if (rows.isEmpty()) throw new ServiceException("云端事件不存在或无权访问", 403);
         return decorate(rows.get(0), true);
     }
+    public Map<String, Object> calibration(String bindingId, String scope) {
+        String tenant = CloudAiService.tenant(), actor = CloudAiService.actor();
+        List<String> bindings = jdbc.queryForList("SELECT id FROM vls_cloud_device_binding "
+            + "WHERE id=? AND tenant_id=? AND actor_id=? AND scope=?", String.class, bindingId, tenant, actor, scope);
+        if (bindings.isEmpty()) throw new ServiceException("配置不存在或无权读取标定画面", 403);
+        List<Map<String,Object>> rows = jdbc.queryForList("SELECT c.original_media_id,c.detected_at" + from() + visibleWhere()
+            + " AND c.original_media_id IS NOT NULL AND JSON_UNQUOTE(JSON_EXTRACT(c.detail_json,'$.bindingId'))=?"
+            + " ORDER BY c.detected_at DESC LIMIT 1", tenant, actor, bindingId);
+        if (rows.isEmpty()) return Collections.emptyMap();
+        Map<String,Object> row = rows.get(0), result = new LinkedHashMap<>();
+        result.put("url", media.getPrivateViewUrl(String.valueOf(row.get("original_media_id")), 300));
+        result.put("detectedAt", row.get("detected_at"));
+        return result;
+    }
+
     private String from() {
         return " FROM vls_cloud_device_event c"
             + " LEFT JOIN vls_event_management e ON c.event_sink='VLS' AND e.id=c.event_id AND e.tenant_id=c.tenant_id"

@@ -107,6 +107,9 @@ class CloudAiControllerPermissionTest {
     private CloudAiSources sources;
     private CloudAiEvents events;
     private CloudAiModels models;
+    private CloudDeviceService cloudDevices;
+    private CloudDevicePassages passages;
+    private CloudDeviceEvents deviceEvents;
     private IVlsAlgorithmService algorithms;
     private AlgorithmCatalogService catalog;
     private LlmReviewManagementService llmManagement;
@@ -157,6 +160,9 @@ class CloudAiControllerPermissionTest {
         sources = mock(CloudAiSources.class);
         events = mock(CloudAiEvents.class);
         models = mock(CloudAiModels.class);
+        cloudDevices = mock(CloudDeviceService.class);
+        passages = mock(CloudDevicePassages.class);
+        deviceEvents = mock(CloudDeviceEvents.class);
         algorithms = mock(IVlsAlgorithmService.class);
         catalog = mock(AlgorithmCatalogService.class);
         llmManagement = mock(LlmReviewManagementService.class);
@@ -193,6 +199,7 @@ class CloudAiControllerPermissionTest {
         ReflectionTestUtils.setField(dispatchController, "taskService", dispatchTasks);
         SaInterceptor guard = new SaInterceptor();
         mvc = MockMvcBuilders.standaloneSetup(new CloudAiController(service, sources, events, models), new PlatformRecordingController(recordings),
+                new CloudDeviceController(cloudDevices, service, sources, deviceEvents, passages),
                 new VlsAlgorithmController(algorithms, mock(com.ruoyi.vlstream.test.vlstream.service.AlgorithmCoverService.class)),
                 new AlgorithmCatalogController(catalog, mock(com.ruoyi.vlstream.test.vlstream.service.AlgorithmCoverService.class)),
                 new com.ruoyi.vlstream.test.vlstream.controller.VlsLlmReviewScopeController(reviewScopes, reviewProperties),
@@ -295,6 +302,26 @@ class CloudAiControllerPermissionTest {
         verify(service, never()).deleteScene(anyString());
     }
 
+    @Test void passageRulesCalibrationAndReportUseTheContinuousDetectionPermission() throws Exception {
+        String rule = "/cloud-device/bindings/binding-a/line-crossing";
+        String calibration = "/cloud-device/bindings/binding-a/calibration";
+        String report = "/cloud-device/passage-report";
+        String body = "{\"revision\":2,\"lineCrossing\":null}";
+        permissions.add("vls:menu:intelligent-analysis-request");
+        mvc.perform(logged(get(report))).andExpect(status().isForbidden());
+        mvc.perform(logged(get(calibration))).andExpect(status().isForbidden());
+        mvc.perform(logged(put(rule).contentType("application/json").content(body))).andExpect(status().isForbidden());
+        verifyNoInteractions(cloudDevices, deviceEvents, passages);
+        permissions.add("vls:menu:cloud-algorithm-config");
+        when(cloudDevices.executionScope()).thenReturn("local:single");
+        mvc.perform(logged(get(report).param("day", "2026-11-25"))).andExpect(status().isOk());
+        mvc.perform(logged(get(calibration))).andExpect(status().isOk());
+        mvc.perform(logged(put(rule).contentType("application/json").content(body))).andExpect(status().isOk());
+        verify(passages).report("2026-11-25");
+        verify(deviceEvents).calibration("binding-a", "local:single");
+        verify(cloudDevices).setLine(eq("binding-a"), eq(2), eq(com.fasterxml.jackson.databind.node.NullNode.getInstance()));
+    }
+
     @Test void taskStatusCanStopRunsButCannotEditTasks() throws Exception {
         permissions.add("vls:menu:task-status");
         mvc.perform(logged(post("/cloud-ai/runs/1/stop"))).andExpect(status().isOk());
@@ -348,7 +375,7 @@ class CloudAiControllerPermissionTest {
             .andExpect(status().isOk());
         verify(catalog).categories();
         verify(algorithms).deleteAlgorithm(1L);
-        verify(algorithms).deleteLogic(anyList());
+        verify(algorithms).batchDeleteAlgorithms(Collections.singletonList(1L));
     }
 
     @Test void sharedAlgorithmReadRevocationTakesEffectWithoutGrantingMutation() throws Exception {

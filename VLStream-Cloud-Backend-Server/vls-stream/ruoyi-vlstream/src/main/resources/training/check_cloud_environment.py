@@ -60,7 +60,7 @@ def checksum(path):
     return value.hexdigest()
 
 
-def cached_weights(root):
+def cached_weights(root, verified=None):
     manifest_path = root / 'models/presets.json'
     value = json.loads(manifest_path.read_text(encoding='utf-8'))
     expected = list(PRESETS.values()) + ['torch/hub/checkpoints/deeplabv3_resnet50_coco-cd0a2569.pth']
@@ -72,6 +72,8 @@ def cached_weights(root):
             raise ValueError('缺少预下载基础权重：' + name)
         if value.get('files', {}).get(name) != checksum(path):
             raise ValueError('基础权重校验失败：' + name)
+        if verified is not None:
+            verified[name] = value['files'][name]
     return expected
 
 
@@ -164,12 +166,19 @@ def inspect_environment(work_dir, gpu_index=0):
                 result['gpuBusy'] = True
                 raise ValueError('GPU 已由其他平台任务或环境初始化占用，请等待空闲再检查')
         check('GPU 前后向运算与 Torchvision 算子', gpu)
-        if check('四类基础权重完整性', lambda: cached_weights(root)):
+        verified = {}
+        if check('四类基础权重完整性', lambda: cached_weights(root, verified)):
             def models():
                 for task, filename in PRESETS.items():
                     model = modules['ultralytics'].YOLO(str(root / 'models' / filename))
                     if model.task != task:
                         raise ValueError('基础权重任务类型不匹配：' + filename)
+                    if task == 'detect':
+                        names = model.names
+                        if isinstance(names, dict) and len(names) == 80 and names.get(0) == 'person' and names.get(2) == 'car':
+                            result['detectPreset'] = dict(filename=filename, sha256=verified[filename],
+                                                          size=(root / 'models' / filename).stat().st_size,
+                                                          labels=names)
                     del model
                 segmentation = modules['torchvision'].models.segmentation
                 model = segmentation.deeplabv3_resnet50(weights=segmentation.DeepLabV3_ResNet50_Weights.COCO_WITH_VOC_LABELS_V1)

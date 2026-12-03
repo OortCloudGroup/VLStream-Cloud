@@ -54,6 +54,16 @@ public class CloudDeviceService {
         return ready ? nodes.requireReady(nodeId) : node;
     }
 
+    public List<ObjectNode> modelChoices(Long nodeId) {
+        tenant();
+        actor();
+        ComputeNode node = usable(nodeId, false);
+        List<ObjectNode> choices = new ArrayList<>();
+        choices.add(CloudDevicePreset.choice(json, node));
+        choices.addAll(models.choices(node));
+        return choices;
+    }
+
     private ObjectNode validate(CloudAiConfiguration input) {
         input.name = "云端算法配置"; if (input.description != null && input.description.length() > 1000) throw new ServiceException("说明最多1000字");
         if (input.cameras == null || input.cameras.isEmpty() || input.cameras.size() > 20) throw new ServiceException("请选择1至20路摄像机");
@@ -77,7 +87,8 @@ public class CloudDeviceService {
         for (CloudAiConfiguration.ModelRule rule : input.models) {
             if (!Double.isFinite(rule.confidence) || rule.confidence <= 0 || rule.confidence > 1 || rule.reportInterval < 1 || rule.reportInterval > 86400)
                 throw new ServiceException("置信度须大于0且不超过1，上报间隔须为1至86400秒");
-            ObjectNode fixed = models.snapshot(rule.modelId, node);
+            ObjectNode fixed = Long.valueOf(CloudDevicePreset.MODEL_ID).equals(rule.modelId)
+                ? CloudDevicePreset.snapshot(json, node) : models.snapshot(rule.modelId, node);
             if (!algorithms.add(fixed.path("algorithmId").asText())) throw new ServiceException("同一算法只选择一个固定模型版本");
             if (rule.classes == null) rule.classes = new ArrayList<>();
             for (Integer category : rule.classes) if (category == null || !fixed.path("labels").has(String.valueOf(category))) throw new ServiceException("告警类别不属于所选模型");
@@ -129,12 +140,19 @@ public class CloudDeviceService {
         if(!conflicts.isEmpty()) return Collections.singletonMap("conflicts",conflicts);
         long node=config.path("nodeId").asLong();
         String group=ensureGroup(tenant,actor,scope,node,config);
-        Set<String> changed=new TreeSet<>(); changed.add(group);
+        Set<String> changed = new TreeSet<>();
+        if (input.config.enabled) changed.add(group);
         for(JsonNode camera:config.path("cameras")) for(JsonNode model:config.path("models")) {
-            List<Map<String,Object>> existing=jdbc.queryForList("SELECT id,group_id FROM vls_cloud_device_binding WHERE tenant_id=? AND actor_id=? AND scope=? AND camera_key=? AND algorithm_id=?",tenant,actor,scope,cameraKey(camera),model.path("algorithmId").asText());
+            List<Map<String,Object>> existing=jdbc.queryForList("SELECT id,group_id,rule_json,enabled FROM vls_cloud_device_binding WHERE tenant_id=? AND actor_id=? AND scope=? AND camera_key=? AND algorithm_id=?",tenant,actor,scope,cameraKey(camera),model.path("algorithmId").asText());
             ObjectNode rule=((ObjectNode)model).deepCopy();rule.put("sampleFps",input.config.sampleFps);rule.put("preSeconds",input.config.preSeconds);rule.put("postSeconds",input.config.postSeconds);
             if(existing.isEmpty()) jdbc.update("INSERT INTO vls_cloud_device_binding(id,tenant_id,actor_id,scope,group_id,camera_key,algorithm_id,camera_json,rule_json,enabled) VALUES(?,?,?,?,?,?,?,?,?,?)",UUID.randomUUID().toString(),tenant,actor,scope,group,cameraKey(camera),model.path("algorithmId").asText(),camera.toString(),rule.toString(),input.config.enabled);
-            else { Map<String,Object> old=existing.get(0);changed.add(String.valueOf(old.get("group_id"))); jdbc.update("UPDATE vls_cloud_device_binding SET group_id=?,camera_json=?,rule_json=?,enabled=?,revision=revision+1 WHERE id=?",group,camera.toString(),rule.toString(),input.config.enabled,old.get("id")); }
+            else {
+                Map<String,Object> old = existing.get(0);
+                retainLine(read(String.valueOf(old.get("rule_json"))), rule);
+                if (bindingEnabled(old)) changed.add(String.valueOf(old.get("group_id")));
+                jdbc.update("UPDATE vls_cloud_device_binding SET group_id=?,camera_json=?,rule_json=?,enabled=?,revision=revision+1 WHERE id=?",
+                    group,camera.toString(),rule.toString(),input.config.enabled,old.get("id"));
+            }
         }
         for(String id:changed) changed(id);
         // Enforce aggregate capacity as well as per-batch limits, before committing any change.
@@ -142,12 +160,48 @@ public class CloudDeviceService {
         jdbc.update("INSERT INTO vls_cloud_device_operation(id,tenant_id,actor_id,scope,request_hash) VALUES(?,?,?,?,?)",input.operationId,tenant,actor,scope,hash);
         return Collections.singletonMap("accepted",true);
     }
+    static void retainLine(JsonNode previous, ObjectNode next) {
+        if (!previous.hasNonNull("lineCrossing")) return;
+        JsonNode line = previous.path("lineCrossing");
+        String id = line.path("classId").asText();
+        if (!previous.path("labels").path(id).equals(next.path("labels").path(id)))
+            throw new ServiceException("新模型的通行目标类别已变化，请先关闭该摄像机的过线规则，再按新模型重新配置");
+        next.set("lineCrossing", CloudDevicePassages.validateLine(line, next.path("labels")));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void setLine(String bindingId, int revision, JsonNode line) {
+        String tenant = tenant(), actor = actor(), scope = executionScope();
+        jdbc.queryForList("SELECT tenant_id FROM vls_cloud_device_owner WHERE tenant_id=? AND actor_id=? AND scope=? FOR UPDATE",
+            tenant, actor, scope);
+        List<Map<String,Object>> rows = jdbc.queryForList("SELECT group_id,revision,rule_json,enabled FROM vls_cloud_device_binding "
+            + "WHERE id=? AND tenant_id=? AND actor_id=? AND scope=? FOR UPDATE", bindingId, tenant, actor, scope);
+        if (rows.isEmpty()) throw new ServiceException("配置不存在或无权操作", 403);
+        Map<String,Object> binding = rows.get(0);
+        if (((Number)binding.get("revision")).intValue() != revision) throw new ServiceException("配置已变更，请刷新后操作", 409);
+        ObjectNode rule = (ObjectNode)read(String.valueOf(binding.get("rule_json")));
+        if (line.isNull()) {
+            if (rule.remove("lineCrossing") == null) return;
+        } else {
+            ObjectNode validated = CloudDevicePassages.validateLine(line, rule.path("labels"));
+            if (validated.equals(rule.get("lineCrossing"))) return;
+            rule.set("lineCrossing", validated);
+        }
+        jdbc.update("UPDATE vls_cloud_device_binding SET rule_json=?,revision=revision+1 WHERE id=?", rule.toString(), bindingId);
+        if (bindingEnabled(binding))
+            changed(String.valueOf(binding.get("group_id")));
+    }
+
+    private static boolean bindingEnabled(Map<String, Object> binding) {
+        return Boolean.TRUE.equals(binding.get("enabled")) || "1".equals(String.valueOf(binding.get("enabled")));
+    }
+
     private String ensureGroup(String tenant,String actor,String scope,long node,ObjectNode config) {
         List<String> ids=jdbc.queryForList("SELECT id FROM vls_cloud_device_group WHERE tenant_id=? AND actor_id=? AND scope=? AND node_id=?",String.class,tenant,actor,scope,node);
         String id=ids.isEmpty()?UUID.randomUUID().toString():ids.get(0);
         ObjectNode resource=config.deepCopy();resource.remove(Arrays.asList("cameras","models"));
         if(ids.isEmpty()) jdbc.update("INSERT INTO vls_cloud_device_group(id,tenant_id,actor_id,scope,node_id,resource_json) VALUES(?,?,?,?,?,?)",id,tenant,actor,scope,node,resource.toString());
-        else jdbc.update("UPDATE vls_cloud_device_group SET resource_json=? WHERE id=?",resource.toString(),id);
+        else if (config.path("enabled").asBoolean()) jdbc.update("UPDATE vls_cloud_device_group SET resource_json=? WHERE id=?",resource.toString(),id);
         return id;
     }
     private void changed(String group) {
@@ -171,7 +225,7 @@ public class CloudDeviceService {
         for(Map<String,Object> row:rows) {
             row.put("camera",read(String.valueOf(row.remove("camera_json"))));ObjectNode rule=(ObjectNode)read(String.valueOf(row.remove("rule_json")));rule.remove(Arrays.asList("path","sha256","size"));row.put("rule",rule);
             row.put("nodeName",read(String.valueOf(row.remove("resource_json"))).path("nodeName").asText());
-            boolean enabled = Boolean.TRUE.equals(row.get("enabled")) || "1".equals(String.valueOf(row.get("enabled")));
+            boolean enabled = bindingEnabled(row);
             row.put("enabled",enabled);
             JsonNode running = row.get("snapshot_json") == null ? json.createObjectNode() : read(String.valueOf(row.get("snapshot_json")));
             boolean active = row.get("state") != null && !TERMINAL.contains(String.valueOf(row.get("state")));

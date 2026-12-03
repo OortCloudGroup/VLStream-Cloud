@@ -35,6 +35,7 @@ public class CloudDeviceWorker {
     private final CloudDeviceService service;
     private final CloudAiSources sources;
     private final CloudDeviceEvents events;
+    private final CloudDevicePassages passages;
     private final CloudAiEvidenceStore evidence;
     private final ModelArtifactObjectStore models;
     private final ComputeNodeService nodes;
@@ -129,12 +130,17 @@ public class CloudDeviceWorker {
                     String checksum=connection.execute("if test -f "+quote(root+"/sources.json")+"; then sha256sum -- "+quote(root+"/sources.json")+"; fi",15);
                     if(!checksum.startsWith(ModelArtifactObjectStore.hash(content)+" "))putAtomic(connection,root+"/sources.json",content);
                 }
+                state = archivePassages(connection, python, root, run, snapshot, state);
                 archive(connection, python, root, run, snapshot, state);
                 String status = state.path("state").asText("UNKNOWN");
                 JsonNode detail = state.path("detail");
                 jdbc.update("UPDATE vls_cloud_device_run SET detail_json=?,started_at=COALESCE(started_at,?),heartbeat_at=? WHERE id=? AND lease_owner=?",
                     detail.toString(), nullableLong(detail,"startedAt"), nullableLong(detail,"heartbeatAt"), id, worker);
                 if (CloudAiService.TERMINAL.contains(status) && state.path("exited").asBoolean()) {
+                    if (state.path("passages").size() + state.path("passageCoverage").size() > 0) {
+                        jdbc.update("UPDATE vls_cloud_device_run SET state='STOPPING',message='正在归档剩余通行记录' WHERE id=? AND lease_owner=?", id, worker);
+                        return;
+                    }
                     for(JsonNode camera:snapshot.path("cameras"))sources.release(camera.path("grantId").asText(),String.valueOf(run.get("tenant_id")),String.valueOf(run.get("actor_id")),id);
                     if (shared) release(connection, python, root, state);
                     terminal(id, status, state.path("message").asText("执行已结束"), state.path("endedAt").asLong(System.currentTimeMillis()), deploymentNodeId);
@@ -176,14 +182,27 @@ public class CloudDeviceWorker {
     }
     private void prepare(ComputeSsh.Connection connection, ComputeNode node, String python, String root, Map<String,Object> run, ObjectNode snapshot) throws IOException {
         connection.execute(python + " -c " + quote("import aiortc,aiohttp,av,cv2,torch,ultralytics; assert aiortc.__version__=='1.14.0'; assert ultralytics.__version__=='8.3.240'"),30);
+        for (JsonNode rule : snapshot.path("rules")) {
+            if (rule.hasNonNull("lineCrossing")) {
+                connection.execute(python + " -c " + quote("import sqlite3; from scipy.optimize import linear_sum_assignment"), 30);
+                break;
+            }
+        }
         connection.mkdir(root + "/models");
         connection.execute("chmod 700 -- " + quote(root) + " " + quote(root+"/models"),20);
-        for (String script : Arrays.asList("cloud_ai_runner.py","cloud_ai_media.py","camera_rtc_receiver.py","camera_rtc_tls.py","gpu_shared_queue.py")) {
+        for (String script : Arrays.asList("cloud_ai_runner.py","cloud_ai_media.py","line_crossing.py","stage_detect_preset.py","camera_rtc_receiver.py","camera_rtc_tls.py","gpu_shared_queue.py")) {
             String resource = ("gpu_shared_queue.py".equals(script) ? "training/" : "cloud_ai_runner.py".equals(script) ? "clouddevice/" : "cloudai/") + script;
             try (InputStream input = new ClassPathResource(resource).getInputStream()) { putAtomic(connection, root+"/"+script, StreamUtils.copyToString(input,StandardCharsets.UTF_8)); }
         }
         for (JsonNode model : snapshot.path("models")) {
             if (!model.path("modelId").asText().matches("[0-9]{1,20}")) throw new IOException("INVALID_MODEL_ID");
+            if (Long.toString(CloudDevicePreset.MODEL_ID).equals(model.path("modelId").asText())) {
+                if (!CloudDevicePreset.ALGORITHM_ID.equals(model.path("algorithmId").asText())
+                        || !CloudDevicePreset.validArtifact(model)) throw new IOException("INVALID_DETECT_PRESET");
+                connection.execute(python + " " + quote(root + "/stage_detect_preset.py") + " " + quote(node.getWorkDir())
+                    + " " + quote(root) + " " + quote(model.path("sha256").asText()) + " " + model.path("size").asLong(), 90);
+                continue;
+            }
             ModelArtifactObjectStore.StoredArtifact artifact = models.find(model.path("path").asText());
             if (artifact == null || !model.path("sha256").asText().equals(artifact.getSha256()) || model.path("size").asLong() != artifact.getFileSize()) throw new IOException("MODEL_ARCHIVE_CHANGED");
             Path temporary = Files.createTempFile("cloud-ai-model-", ".pt");
@@ -206,6 +225,17 @@ public class CloudDeviceWorker {
         config.put("dispatchedAt",System.currentTimeMillis());
         putAtomic(connection,root+"/job.json",config.toString());
     }
+    private JsonNode archivePassages(ComputeSsh.Connection connection, String python, String root,
+                                     Map<String,Object> run, JsonNode snapshot, JsonNode state) throws IOException {
+        // Each acknowledgement follows a committed transaction. Leave large backlogs for the next scan.
+        for (int batch = 0; batch < 4; batch++) {
+            long sequence = passages.ingest(run, snapshot, state);
+            if (sequence == 0) break;
+            state = command(connection, python, root, "ack-passages", Long.toString(sequence));
+        }
+        return state;
+    }
+
     private void archive(ComputeSsh.Connection connection, String python, String root, Map<String,Object> run, JsonNode snapshot, JsonNode state) throws IOException {
         for (JsonNode entry : state.path("manifest").path("events")) {
             String id = entry.path("id").asText(); if (!id.matches("[a-f0-9-]{36}")) throw new IOException("INVALID_EVENT_ID");
