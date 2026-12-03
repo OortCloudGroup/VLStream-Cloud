@@ -81,4 +81,13 @@ class AlgorithmCatalogServiceTest {
         row.setIsDeleted(0);
         return row;
     }
+
+    @Test
+    void assistantRenameAndDeleteRejectTargetsRenamedAfterSelection() {
+        when(repositories.selectList(any())).thenReturn(Collections.singletonList(category(5L, 0L, "new owner label")));
+        assertThrows(ServiceException.class, () -> service().saveCategory(category(5L, 0L, "replacement"), "old label"));
+        assertThrows(ServiceException.class, () -> service().deleteCategories(Collections.singletonList(5L), "old label"));
+        org.mockito.Mockito.verify(repositories, org.mockito.Mockito.never()).deleteBatchIds(any());
+        org.mockito.Mockito.verify(repositories, org.mockito.Mockito.never()).updateById(any());
+    }
 }

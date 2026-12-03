@@ -55,8 +55,16 @@ public class AlgorithmCatalogService {
 
     @Transactional(rollbackFor = Exception.class)
     public AlgorithmRepository saveCategory(AlgorithmRepository input) {
+        return saveCategory(input, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public AlgorithmRepository saveCategory(AlgorithmRepository input, String expectedName) {
         List<AlgorithmRepository> rows = lockCategories();
         AlgorithmRepository existing = input.getId() == null ? null : requireCategory(rows, input.getId());
+        if (expectedName != null && (existing == null || !expectedName.equals(existing.getName()))) {
+            throw new ServiceException("分类名称已变更，请重新选择", 409);
+        }
         if (shared != null && existing != null) shared.checkCatalogWritable(existing);
         Long parentId = input.getParentId() == null ? (existing == null ? 0L : existing.getParentId()) : input.getParentId();
         if (parentId == null) parentId = 0L;
@@ -102,11 +110,18 @@ public class AlgorithmCatalogService {
 
     @Transactional(rollbackFor = Exception.class)
     public boolean deleteCategories(List<Long> ids) {
+        return deleteCategories(ids, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public boolean deleteCategories(List<Long> ids, String expectedName) {
         if (ids == null || ids.isEmpty()) throw new ServiceException("请选择要删除的分类");
         List<AlgorithmRepository> rows = lockCategories();
         Set<Long> selected = new HashSet<>(ids);
         for (Long id : selected) {
             AlgorithmRepository row = requireCategory(rows, id);
+            if (expectedName != null && !expectedName.equals(row.getName())) throw new ServiceException("分类名称已变更，请重新确认", 409);
+            if (shared != null) shared.checkCatalogWritable(row);
             if (row.getRepositoryType() == AlgorithmRepositoryTypeEnum.basic) throw new ServiceException("系统预置分类不能删除");
             if (rows.stream().anyMatch(child -> Objects.equals(child.getParentId(), id))) throw new ServiceException("分类拥有下级，请先删除下级分类");
         }

@@ -223,6 +223,13 @@ export function getAlgorithmById(id) {
   })
 }
 
+export function generateAlgorithmDraft(data, signal) {
+  return request({
+    url: '/vlsAlgorithm/form/generate', method: 'post', data,
+    signal, timeout: 180000, silentError: true
+  })
+}
+
 /**
  * algorithm
  * @param {Object} data algorithmdata

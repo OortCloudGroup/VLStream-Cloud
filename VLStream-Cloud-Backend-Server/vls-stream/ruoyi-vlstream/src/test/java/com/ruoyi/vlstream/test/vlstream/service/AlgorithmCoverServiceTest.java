@@ -202,7 +202,7 @@ class AlgorithmCoverServiceTest {
         });
         when(service.updateById(any())).thenReturn(true);
         MockMvc mvc = MockMvcBuilders.standaloneSetup(new VlsAlgorithmFormController(
-            new AlgorithmFormService(service, covers, reviews))).build();
+            new AlgorithmFormService(service, covers, reviews), mock(AlgorithmDraftService.class))).build();
         mvc.perform(multipart("/vlsAlgorithm/form")
             .file(jsonPart("algorithm", "{\"id\":9,\"tenantId\":\"other\",\"name\":\"sample\",\"ptModelFilePath\":\"/old.pt\"}"))
             .file(jsonPart("review", "{\"enabled\":true,\"providerId\":11}"))

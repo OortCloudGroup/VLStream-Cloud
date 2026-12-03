@@ -276,7 +276,7 @@
         :close-on-click-modal="false"
         @close="handleAlgorithmImageClose" destroy-on-close
     >
-      <el-form :model="algorithmEditForm" :rules="algorithmEditFormRules" ref="algorithmEditFormRef" label-width="auto" class="add-form algorithm-form" :disabled="submitting">
+      <el-form :model="algorithmEditForm" :rules="algorithmEditFormRules" ref="algorithmEditFormRef" label-width="auto" class="add-form algorithm-form" :disabled="submitting || !!draftGeneration">
         <el-form-item v-if="editingAlgorithm" :label="$tp('所属算法库')" prop="repositoryId" label-width="100px" required>
           <el-tree-select v-model="algorithmEditForm.repositoryId" :data="repositoryChoices"
             node-key="id" :props="{ label: 'name', children: 'children', disabled: 'disabled' }"
@@ -297,6 +297,7 @@
               style="width: 100%">
             <el-option :label="$tp('目标检测算法')" value="detect" />
             <el-option :label="$tp('实例分割算法')" value="segment" />
+            <el-option :label="$tp('语义分割算法')" value="semanticSeg" />
             <el-option :label="$tp('图像分类算法')" value="classify" />
             <el-option :label="$tp('关键点检测算法')" value="pose" />
             <el-option :label="$tp('旋转目标检测算法')" value="obb" />
@@ -328,7 +329,7 @@
                 accept="image/jpeg,image/png,image/webp"
                 :show-file-list="false"
                 :multiple="false"
-                :disabled="imageUploading || submitting"
+                :disabled="imageUploading || submitting || !!draftGeneration"
                 :before-upload="beforeAlgorithmImageUpload"
             >
               <div class="algorithm-image-preview">
@@ -341,14 +342,21 @@
                 </div>
               </div>
             </el-upload>
-            <el-button
-                v-if="algorithmEditForm.imageUrl || pendingCover"
-                type="danger"
-                link
-                size="small"
-                :disabled="imageUploading || submitting"
-                @click="clearAlgorithmImage"
-            > {{ $tp('清除图片') }} </el-button>
+            <div v-if="!editingAlgorithm || algorithmEditForm.imageUrl" class="algorithm-image-actions">
+              <el-button
+                  v-if="!editingAlgorithm"
+                  class="algorithm-generate-button" type="primary" :icon="MagicStick"
+                  :loading="!!draftGeneration" :disabled="imageUploading || submitting"
+                  :title="$tp('使用 OortCloud 根据算法名称和类型生成场景插画和描述')"
+                  @click="generateAlgorithmForm"
+              >{{ $tp(draftGeneration ? 'OortCloud 生成中…' : '一键生成') }}</el-button>
+              <el-button
+                  v-if="algorithmEditForm.imageUrl || pendingCover"
+                  type="danger" link size="small"
+                  :disabled="imageUploading || submitting || !!draftGeneration"
+                  @click="clearAlgorithmImage"
+              >{{ $tp('清除图片') }}</el-button>
+            </div>
             <span class="algorithm-image-tip">{{ $tp('支持 JPG、PNG、WEBP，大小不超过 5MB') }}</span>
           </div>
         </el-form-item>
@@ -400,7 +408,7 @@
       <template #footer>
         <div class="dialog-footer">
           <el-button :disabled="submitting" @click="handleAlgorithmEditCancel" class="common_btn">{{ $tp('取消') }}</el-button>
-          <el-button type="primary" @click="editingAlgorithm ? handleAlgorithmEditConfirm() : handleAlgorithmAddConfirm()" :disabled="imageUploading" :loading="submitting" class="common_btn"> {{ editingAlgorithm ? $tp('更新') : $tp('添加') }} </el-button>
+          <el-button type="primary" @click="editingAlgorithm ? handleAlgorithmEditConfirm() : handleAlgorithmAddConfirm()" :disabled="imageUploading || !!draftGeneration" :loading="submitting" class="common_btn"> {{ editingAlgorithm ? $tp('更新') : $tp('添加') }} </el-button>
         </div>
       </template>
     </el-dialog>
@@ -493,12 +501,12 @@
 </template>
 
 <script setup>
-import { translatePhrase as uiText } from '@/i18n'
+import { currentLocale, translatePhrase as uiText } from '@/i18n'
 
-import {computed, onBeforeUnmount, ref} from 'vue'
+import {computed, onBeforeUnmount, ref, shallowRef} from 'vue'
 import { useRouter } from 'vue-router'
 import {ElMessage, ElMessageBox} from 'element-plus'
-import {DataAnalysis, Delete, Download, Edit, MoreFilled, Plus, Upload} from '@element-plus/icons-vue'
+import {DataAnalysis, Delete, Download, Edit, MagicStick, MoreFilled, Plus, Upload} from '@element-plus/icons-vue'
 import { clacPXToVW } from '@/utils/index'
 import DeviceClassificationLayout from '@/components/DeviceClassificationLayout/index.vue'
 import AlgorithmCatalogView from './components/AlgorithmCatalogView.vue'
@@ -514,6 +522,7 @@ import {
   deleteAlgorithm,
   deleteAlgorithmRepository,
   evaluateAlgorithm as apiEvaluateAlgorithm,
+  generateAlgorithmDraft,
   getAlgorithmPage,
   getAlgorithmCatalogCategories,
   getAlgorithmRepositoryPage,
@@ -576,6 +585,7 @@ const typeOptions = ref([
   { label: '全部', value: 'all' },
   { label: '目标检测算法', value: 'detect' },
   { label: '实例分割算法', value: 'segment' },
+  { label: '语义分割算法', value: 'semanticSeg' },
   { label: '图像分类算法', value: 'classify' },
   { label: '关键点检测算法', value: 'pose' },
   { label: '旋转目标检测算法', value: 'obb' }
@@ -613,6 +623,7 @@ const newAlgorithmForm = (repositoryId = null) => ({
 })
 const algorithmEditForm = ref(newAlgorithmForm())
 const pendingCover = ref(null)
+const draftGeneration = shallowRef(null)
 const reviewLoading = ref(false)
 const llmProviders = ref([])
 const llmAuthorized = computed(() => Boolean(builtInLlmProvider.value?.authorized))
@@ -1052,10 +1063,12 @@ const evaluateAlgorithm = async (algorithm) => {
   }
 }
 
+const coverMimeTypes = ['image/jpeg', 'image/png', 'image/webp']
+const coverSizeLimit = 5 * 1024 * 1024
+
 const beforeAlgorithmImageUpload = (file) => {
-  const acceptedTypes = ['image/jpeg', 'image/png', 'image/webp']
-  const isImage = acceptedTypes.includes(file.type)
-  const isWithinLimit = file.size / 1024 / 1024 <= 5
+  const isImage = coverMimeTypes.includes(file.type)
+  const isWithinLimit = file.size <= coverSizeLimit
 
   if (!isImage) {
     ElMessage.error(uiText('图片格式仅支持 JPG、PNG 或 WEBP'))
@@ -1074,9 +1087,7 @@ const uploadAlgorithmImage = async ({ file }) => {
   const version = imageUploadVersion
   try {
     if (!editingAlgorithm.value) {
-      clearAlgorithmImage()
-      pendingCover.value = file
-      algorithmImagePreview.value = URL.createObjectURL(file)
+      setPendingCover(file)
       return
     }
     const response = await uploadAlgorithmCover(editingAlgorithm.value.id, file)
@@ -1101,7 +1112,55 @@ const clearAlgorithmImage = () => {
   algorithmImagePreview.value = ''
 }
 
+const setPendingCover = (file) => {
+  const preview = URL.createObjectURL(file)
+  clearAlgorithmImage()
+  pendingCover.value = file
+  algorithmImagePreview.value = preview
+}
+
+const generateAlgorithmForm = async () => {
+  if (draftGeneration.value || imageUploading.value || submitting.value || editingAlgorithm.value) return
+  const controller = new AbortController()
+  draftGeneration.value = controller
+  try {
+    await algorithmEditFormRef.value.validateField(['name', 'category'])
+    if (controller.signal.aborted) return
+    const { name, category, description } = algorithmEditForm.value
+    if (!name.trim()) {
+      ElMessage.warning(uiText('请输入算法名称'))
+      return
+    }
+    if (description.trim() || pendingCover.value) {
+      await ElMessageBox.confirm(uiText('生成成功后将替换表单中已有的图片和描述。'), uiText('确认生成'), {
+        confirmButtonText: uiText('继续生成'), cancelButtonText: uiText('取消'), type: 'warning'
+      })
+    }
+    if (controller.signal.aborted) return
+    const response = await generateAlgorithmDraft({
+      name: name.trim(), category, description: description.trim(), language: currentLocale.value
+    }, controller.signal)
+    if (controller.signal.aborted) return
+    const { description: draft, imageBase64, imageMimeType } = response?.data || {}
+    if (typeof draft !== 'string' || !draft.trim() || !coverMimeTypes.includes(imageMimeType)
+        || typeof imageBase64 !== 'string' || !imageBase64 || imageBase64.length > 4 * Math.ceil(coverSizeLimit / 3)) {
+      throw new Error(uiText('生成结果缺少有效的图片或描述，请重试'))
+    }
+    const bytes = Uint8Array.from(atob(imageBase64), character => character.charCodeAt(0))
+    if (!bytes.length || bytes.length > coverSizeLimit) throw new Error(uiText('生成结果缺少有效的图片或描述，请重试'))
+    setPendingCover(new File([bytes], 'cover.' + imageMimeType.split('/')[1], { type: imageMimeType }))
+    algorithmEditForm.value.description = draft.trim()
+  } catch (error) {
+    // Validation and confirmation cancellation already have feedback in the form.
+    if (!controller.signal.aborted && error?.message) ElMessage.error(uiText(error.response?.data?.msg || error.message))
+  } finally {
+    if (draftGeneration.value === controller) draftGeneration.value = null
+  }
+}
+
 const handleAlgorithmImageClose = () => {
+  draftGeneration.value?.abort()
+  draftGeneration.value = null
   clearAlgorithmImage()
   imageUploadVersion++
   imageUploading.value = false
@@ -1450,7 +1509,7 @@ const handleAddCancel = () => {
 
 // algorithm dialogProcess method
 const handleAlgorithmAddConfirm = async () => {
-  if (imageUploading.value || submitting.value) return
+  if (imageUploading.value || submitting.value || draftGeneration.value) return
   submitting.value = true
   try {
     await algorithmEditFormRef.value.validate()
@@ -1730,6 +1789,32 @@ const handleAlgorithmEditCancel = () => {
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
+}
+
+.algorithm-image-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.algorithm-image-actions .el-button + .el-button {
+  margin-left: 0;
+}
+
+.algorithm-image-actions .el-button.algorithm-generate-button {
+  min-height: 32px;
+  padding: 0 14px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff;
+  background: #214dcc;
+  border-color: #214dcc;
+}
+
+.algorithm-image-actions .algorithm-generate-button :deep(span),
+.algorithm-image-actions .algorithm-generate-button :deep(.el-icon) {
+  color: #fff;
 }
 
 .algorithm-image-uploader :deep(.el-upload) {

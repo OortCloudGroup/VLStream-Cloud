@@ -77,7 +77,7 @@ for (const isSystem of ['YES', 'NO']) {
   const review = { enabled: true, providerId: '42' }
   const calls = []
   const context = {
-   imageUploading: {value:false}, submitting: {value:false}, algorithmEditFormRef: {value:{validate:async () => {}}},
+   imageUploading: {value:false}, submitting: {value:false}, draftGeneration: {value:null}, algorithmEditFormRef: {value:{validate:async () => {}}},
    algorithmEditForm: {value:{name:'fire', repositoryId:'100', isSystem, ptModelFilePath:'/models/base.pt', onnxModelFilePath:'/models/base.onnx'}},
    pendingCover: {value:pendingCover}, llmReviewForm: {value:review}, showAlgorithmEditDialog: {value:true},
    createAlgorithm: async (...args) => { calls.push(args); return {code:200} },

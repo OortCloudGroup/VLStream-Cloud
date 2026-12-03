@@ -189,7 +189,44 @@ public class OpenAiVisionClient {
 		if (buffered != null) delta.accept(buffered);
 	}
 
+	String generateAlgorithmDraft(LlmProvider provider, String instructions, String input) {
+		if (StringUtils.isBlank(provider.getModelName())) throw new ServiceException("请先在大模型管理中选择模型");
+		JSONArray messages = new JSONArray();
+		messages.add(new JSONObject().set("role", "system").set("content", instructions));
+		messages.add(new JSONObject().set("role", "user").set("content", input));
+		JSONObject body = new JSONObject().set("model", provider.getModelName()).set("messages", messages)
+			.set("stream", false).set("max_tokens", 8192);
+		if (StringUtils.equalsAnyIgnoreCase(provider.getModelName(), "glm-5.3", "glm-5.3-flash", "glm-5.3-flashx")) {
+			body.set("reasoning_effort", "low");
+		}
+		return complete(provider, body.toString(), "算法草稿生成", null);
+	}
+
 	private String complete(LlmProvider provider, String payload, String operation, Consumer<String> delta) {
+		return complete(provider, payload, operation, delta, false);
+	}
+
+	/** Only tool call arguments are consumed. Model-authored answers never become business facts. */
+	String planBusinessQuery(LlmProvider provider, String instructions, String input, String functionSchema) {
+		return planBusinessQuery(provider, instructions, input, functionSchema, false, false);
+	}
+
+	String planBusinessQuery(LlmProvider provider, String instructions, String input, String functionSchema,
+			boolean extendedPlanning, boolean highEffort) {
+		if (StringUtils.isBlank(provider.getModelName())) throw new ServiceException("请先在大模型管理中选择模型");
+		JSONArray messages = new JSONArray();
+		messages.add(new JSONObject().set("role", "system").set("content", instructions));
+		messages.add(new JSONObject().set("role", "user").set("content", input));
+		JSONObject body = new JSONObject().set("model", provider.getModelName()).set("messages", messages)
+			.set("stream", false).set("max_tokens", extendedPlanning ? 8192 : 2048);
+		if (extendedPlanning && highEffort) body.set("reasoning_effort", "high");
+		JSONArray tools = new JSONArray();
+		tools.add(JSONUtil.parseObj(functionSchema));
+		body.set("tools", tools);
+		return complete(provider, body.toString(), "业务问答", null, true);
+	}
+
+	private String complete(LlmProvider provider, String payload, String operation, Consumer<String> delta, boolean toolPlan) {
 		HttpURLConnection connection = null;
 		int timeoutMillis = Math.max(5, Math.min(defaultInt(provider.getTimeoutSeconds(), 120), 600)) * 1000;
 		try {
@@ -230,6 +267,14 @@ public class OpenAiVisionClient {
 				checkSceneFinishReason(finishReason);
 			} else if ("length".equals(finishReason) || "content_filter".equals(finishReason)) {
 				throw new ServiceException(operation + "模型输出被截断或过滤");
+			}
+			if (toolPlan) {
+				JSONObject message = choice.getJSONObject("message");
+				if (message == null) throw new ServiceException("业务问答模型响应缺少消息");
+				Object calls = message.get("tool_calls");
+				if (calls == null && "stop".equals(finishReason)) return "[]";
+				if (!(calls instanceof JSONArray)) throw new ServiceException("业务问答模型未返回有效工具调用");
+				return calls.toString();
 			}
 			Object content = choice.getByPath("message.content");
 			if (!(content instanceof String) || StringUtils.isBlank((String) content)
