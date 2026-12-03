@@ -9,9 +9,6 @@ import com.ruoyi.vlstream.test.vlstream.compute.billing.ComputeFundingIntentServ
 import com.ruoyi.vlstream.test.vlstream.compute.billing.ComputeFundingRecoveryService;
 import com.ruoyi.vlstream.test.vlstream.compute.billing.ComputeRefundIntentService;
 import com.ruoyi.vlstream.test.vlstream.compute.billing.ExternalBillingGateway;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -26,9 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
-import org.springframework.core.io.FileSystemResource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.test.util.ReflectionTestUtils;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -53,12 +48,6 @@ class TrialPaidRunIsolationTest {
         f.properties.getTrial().setExpiresAt(Instant.now().plusSeconds(3600).toString());
         // Explicit synthetic conversion, deliberately different from the historical DEV value.
         ((ObjectNode)f.config.path("quota_per_currency_unit")).put("numerator","1000");
-        Path root=Paths.get(System.getProperty("user.dir")).toAbsolutePath();
-        while(root!=null&&!Files.exists(root.resolve("ruoyi-admin/src/main/resources/db/migration/V1_2_0_054__compute_corrective_refund_intents.sql")))root=root.getParent();
-        assertNotNull(root);
-        try(java.sql.Connection connection=f.jdbc.getDataSource().getConnection()) {
-            ScriptUtils.executeSqlScript(connection,new FileSystemResource(root.resolve("ruoyi-admin/src/main/resources/db/migration/V1_2_0_054__compute_corrective_refund_intents.sql").toFile()));
-        }
         gateway=mock(ExternalBillingGateway.class,invocation->{
             if("config".equals(invocation.getMethod().getName()))return f.config;
             return invocation.getMethod().invoke(f.wallet,invocation.getArguments());

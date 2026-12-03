@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ruoyi.common.helper.TenantContextHolder;
 import com.ruoyi.vlstream.test.vlstream.compute.billing.*;
 import com.ruoyi.vlstream.test.vlstream.service.ModelArtifactObjectStore;
-import java.nio.file.Paths;
 import java.util.Map;
 import java.util.Arrays;
 import java.util.List;
@@ -27,10 +26,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
-import org.springframework.core.io.FileSystemResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 import static org.junit.jupiter.api.Assertions.*;
@@ -60,9 +57,6 @@ class ComputeOriginalReleaseTest {
         assertEquals("actor-test",trustedOwner.getVlsUserId());assertEquals("tenant-test",trustedOwner.getVlsTenantId());
         assertEquals("platform-test",trustedOwner.getPlatformUserId());assertEquals("13",f.payer.userId);
         manager=new DataSourceTransactionManager(f.jdbc.getDataSource());beans=new DefaultListableBeanFactory();
-        try(java.sql.Connection c=f.jdbc.getDataSource().getConnection()) {
-            ScriptUtils.executeSqlScript(c,new FileSystemResource(Paths.get("../ruoyi-admin/src/main/resources/db/migration/V1_2_0_054__compute_corrective_refund_intents.sql")));
-        }
         run=fixture.accepted();fixture.queued(run);
         Map<String,Object> row=f.jdbc.queryForMap("SELECT * FROM vls_compute_paid_run WHERE run_id=?",run);
         usage=String.valueOf(row.get("usage_id"));parent=String.valueOf(row.get("hold_intent_id"));amount=String.valueOf(row.get("reserve_quota"));
