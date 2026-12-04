@@ -21,6 +21,7 @@ public class AssistantTurnPlanner {
     @Data public static class Input {
         private String question, previous, pendingField, previousDatasetName, activeSceneMode, orderHistoryCandidate;
         private List<String> examples;
+        private List<String> workflowTools = Collections.emptyList();
         private int previousSharedApplicationCount;
         private boolean previousDatasetVersions, previousPrediction, previousEventList, previousDeviceList, previousReviewList;
     }
@@ -36,7 +37,8 @@ public class AssistantTurnPlanner {
             || input.activeSceneMode != null && !("bim".equals(input.activeSceneMode) || "topology".equals(input.activeSceneMode))
             || input.previousDatasetName != null && !input.previousDatasetName.matches("[\\p{L}\\p{N} _.-]{1,100}")
             || input.previous != null && input.previous.length()>500 || input.examples == null || input.examples.size()>12
-            || input.examples.stream().anyMatch(v -> v==null || v.length()>100)) throw new ServiceException("助手问题无效",400);
+            || input.examples.stream().anyMatch(v -> v==null || v.length()>100)
+            || input.workflowTools==null || input.workflowTools.size()>64 || input.workflowTools.stream().anyMatch(v -> v==null || v.isEmpty() || v.length()>100)) throw new ServiceException("助手问题无效",400);
         boolean datasetName = "dataset_name".equals(input.pendingField);
         boolean collectingName = datasetName || "category_name".equals(input.pendingField);
         String instructions = collectingName ? "你刚问用户新算法分类的名称。如果这句话是在给分类命名，调用 interpret_category_name，name 填用户给出的准确名称。例如用户回复“夜班验收”，则 name 为“夜班验收”。不是名称时 name 留空。用户转而询问助手能做什么、怎样使用时，name 留空，用 message 根据 examples 直接回答。选两三个具体例子，分一两句直接回答，不列编号长清单，不承诺写权限；没有例子时说明尚未取得可见功能。其他情况不要填 message。不执行任何业务，不编造名称。" :
@@ -109,7 +111,23 @@ public class AssistantTurnPlanner {
             schema=schema.replace("\"query\"", "\"query\",\"order_transfer_history\"");
             instructions+="对于 orderHistoryCandidate 对应的个人工单，询问转办历史、转给谁、谁接手或是否办结时选择 order_transfer_history，从原工单和流程记录查证。要求现在转办、修改或办结时选 workflow。";
         }
+        if (!collectingName) {
+            schema = schema.replace("\"workflow\"", "\"workflow\",\"preview_any_camera\",\"clarify_scene_request\"");
+            instructions += "要求看任意一路实时画面并让助手选摄像机时，选 preview_any_camera。指定设备、回放录像、询问能否播放、否定或附带其他操作时不要选它。"
+                + "申请或创建场景但用途不明时选 clarify_scene_request，先区分巡检场景、可视化视图和已有场景权限。明确用途时走对应流程。";
+        }
         String raw;
+        if (!collectingName && !input.workflowTools.isEmpty()) {
+            com.fasterxml.jackson.databind.node.ObjectNode tool;
+            try { tool=(com.fasterxml.jackson.databind.node.ObjectNode)VlsAssistantQuery.JSON.readTree(schema); }
+            catch(IOException invalid){throw new IllegalStateException(invalid);}
+            com.fasterxml.jackson.databind.node.ObjectNode props=(com.fasterxml.jackson.databind.node.ObjectNode)tool.path("function").path("parameters").path("properties");
+            ((com.fasterxml.jackson.databind.node.ArrayNode)props.path("kind").path("enum")).add("select_workflow");
+            props.putObject("workflowTool").put("type","string").set("enum",VlsAssistantQuery.JSON.valueToTree(input.workflowTools));
+            props.putObject("targetName").put("type","string").put("description","用户在本轮明确说出的唯一对象名称，逐字摘录；没有则省略。不填序号、代词或推测的对象。");
+            schema=tool.toString();
+            instructions+="workflowTools 是当前账号可进入的办理工具。根据完整语义、指代和上下文选工具，不要求用户使用工具名。目标单一且明确时优先 select_workflow，workflowTool 必须从目录中选。只查询数字走 query，只问做法或明确否定不办理。场景等有多种合理用途时用 reply 问一个能区分用途的问题。条件或多个步骤不能被单个工具完整表达时，先澄清，不省略条件。已有流程的参数、确认、取消走 workflow 原流程。";
+        }
         if (collectingName) raw = model.planBusinessQuery(providers.requireAuthorized(),instructions,payload,schema,true,false);
         else {
             try { raw = model.planBusinessQuery(providers.requireAuthorized(),instructions,payload,schema); }
@@ -177,8 +195,16 @@ public class AssistantTurnPlanner {
                                 return Collections.singletonMap("checkReviewEvent",id);
                             throw new ServiceException("请提供要检查的事件编号，本轮未提交复核。",422);
                         }
+                        if (!collectingName && ("preview_any_camera".equals(kind) || "clarify_scene_request".equals(kind)))
+                            return Collections.singletonMap("kind",kind);
                         if ("order_transfer_history".equals(kind) && !collectingName && input.orderHistoryCandidate!=null)
                             return Collections.singletonMap("kind",kind);
+                        if ("select_workflow".equals(kind) && !collectingName && input.workflowTools.contains(args.path("workflowTool").asText(""))) {
+                            Map<String,String> result=new java.util.HashMap<>(); result.put("workflowTool",args.path("workflowTool").asText());
+                            String target=args.path("targetName").asText("").trim();
+                            if (!target.isEmpty() && target.length()<=80 && input.question.contains(target)) result.put("targetName",target);
+                            return result;
+                        }
                         if ("edit_visible_scene".equals(kind) && input.activeSceneMode != null && !collectingName)
                             return Collections.singletonMap("kind",kind);
                         if ("device_next_page".equals(kind) && input.previousDeviceList) return Collections.singletonMap("kind",kind);
@@ -228,7 +254,11 @@ public class AssistantTurnPlanner {
                                 return Collections.singletonMap("categoryName",name);
                         }
                         if ("reply".equals(kind) && !message.isEmpty() && message.length()<=1500) return Collections.singletonMap("answer",readableReply(message));
-                        if ("query".equals(kind) || "workflow".equals(kind)) return Collections.singletonMap("kind",kind);
+                        if ("query".equals(kind) || "workflow".equals(kind)) {
+                            if (input.workflowTools.isEmpty()) return Collections.singletonMap("kind",kind);
+                            Map<String,String> result=new java.util.HashMap<>();
+                            result.put("kind",kind); result.put("workflowCatalogConsidered","true"); return result;
+                        }
                     }
                 }
             }

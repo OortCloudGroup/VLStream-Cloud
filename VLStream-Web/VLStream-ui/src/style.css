@@ -27,178 +27,161 @@ body {
 }
 
 .vls-assistant-pearl {
+  --pearl-size: 32px;
   position: relative;
   display: inline-block;
+  width: var(--pearl-size);
+  height: var(--pearl-size);
   border-radius: 50%;
-  isolation: isolate;
   overflow: hidden;
-  background:
-    radial-gradient(circle at 28% 24%, #e8fcff 0%, rgb(125 211 252 / 68%) 26%, transparent 56%),
-    linear-gradient(135deg, #22d3ee 0%, #4f46e5 54%, #a855f7 100%);
-  box-shadow:
-    inset 0 1.5px 2.5px rgb(255 255 255 / 92%),
-    inset 0 -2.5px 5px rgb(49 46 129 / 40%),
-    inset 0 0 0 1px rgb(255 255 255 / 46%),
-    0 4px 12px rgb(79 70 229 / 28%),
-    0 1px 3px rgb(14 165 233 / 24%);
-  animation: vls-pearl-breathe 4.8s ease-in-out infinite;
-  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.34s ease;
+  isolation: isolate;
+  background: radial-gradient(120% 120% at 30% 25%, #ffffff 0%, #f2f5fd 58%, #e5ebf8 100%);
+  box-shadow: inset 0 0 0 1px rgb(15 23 42 / 7%);
 }
 
-.vls-assistant-pearl::before {
-  content: '';
-  position: absolute;
-  inset: -36%;
-  border-radius: 44%;
-  background: conic-gradient(
-    from 0deg at 50% 50%,
-    rgb(34 211 238 / 95%) 0deg,
-    rgb(99 102 241 / 92%) 105deg,
-    rgb(232 121 249 / 90%) 205deg,
-    rgb(56 189 248 / 94%) 300deg,
-    rgb(34 211 238 / 95%) 360deg
-  );
-  filter: blur(4px);
-  opacity: 0.9;
-  will-change: transform;
-  animation: vls-pearl-aurora 8.4s linear infinite;
-}
-
-.vls-assistant-pearl::after {
-  content: '';
+.vls-pearl-field {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  background:
-    radial-gradient(ellipse 56% 38% at 30% 21%, rgb(255 255 255 / 94%) 0%, rgb(255 255 255 / 34%) 52%, transparent 100%),
-    radial-gradient(circle at 74% 78%, rgb(165 243 252 / 72%) 0%, transparent 46%),
-    radial-gradient(circle at 24% 78%, rgb(245 208 254 / 58%) 0%, transparent 44%);
-  box-shadow:
-    inset 0 1.5px 2px rgb(255 255 255 / 88%),
-    inset 0 -2px 4px rgb(30 27 75 / 26%);
+  will-change: transform;
+  animation: vls-pearl-spin 16s linear infinite;
+}
+
+.vls-pearl-layer {
+  position: absolute;
+  inset: -30%;
+  border-radius: 50%;
+  mix-blend-mode: multiply;
+  filter: blur(calc(var(--pearl-size, 32px) * 0.095));
+  opacity: 0.72;
+  transition: transform 0.6s ease, opacity 0.6s ease;
+}
+
+.vls-pearl-layer--a {
+  background: radial-gradient(closest-side at 32% 34%, rgb(124 92 255 / 90%), rgb(124 92 255 / 0%) 62%);
+}
+
+.vls-pearl-layer--b {
+  background: radial-gradient(closest-side at 70% 38%, rgb(56 189 248 / 85%), rgb(56 189 248 / 0%) 58%);
+}
+
+.vls-pearl-layer--c {
+  background: radial-gradient(closest-side at 48% 78%, rgb(45 212 191 / 80%), rgb(45 212 191 / 0%) 58%);
+}
+
+.vls-pearl-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(90% 90% at 30% 20%, rgb(255 255 255 / 78%), rgb(255 255 255 / 0%) 46%);
   pointer-events: none;
-  animation: vls-pearl-caustic 5.4s ease-in-out infinite;
 }
 
-button:hover > .vls-assistant-pearl,
-button:focus-visible > .vls-assistant-pearl,
-.assistant-footer form:focus-within .vls-assistant-pearl {
-  transform: scale(1.08);
-  box-shadow:
-    inset 0 1.5px 3px rgb(255 255 255 / 96%),
-    inset 0 -2.5px 5px rgb(49 46 129 / 36%),
-    inset 0 0 0 1px rgb(255 255 255 / 58%),
-    0 6px 18px rgb(79 70 229 / 40%),
-    0 0 12px rgb(34 211 238 / 38%);
+.assistant-capsule:hover .vls-pearl-field,
+.assistant-capsule:focus-within .vls-pearl-field,
+.assistant-footer form:hover .vls-pearl-field,
+.assistant-footer form:focus-within .vls-pearl-field {
+  animation-duration: 6s;
 }
 
-button:hover > .vls-assistant-pearl::before,
-button:focus-visible > .vls-assistant-pearl::before,
-.assistant-footer form:focus-within .vls-assistant-pearl::before {
-  animation-duration: 3.6s;
+.assistant-capsule:hover .vls-pearl-layer,
+.assistant-capsule:focus-within .vls-pearl-layer,
+.assistant-footer form:hover .vls-pearl-layer,
+.assistant-footer form:focus-within .vls-pearl-layer {
+  transform: scale(1.18);
+  opacity: 0.92;
 }
 
-.vls-assistant-pearl[data-state='thinking'],
-.vls-assistant-pearl.is-thinking {
-  animation: vls-pearl-thinking 1.35s ease-in-out infinite;
+.vls-assistant-pearl[data-state='thinking'] .vls-pearl-field,
+.vls-assistant-pearl.is-thinking .vls-pearl-field {
+  animation-duration: 1.6s;
 }
 
-.vls-assistant-pearl[data-state='thinking']::before,
-.vls-assistant-pearl.is-thinking::before {
-  animation-duration: 1.75s;
-  opacity: 0.98;
+.vls-assistant-pearl[data-state='thinking'] .vls-pearl-layer,
+.vls-assistant-pearl.is-thinking .vls-pearl-layer {
+  opacity: 1;
 }
 
-.vls-assistant-pearl[data-state='ready'],
-.vls-assistant-pearl.is-ready {
-  animation: vls-pearl-ready 2.1s ease-in-out infinite;
+.vls-assistant-pearl[data-state='thinking'] .vls-pearl-layer--a,
+.vls-assistant-pearl.is-thinking .vls-pearl-layer--a {
+  animation: vls-pearl-churn-a 1.9s ease-in-out infinite;
+}
+
+.vls-assistant-pearl[data-state='thinking'] .vls-pearl-layer--b,
+.vls-assistant-pearl.is-thinking .vls-pearl-layer--b {
+  animation: vls-pearl-churn-b 2.6s ease-in-out infinite;
+}
+
+.vls-assistant-pearl[data-state='thinking'] .vls-pearl-layer--c,
+.vls-assistant-pearl.is-thinking .vls-pearl-layer--c {
+  animation: vls-pearl-churn-c 1.5s ease-in-out infinite;
+}
+
+.vls-assistant-pearl[data-state='ready'] .vls-pearl-field,
+.vls-assistant-pearl.is-ready .vls-pearl-field {
+  animation-duration: 4s;
+}
+
+.vls-assistant-pearl[data-state='ready'] .vls-pearl-layer,
+.vls-assistant-pearl.is-ready .vls-pearl-layer {
+  transform: scale(1.14);
+  opacity: 0.9;
 }
 
 html.dark .vls-assistant-pearl {
-  box-shadow:
-    inset 0 1.5px 2.5px rgb(255 255 255 / 88%),
-    inset 0 -2.5px 5px rgb(15 23 42 / 55%),
-    inset 0 0 0 1px rgb(255 255 255 / 34%),
-    0 5px 16px rgb(99 102 241 / 42%),
-    0 0 10px rgb(34 211 238 / 28%);
+  background: radial-gradient(120% 120% at 30% 25%, #2b3246 0%, #1f2536 58%, #181d2b 100%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 14%);
 }
 
-@keyframes vls-pearl-aurora {
-  0% {
-    transform: rotate(0deg) scale(1);
-  }
-  50% {
-    transform: rotate(180deg) scale(1.08);
-  }
-  100% {
-    transform: rotate(360deg) scale(1);
+html.dark .vls-pearl-layer {
+  mix-blend-mode: screen;
+  opacity: 0.78;
+}
+
+html.dark .vls-pearl-sheen {
+  background: radial-gradient(90% 90% at 30% 20%, rgb(255 255 255 / 26%), rgb(255 255 255 / 0%) 48%);
+}
+
+@keyframes vls-pearl-spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 
-@keyframes vls-pearl-breathe {
+@keyframes vls-pearl-churn-a {
   0%,
   100% {
-    transform: scale(1);
+    transform: translate(0, 0) scale(1.12);
   }
   50% {
-    transform: scale(1.038);
+    transform: translate(8%, 6%) scale(1.26);
   }
 }
 
-@keyframes vls-pearl-caustic {
+@keyframes vls-pearl-churn-b {
   0%,
   100% {
-    transform: scale(1) translate(0, 0);
+    transform: translate(0, 0) scale(1.1);
   }
   50% {
-    transform: scale(1.04) translate(1.5%, -1.5%);
+    transform: translate(-8%, 7%) scale(1.24);
   }
 }
 
-@keyframes vls-pearl-thinking {
+@keyframes vls-pearl-churn-c {
   0%,
   100% {
-    transform: scale(0.98);
-    box-shadow:
-      inset 0 1.5px 2.5px rgb(255 255 255 / 95%),
-      inset 0 -2.5px 5px rgb(49 46 129 / 40%),
-      0 0 0 0 rgb(99 102 241 / 46%),
-      0 5px 16px rgb(79 70 229 / 42%);
+    transform: translate(0, 0) scale(1.12);
   }
   50% {
-    transform: scale(1.07);
-    box-shadow:
-      inset 0 1.5px 3px rgb(255 255 255 / 98%),
-      inset 0 -2.5px 5px rgb(49 46 129 / 34%),
-      0 0 0 6px rgb(56 189 248 / 0%),
-      0 6px 20px rgb(34 211 238 / 52%);
-  }
-}
-
-@keyframes vls-pearl-ready {
-  0%,
-  100% {
-    transform: scale(1);
-    box-shadow:
-      inset 0 1.5px 2.5px rgb(255 255 255 / 94%),
-      inset 0 -2px 5px rgb(6 95 70 / 30%),
-      0 0 0 2px rgb(16 185 129 / 28%),
-      0 5px 16px rgb(14 165 233 / 36%);
-  }
-  50% {
-    transform: scale(1.06);
-    box-shadow:
-      inset 0 1.5px 3px rgb(255 255 255 / 98%),
-      inset 0 -2px 5px rgb(6 95 70 / 26%),
-      0 0 0 6px rgb(16 185 129 / 12%),
-      0 7px 20px rgb(16 185 129 / 42%);
+    transform: translate(5%, -8%) scale(1.26);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .vls-assistant-pearl,
-  .vls-assistant-pearl::before,
-  .vls-assistant-pearl::after {
+  .vls-pearl-field,
+  .vls-pearl-layer {
     animation: none !important;
     transition: none !important;
   }

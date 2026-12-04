@@ -15,7 +15,7 @@
                     :aria-haspopup="isOrb && orbState !== 'ready' ? null : 'dialog'"
                     :aria-expanded="expanded" aria-controls="vls-business-assistant"
                     @click="onPearlClick" @keydown="onPearlKeydown">
-                    <span class="vls-assistant-pearl" :data-state="orbState" aria-hidden="true" />
+                    <AssistantPearl :state="orbState" />
                     <span v-if="orbState === 'ready'" class="pearl-unread-dot" aria-hidden="true" />
                 </button>
                 <div class="capsule-body" :inert="isOrb ? '' : null">
@@ -49,6 +49,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { BottomLeft, Minus, Top, TopRight } from '@element-plus/icons-vue'
+import AssistantPearl from './AssistantPearl.vue'
 import { translatePhrase as tp } from '@/i18n'
 import {
     anchorFromRect,
@@ -319,21 +320,21 @@ onBeforeUnmount(() => {
 .assistant-capsule.is-orb {
     gap: 0;
     padding: 5px;
-    background: rgb(255 255 255 / 90%);
-    border-color: rgb(99 102 241 / 22%);
+    background: rgb(255 255 255 / 92%);
+    border-color: rgb(15 23 42 / 10%);
     box-shadow:
         inset 0 1px 0 rgb(255 255 255 / 95%),
-        0 10px 28px rgb(59 72 138 / 18%),
-        0 2px 8px rgb(34 211 238 / 14%);
+        0 6px 20px rgb(15 23 42 / 10%),
+        0 2px 6px rgb(15 23 42 / 5%);
 }
 
 .assistant-capsule.is-orb:hover:not(.is-dragging-card) {
     transform: translateY(-2px);
-    border-color: rgb(99 102 241 / 38%);
+    border-color: rgb(15 23 42 / 16%);
     box-shadow:
         inset 0 1px 0 white,
-        0 14px 32px rgb(79 70 229 / 24%),
-        0 3px 10px rgb(34 211 238 / 20%);
+        0 10px 26px rgb(15 23 42 / 14%),
+        0 2px 8px rgb(15 23 42 / 6%);
 }
 
 .assistant-capsule.is-ready {
@@ -412,19 +413,15 @@ onBeforeUnmount(() => {
 }
 
 .capsule-pearl .vls-assistant-pearl {
+    --pearl-size: 32px;
     display: block;
-    width: 33px;
-    height: 33px;
     transition:
         width 0.3s cubic-bezier(0.22, 1, 0.36, 1),
-        height 0.3s cubic-bezier(0.22, 1, 0.36, 1),
-        transform 0.34s cubic-bezier(0.22, 1, 0.36, 1),
-        box-shadow 0.34s ease;
+        height 0.3s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .assistant-capsule.is-orb .capsule-pearl .vls-assistant-pearl {
-    width: 38px;
-    height: 38px;
+    --pearl-size: 36px;
 }
 
 .pearl-unread-dot {

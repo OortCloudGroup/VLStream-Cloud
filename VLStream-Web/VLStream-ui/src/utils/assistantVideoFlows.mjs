@@ -76,6 +76,8 @@ export const continuesVideoSelection = (text, previous) => previous?.nativeFlow 
 
 function intent(question) {
     const spoken = question.trim().replace(/^(?:请|麻烦)?(?:帮我|给我)?/, '')
+    if (/^(?:打开|播放|看看|看一下)(?:一个|一路|一台)?(?:摄像头|摄像机|视频|实时画面)(?:[，, ]*(?:哪台都行|随便一台|任选一台|任意一台))?[。！!]?$/u.test(spoken))
+        return {operation:'preview', anyOnline:true}
     if (/^(?:查一下|看看|查询|列出)?(?:当前|现在)?(?:有)?哪些(?:设备|摄像机|摄像头)(?:能|可以)(?:打开|访问|进入)(?:IPC)?原厂(?:后台|页面)[？?。]?$/i.test(spoken)) return {operation:'ipcList'}
     const deviceTerm = '设备(?:[「“"]([^」”"]+)[」”"])?'
     const feature = '(?:的)?自动复核(?:开关|状态)?'
@@ -129,7 +131,7 @@ function intent(question) {
 }
 export function requestsVideoLookup(question) {
     const request = intent(question)
-    return request?.operation === 'available' || request?.operation === 'segments' ||
+    return request?.anyOnline || request?.operation === 'available' || request?.operation === 'segments' ||
         request?.operation === 'playClip' || request?.operation === 'listedClip' || request?.operation === 'invalidTime'
 }
 export const startsVideoFlow = question => Boolean(intent(question))
@@ -399,6 +401,11 @@ export function createAssistantVideoFlows(loadApi) {
                 const match = rows.find(row=>row.id===id)
                 if (!match) return finish('刚才列出的设备已不在当前授权目录，请重新查询。')
                 flow.device=id
+            }
+            if (op === 'preview' && flow.anyOnline) {
+                const candidate = rows.find(r => r.item.status === 'ONLINE' && r.item.sources?.some(api.canPreview))
+                if (!candidate) return finish('当前授权目录中没有在线且支持实时预览的设备。')
+                flow.device = candidate.id
             }
             if (!rows.length) return finish('当前授权目录中没有符合条件的设备。')
             const device = choose(flow,'device',rows,start ? flow.target : flow.stage === 'device' ? text : null, false)

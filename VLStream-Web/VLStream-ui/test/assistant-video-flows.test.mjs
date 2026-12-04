@@ -5,6 +5,20 @@ import { createAssistantVideoFlows, openVerifiedIpc, requestsVideoLookup, starts
 
 const source = {protocol:'VLSTREAM',rowId:'321',state:'ONLINE'}
 
+test('an arbitrary live video uses an online previewable camera and reports missing frames honestly', async()=>{
+    const {api,ask,device}=fixture()
+    api.catalog=async()=>({devices:[device,{...device,id:'no-source',status:'ONLINE',sources:[]},{...device,id:'ready',status:'ONLINE'}]})
+    api.canPreview=s=>s.state==='ONLINE'
+    api.previewFrame=async()=>null
+    let opened
+    const question='打开一个视频，哪台都行'
+    assert.equal(requestsVideoLookup(question),true)
+    assert.match(await ask(question,{navigate:async r=>{opened=r.query.assistantPreview}}),/尚未核实连续出画/)
+    assert.equal(opened,'ready')
+    api.catalog=async()=>({devices:[device]})
+    assert.match(await ask(question,{navigate:()=>assert.fail()}),/没有在线且支持实时预览/)
+})
+
 test('archive pages preserve displayed ordinals through reorder and do not turn a missing ordinal into a device ID',async()=>{
     const {ask,api,device}=fixture()
     device.deviceId='2'

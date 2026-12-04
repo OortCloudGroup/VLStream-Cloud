@@ -139,7 +139,7 @@
                         </div>
                     </div>
                     <p v-else class="assistant-wait" role="status">
-                        <span class="vls-assistant-pearl assistant-wait-orb" data-state="thinking" aria-hidden="true"></span>
+                        <AssistantPearl class="assistant-wait-orb" state="thinking" />
                         <span>{{ tp('正在查询业务数据…') }}</span>
                     </p>
                 </article>
@@ -158,7 +158,7 @@
                     <el-icon><EditPen /></el-icon>{{ tp(sceneLabels[sceneMode] || sceneLabels.current) }}
                 </button>
                 <form @submit.prevent="submit(draft)">
-                    <span class="vls-assistant-pearl" :data-state="pending ? 'thinking' : 'idle'" aria-hidden="true"></span>
+                    <AssistantPearl :state="pending ? 'thinking' : 'idle'" />
                     <textarea ref="field" v-model="draft" rows="1" maxlength="1000" :aria-label="tp('输入业务问题')"
                         :placeholder="placeholder" @keydown="composerKeys" />
                     <button class="send-button" type="submit" :disabled="pending || !draft.trim()"
@@ -179,6 +179,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ClickOutside as vClickOutside, ElMessage } from 'element-plus'
 import { ArrowDown, Bell, Clock, Cpu, DataAnalysis, EditPen, Files, Minus, Plus, Pointer, Right, Top, VideoCamera } from '@element-plus/icons-vue'
 import { anchorFromRect, computeAnchoredPosition, exceedsDragThreshold } from '@/utils/assistantShellState.mjs'
+import AssistantPearl from './AssistantPearl.vue'
 import { formatDateTime, translatePhrase as tp, translateUiMessage } from '@/i18n'
 import { sharedApplicationAccess } from '@/utils/assistantShareDecisions.mjs'
 import { platformCatalogDestination, platformCatalogLink } from '@/utils/assistantNavigation.mjs'
@@ -188,7 +189,7 @@ import { categoryNameStep, datasetCreationStep, previousDatasetCandidate, naming
 import { redirectToPlatformLogin } from '@/utils/platformSession'
 import { assistantLoginRequired, platformScopeTracker, resolveAssistantAccessAction } from '@/utils/assistantPlatformScope.mjs'
 import { getOortCloudSession } from '@/utils/oortCloudSession'
-import { planAssistantTurn, queryBusinessAssistant, confirmAssistantAction, cancelAssistantAction, loadAssistantMemory, eraseAssistantMemory, rememberAssistantQuestion } from '@/api/businessAssistant'
+import { selectAssistantWorkflow, planAssistantTurn, queryBusinessAssistant, confirmAssistantAction, cancelAssistantAction, loadAssistantMemory, eraseAssistantMemory, rememberAssistantQuestion } from '@/api/businessAssistant'
 import { confirmedReviewId, reviewFollowupQuestion, listedReviewCheck } from '@/utils/assistantIncidentFollowup.mjs'
 import { followOrderProgress, readTransferHistory } from '@/utils/assistantOrderProgress.mjs'
 import { listAssistantOrders, readAssistantOrder, readAssistantOrderHistory, readAssistantIncident, readAssistantIncidentFeedback } from '@/api/businessAssistant'
@@ -206,7 +207,7 @@ import { createPatrolScene, startsPatrolScene } from '@/utils/assistantPatrolSce
 import { createSceneReview, startsSceneReview, continuesSceneRun } from '@/utils/assistantSceneReview.mjs'
 import { openVerifiedIpc, createAssistantVideoFlows, requestsVideoLookup, startsVideoFlow, continuesVideoSelection, videoFlowPath, inspectRecordingClip, readPreviewFrame } from '@/utils/assistantVideoFlows.mjs'
 import { createNativeRouter, startsNewAssistantRequest } from '@/utils/assistantNativeRouter.mjs'
-import { isGuidedCatalogEntry, startSuggestedWorkflow } from '@/utils/assistantGuidedWorkflow.mjs'
+import { modelWorkflowEntries, isGuidedCatalogEntry, startSuggestedWorkflow } from '@/utils/assistantGuidedWorkflow.mjs'
 import { createPredictionReview, startsPredictionList, continuesPredictionList, predictionMenu, isPredictionDecision, chooseViewedCandidate } from '@/utils/assistantPredictionReview.mjs'
 import { createAssistantComputeBilling, startsBillingFlow } from '@/utils/assistantComputeBilling.mjs'
 import { createAssistantTrainingFlow, startsTrainingFlow, isConversionLookup, isTrainingFileCheck } from '@/utils/assistantTrainingFlow.mjs'
@@ -478,7 +479,21 @@ async function queryWithPageTask(body, signal) {
     const priorName = previousDatasetCandidate(previous?.displayQuestion || previous?.question)
     const activeSceneMode = !continuingTurn.value && route.path === '/video-square' && canOpenScene.value && props.sceneEditor
         && ['bim','topology'].includes(props.sceneMode) ? props.sceneMode : undefined
-    const decision = await planAssistantTurn({ question:body.question, previousDatasetName:priorName, activeSceneMode, orderHistoryCandidate:orderCandidate,
+    const toolCatalog = () => {
+        const tools = new Map(guidedEntries(modelWorkflowEntries()).map(label=>[label,label]))
+        const has = path => menuPages.value.some(page=>page.path===path)
+        if (has('/video-square')) {
+            tools.set('观看实时画面（用户让助手任选在线摄像机）','打开一个视频，哪台都行')
+            tools.set('预览指定摄像机的实时画面','预览')
+            tools.set('制作 BIM 三维可视化场景','scene:bim')
+            tools.set('制作拓扑或时序视图','scene:topology')
+        }
+        if (has('/scene-governance')) tools.set('创建摄像机算法巡检场景','创建巡检场景')
+        return tools
+    }
+    const workflowTools = !naming?.pendingField && !body.clarificationId && (!previous?.result?.nativeFlow || startsNewAssistantRequest(body.question)) &&
+        (!pageTask || pageTask.phase==='done') ? [...toolCatalog().keys()] : []
+    const decision = await planAssistantTurn({ workflowTools, question:body.question, previousDatasetName:priorName, activeSceneMode, orderHistoryCandidate:orderCandidate,
         previousDatasetVersions:Boolean(previous?.result?.versionRefs?.length),
         previousPrediction:previous?.result?.nativeFlow==='predictions',
         previousSharedApplicationCount:previous?.result?.sharedApplicationRefs?.length || 0,
@@ -486,8 +501,44 @@ async function queryWithPageTask(body, signal) {
         previousReviewList:Boolean(body.referenceSnapshots?.review_task_list && previous?.result?.tools?.includes('review_task_list')),
         previousEventList:Boolean(body.referenceSnapshots?.event_list && previous?.result?.tools?.includes('event_list')),
         previous:previousTurnSummary(previous, body.question),
-        pendingField:naming?.pendingField === 'dataset_type' ? undefined : naming?.pendingField, examples:assistantCapabilityExamples(menuPages.value,route.path,starters) },signal)
+        pendingField:naming?.pendingField === 'dataset_type' ? undefined : naming?.pendingField, examples:assistantCapabilityExamples(menuPages.value,route.path,starters) },signal).catch(error=>{
+            // A syntactically invalid model proposal ran no tool. Try the constrained
+            // chooser once. Auth, transport and execution errors must propagate.
+            const reason=error?.response?.data?.msg || error?.data?.msg || error?.message
+            if (workflowTools.length && reason==='OortCloud 未返回有效的办理方案，本轮未执行操作。请重新描述。')
+                return {data:{kind:'workflow',invalidProposal:true}}
+            throw error
+        })
     if (signal.aborted || syncSession() || !props.visible || route.fullPath !== pageBeforePlan || !authManager.isIdentityCurrent(identityBeforePlan)) throw Error('会话已变化。')
+    let chosen = decision.data?.workflowTool
+    let targetName = decision.data?.targetName
+    if (decision.data?.kind === 'preview_any_camera') chosen='观看实时画面（用户让助手任选在线摄像机）'
+    if (decision.data?.kind === 'clarify_scene_request')
+        return {data:{answer:'你想配置摄像机和算法做巡检，还是制作 BIM／时序视图，或申请已有场景的使用权限？',tools:[]}}
+    // A server advertising workflow routing has already considered the catalog.
+    // On older deployments use its authenticated model planner for unmatched turns.
+    if (!chosen && workflowTools.length && !decision.data?.workflowCatalogConsidered &&
+        ['workflow','query'].includes(decision.data?.kind) && !nativeDomains.some(d=>d.starts(body.question))) {
+        const proposal=(await selectAssistantWorkflow(body.question,workflowTools,previousTurnSummary(previous,body.question).slice(0,300),signal))?.data
+        if (signal.aborted || syncSession() || route.fullPath!==pageBeforePlan || !authManager.isIdentityCurrent(identityBeforePlan)) throw Error('会话已变化。')
+        if (proposal?.kind==='ask' && proposal.label) return {data:{answer:proposal.label,tools:[]}}
+        if (proposal?.kind==='click') {
+            chosen=proposal.label==='常规问答'?null:proposal.label
+            targetName=proposal.row
+        }
+        if (!chosen && decision.data.invalidProposal && proposal?.label!=='常规问答')
+            return {data:{answer:'我还不能确定要使用哪个功能。你希望得到什么结果？',tools:[]}}
+    }
+    if (chosen) {
+        const command=toolCatalog().get(chosen)
+        if (!command || (!workflowTools.includes(chosen) && decision.data?.kind!=='preview_any_camera')) return {data:{answer:'当前可用工具已变化，请重新发起办理。',tools:[]}}
+        if (command.startsWith('scene:')) return {data:{action:'edit_scene', sceneMode:command.slice(6), answer:'可以打开对应的视图编辑器继续制作。',tools:[]}}
+        const originalKnown=nativeDomains.some(d=>d.starts(body.question))
+        let initial=command==='检查通过后生成训练包'?'检查数据集能否训练':command
+        if (command==='预览' && typeof targetName==='string' && targetName.length<=80 && body.question.includes(targetName) && !/[「」“”"\r\n]/u.test(targetName))
+            initial='预览「'+targetName+'」'
+        return queryOrNavigate({...body,originalQuestion:body.question,question:originalKnown?body.question:initial},signal)
+    }
     if (previous?.result?.versionRefs?.length && typeof decision.data?.checkVersionPackage==='string') {
         const {listDataVersions}=await import('@/api/dataManagement')
         return checkVersionPackage(previous.result.versionRefs,decision.data.checkVersionPackage?Number(decision.data.checkVersionPackage):null,
@@ -1071,7 +1122,7 @@ onBeforeUnmount(() => {
 .business-assistant button, .business-assistant textarea { font: inherit; }
 .business-assistant button { cursor: pointer; transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease, transform 0.18s ease; }
 .business-assistant button:focus-visible, .business-assistant a:focus-visible, .assistant-turn:focus-visible { outline: 2px solid #3874ec; outline-offset: 2px; }
-.assistant-heading { flex: none; position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; height: 62px; padding: 0 20px; border-bottom: 1px solid var(--hairline); cursor: grab; user-select: none; touch-action: none; }
+.assistant-heading { flex: none; position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; height: 62px; padding: 0 20px; cursor: grab; user-select: none; touch-action: none; }
 .is-dragging-card .assistant-heading { cursor: grabbing; }
 .assistant-heading h2 { display: flex; gap: 9px; align-items: center; margin: 0; color: var(--quiet); font-size: 15px; font-weight: 500; line-height: 1.25; }
 .assistant-grip { width: 11px; height: 10px; opacity: .55; background: radial-gradient(circle, currentColor 1.1px, transparent 1.4px) 0 0 / 4px 5px; }
@@ -1107,7 +1158,7 @@ onBeforeUnmount(() => {
 .assistant-answer:empty { display: none; }
 .assistant-answer p + p { margin-top: 8px; }
 .assistant-wait { display: inline-flex; align-items: center; gap: 9px; color: var(--el-text-color-secondary); font-size: 13px; }
-.assistant-wait-orb { width: 18px; height: 18px; flex: 0 0 18px; }
+.assistant-wait-orb { --pearl-size: 18px; flex: 0 0 18px; }
 .assistant-failure { color: var(--el-color-danger); }
 .assistant-evidence { display: grid; gap: 3px; margin: 9px 2px 0; color: var(--el-text-color-secondary); font-size: 12px; overflow-wrap: anywhere; }
 .assistant-links { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -1119,14 +1170,14 @@ onBeforeUnmount(() => {
 .assistant-operation small { display: block; margin-bottom: 8px; color: var(--el-text-color-secondary); }
 .assistant-operation button { border: 0; border-radius: 9px; padding: 6px 11px; background: var(--el-fill-color-light); color: inherit; }
 .assistant-operation .confirm-operation { background: var(--el-color-primary); color: white; }
-.assistant-access-banner { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 20px; border-top: 1px solid #e4ecff; background: linear-gradient(90deg, #f5f8ff 0%, #f8f5ff 100%); color: #475569; font-size: 12.5px; line-height: 1.45; }
+.assistant-access-banner { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 20px 4px; padding: 9px 14px; border-radius: 14px; background: linear-gradient(90deg, #f4f7ff 0%, #f7f4ff 100%); color: #475569; font-size: 12.5px; line-height: 1.45; }
 .assistant-access-text { min-width: 0; }
 .assistant-access-action { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 5px 12px; border: 1px solid #c9d9ff; border-radius: 999px; background: white; color: #3469e8; font-size: 12px; font-weight: 500; white-space: nowrap; }
 .assistant-access-action:hover { border-color: #9bb8ff; background: #eef4ff; color: #2454cc; }
-.assistant-footer { flex: none; padding: 14px 20px 13px; border-top: 1px solid var(--hairline); }
+.assistant-footer { flex: none; padding: 12px 20px 13px; }
 .scene-link { border: 0; border-radius: 5px; padding: 4px 5px; margin-bottom: 6px; background: transparent; font-size: 13px; }
 .assistant-footer form { display: flex; align-items: center; gap: 13px; }
-.assistant-footer .vls-assistant-pearl { width: 38px; height: 38px; flex: 0 0 38px; }
+.assistant-footer .vls-assistant-pearl { --pearl-size: 32px; flex: 0 0 32px; }
 .assistant-footer textarea { field-sizing: content; min-height: 24px; max-height: 92px; min-width: 0; flex: 1; resize: none; padding: 4px 0; border: 0; outline: 0; background: transparent; color: var(--text); line-height: 1.55; font-size: 15px; }
 .assistant-footer textarea::placeholder { color: var(--quiet); opacity: .85; }
 .send-button { flex: 0 0 38px; width: 38px; height: 38px; color: white; background: #364ad0; border-radius: 50%; }
@@ -1165,7 +1216,7 @@ onBeforeUnmount(() => {
 html.dark .business-assistant { --surface: rgb(29 32 41 / 97%); --text: #f1f3fa; --muted: #bdc3d1; --quiet: #a3adbe; --hairline: #393d48; --hover: #333845; }
 html.dark .assistant-question { background: #2c3957; color: #e5ecff; }
 html.dark .assistant-operation { background: var(--hover); }
-html.dark .assistant-access-banner { border-top-color: #343d52; background: linear-gradient(90deg, #252c3f 0%, #2a273c 100%); color: #cbd5e1; }
+html.dark .assistant-access-banner { background: linear-gradient(90deg, #252c3f 0%, #2a273c 100%); color: #cbd5e1; }
 html.dark .assistant-access-action { border-color: #3e4e73; background: #1e2433; color: #93b4ff; }
 html.dark .assistant-access-action:hover { background: #29334b; color: #bdd2ff; }
 @media (max-width: 560px) {
@@ -1179,6 +1230,7 @@ html.dark .assistant-access-action:hover { background: #29334b; color: #bdd2ff; 
     .assistant-starters p { margin: 8px 0 20px; font-size: 13px; }
     .assistant-chips { gap: 8px; }
     .assistant-chips button { min-height: 38px; padding: 7px 12px; font-size: 13px; }
+    .assistant-access-banner { margin: 0 14px 4px; padding: 8px 12px; }
     .assistant-footer { padding: 10px 14px; }
     .assistant-footer form { gap: 10px; }
     .assistant-footer textarea { font-size: 16px; }

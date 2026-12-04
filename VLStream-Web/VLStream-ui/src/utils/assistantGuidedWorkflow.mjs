@@ -53,6 +53,9 @@ const starters = new Map([
 ])
 
 export const isGuidedCatalogEntry = entry => starters.has(entry)
+// These entry points open a read or a guided form. Entries with no automatic
+// starter (wallet, batch approval, download, etc.) remain explicit choices.
+export const modelWorkflowEntries = () => [...starters].filter(([,rule])=>rule).map(([entry])=>entry)
 
 const planningOnly = /别|勿|禁止|无[须需]|取消办理|算了|还没决定|只问|了解|只想知道|暂缓|以后|原理|说明|教程|解释|举例|教我|介绍|什么功能|哪些功能|区别|怎么(?!样了)|如何|为什么|如果|假设|假如|或|还是|分别|同时|顺便|然后|以及|并且|还(?:要|想|得)|也(?:要|想)|另一个|再帮我|能做什么|有什么(?:用|功能)|能否(?:直接)?(?:建|创|办)|是否可以|可以.{0,18}吗/u
 const changedScope = () => ({data:{answer:'当前页面或账号权限已变化，请重新描述要办理的业务。',tools:[]}})

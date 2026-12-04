@@ -24,6 +24,21 @@ class AssistantTurnPlannerTest {
         return input;
     }
 
+    @Test void modelChoosesOnlyFromTheOfferedWorkflowCatalog() {
+        when(providers.requireAuthorized()).thenReturn(provider);
+        AssistantTurnPlanner.Input input=question();
+        input.setQuestion("先帮我摸摸底，现有图片够不够开训");
+        input.setWorkflowTools(Collections.singletonList("检查数据集能否训练"));
+        for(String selected:new String[]{"检查数据集能否训练","任意执行"}) {
+            ArrayNode calls=VlsAssistantQuery.JSON.createArrayNode();
+            calls.addObject().putObject("function").put("name","route_turn").put("arguments",
+                "{\"kind\":\"select_workflow\",\"workflowTool\":\""+selected+"\"}");
+            when(model.planBusinessQuery(eq(provider),contains("完整语义"),anyString(),contains("检查数据集能否训练"))).thenReturn(calls.toString());
+            if(input.getWorkflowTools().contains(selected)) assertEquals(Collections.singletonMap("workflowTool",selected),planner.plan(input));
+            else assertThrows(ServiceException.class,()->planner.plan(input));
+        }
+    }
+
     @Test void catalogDirectionsReturnOnlyKnownDestinations() {
         when(providers.requireAuthorized()).thenReturn(provider);
         for (String[] item : new String[][]{{"管理物模型的地方在哪儿？","open_thing_model_catalog","thingModel"},
