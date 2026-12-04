@@ -35,7 +35,7 @@ export const nextSmartRound = (id, expectedRoundId) => call(`/${id}/next`, 'post
   expectedRoundId ? { expectedRoundId } : undefined)
 export const continueSmartLlm = (id, data) => call(`/${id}/continue-llm`, 'post', data)
 export const rerunSmartLlmPilot = (id, data) => call(`/${id}/rerun-llm-pilot`, 'post', data)
-export const finishSmartTask = id => call(`/${id}/finish`, 'post')
+export const finishSmartTask = (id, expectedReviewRevision) => call(`/${id}/finish`, 'post', undefined, typeof expectedReviewRevision === 'string' ? { expectedReviewRevision, versionReceipt:true } : undefined)
 export const retrySmartTask = id => call(`/${id}/retry`, 'post')
 export const cancelSmartTask = id => call(`/${id}/cancel`, 'post')
 export const smartTaskLogs = id => call(`/${id}/logs`)

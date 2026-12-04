@@ -133,9 +133,15 @@ public class DatasetUploadService {
     }
 
     @Transactional(rollbackFor=Exception.class)
-    public void cancel(Long id) {
+    public void cancel(Long id) { cancel(id,null,null); }
+    @Transactional(rollbackFor=Exception.class)
+    public void cancel(Long id,String expectedState,Integer expectedRevision) {
         DatasetImportJob job = jobs.lock(id,data.tenant()); if (job==null) throw new ServiceException("任务不存在");
         data.project(job.getDatasetId());
+        if ((expectedState != null || expectedRevision != null) &&
+            (!Arrays.asList("UPLOADING","QUEUED").contains(expectedState) || !expectedState.equals(job.getJobState()) ||
+            expectedRevision == null || !Objects.equals(expectedRevision,job.getRetryRevision())))
+            throw new ServiceException("导入任务已变化，本次未取消");
         if ("PROCESSING".equals(job.getJobState())) throw new ServiceException("正在导入的任务请等待结果，上传阶段可暂停或取消");
         if (Arrays.asList("COMPLETED","PARTIAL","CANCELLED").contains(job.getJobState())) return;
         if ("local".equals(job.getImportType())) {

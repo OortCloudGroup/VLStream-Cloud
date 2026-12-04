@@ -138,6 +138,13 @@ public class VlsLlmReviewController {
 		return R.data(managementService.saveAlgorithmConfig(algorithmId, config));
 	}
 
+	@SaCheckPermission("vls:menu:algorithm-management")
+	@PutMapping("/algorithms/{algorithmId}/config/enabled")
+	public R<AlgorithmLlmReviewConfig> toggleAlgorithmConfig(@PathVariable Long algorithmId, @RequestParam boolean enabled,
+			@RequestParam(required=false) String modelName, @RequestBody AlgorithmLlmReviewConfig expected) {
+		return R.data(managementService.toggleAlgorithmConfig(algorithmId, enabled, expected, modelName));
+	}
+
 	@SaCheckPermission({"vls:menu:llm-review-tasks", "active-safety:events:list"})
 	@PostMapping("/events/{eventId}/review")
 	@Operation(summary = "立即复核已有主动安全事件，重复提交返回同一任务")

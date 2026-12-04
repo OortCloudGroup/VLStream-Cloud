@@ -2,6 +2,7 @@
   <el-dialog :model-value="Boolean(item)" :title="$tp(title)" width="94vw" top="4vh" :close-on-click-modal="false" :before-close="close">
     <template v-if="item">
       <div class="review-heading"><span>{{ item.imageName }}</span><span>{{ item.width }} × {{ item.height }} · {{ $tp(typeNames[annotationType]) }}</span></div>
+      <p v-if="readOnlyReason" role="status">{{ $tp(readOnlyReason) }}</p>
       <el-alert v-if="item.predictionQuality?.classConflict" :title="$tp('模型给出了类别不同且高度重叠的框，请核对类别及框的位置后确认。')" type="warning" :closable="false" show-icon />
       <el-alert v-if="llm && item.candidate.reviewError" :title="item.candidate.reviewError" type="warning" :closable="false" show-icon class="review-warning" />
       <p v-if="item.predictionQuality?.suppressedCount">{{ $tp('已合并 {count} 个同类重叠框，保留置信度最高的预测。', { count: item.predictionQuality.suppressedCount }) }}</p>
@@ -49,7 +50,7 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PixelAnnotationEditor from './PixelAnnotationEditor.vue'
 
-const props = defineProps({ item: { type: Object, default: null }, labels: { type: Array, default: () => [] }, saving: Boolean, llm: Boolean, readOnly: Boolean, annotationType: { type: String, default: 'object_detection' }, title: { type: String, default: '确认预标注' }, allowSkip: { type: Boolean, default: true } })
+const props = defineProps({ item: { type: Object, default: null }, labels: { type: Array, default: () => [] }, saving: Boolean, llm: Boolean, readOnly: Boolean, readOnlyReason: String, annotationType: { type: String, default: 'object_detection' }, title: { type: String, default: '确认预标注' }, allowSkip: { type: Boolean, default: true } })
 const emit = defineEmits(['close', 'save', 'preview-ready'])
 const boxes = ref([])
 const selected = ref(-1)

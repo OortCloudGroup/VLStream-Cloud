@@ -70,6 +70,7 @@ public class DataTrainingPublisher {
         data.recordPublishedDataset(projectId, version.getId(), artifact.getReference());
         report.setStatus("READY");
         report.setReference(artifact.getReference());
+        report.setVersionId(version.getId().toString());
         return report;
     }
 }

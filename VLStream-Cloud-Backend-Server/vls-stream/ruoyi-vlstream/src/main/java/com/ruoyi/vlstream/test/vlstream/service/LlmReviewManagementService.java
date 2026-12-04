@@ -136,6 +136,10 @@ public class LlmReviewManagementService {
 		if (config != null) {
 			return config;
 		}
+		return defaultAlgorithmConfig(algorithmId);
+	}
+
+	private AlgorithmLlmReviewConfig defaultAlgorithmConfig(Long algorithmId) {
 		AlgorithmLlmReviewConfig defaults = new AlgorithmLlmReviewConfig();
 		defaults.setAlgorithmId(algorithmId);
 		defaults.setProviderId(systemProviderService.getOrCreate().getId());
@@ -158,18 +162,50 @@ public class LlmReviewManagementService {
 	@Transactional(rollbackFor = Exception.class)
 	public AlgorithmLlmReviewConfig saveAlgorithmConfig(Long algorithmId,
 													 AlgorithmLlmReviewConfig input) {
-		com.ruoyi.vlstream.test.vlstream.pojo.entity.Algorithm algorithm = algorithmMapper.selectById(algorithmId);
+		lockWritableAlgorithm(algorithmId);
+		return persistAlgorithmConfig(algorithmId,input,lockedConfig(algorithmId));
+	}
+
+	private void lockWritableAlgorithm(Long algorithmId) {
+		com.ruoyi.vlstream.test.vlstream.pojo.entity.Algorithm algorithm = algorithmMapper.selectOne(
+			new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<com.ruoyi.vlstream.test.vlstream.pojo.entity.Algorithm>()
+				.eq("id", algorithmId).last("for update"));
 		if (algorithm == null) {
 			throw new ServiceException("算法不存在");
 		}
 		if (shared != null) shared.checkAlgorithmWritable(algorithm);
+	}
+
+	private AlgorithmLlmReviewConfig lockedConfig(Long algorithmId) {
+		return configMapper.selectOne(new LambdaQueryWrapper<AlgorithmLlmReviewConfig>()
+			.eq(AlgorithmLlmReviewConfig::getAlgorithmId, algorithmId).last("limit 1 for update"));
+	}
+
+	private List<Object> reviewSettings(AlgorithmLlmReviewConfig c) {
+		return java.util.Arrays.asList(c.getAlgorithmId(), c.getId(), c.getEnabled(), c.getProviderId(), c.getPromptTemplate(),
+			c.getDecisionThreshold()==null?null:c.getDecisionThreshold().stripTrailingZeros(), c.getMaxRetries(), c.getFailureStrategy(), c.getImageMode());
+	}
+
+	@Transactional(rollbackFor = Exception.class)
+	public AlgorithmLlmReviewConfig toggleAlgorithmConfig(Long id, boolean enabled, AlgorithmLlmReviewConfig expected, String modelName) {
+		lockWritableAlgorithm(id);
+		AlgorithmLlmReviewConfig existing = lockedConfig(id);
+		AlgorithmLlmReviewConfig current = existing == null ? defaultAlgorithmConfig(id) : existing;
+		if (!reviewSettings(current).equals(reviewSettings(expected))) throw new ServiceException("复核配置已变化，请重新核对后确认。",409);
+		if (enabled) {
+			LlmProvider provider = providerMapper.selectOne(new LambdaQueryWrapper<LlmProvider>()
+				.eq(LlmProvider::getId,current.getProviderId()).last("for update"));
+			if (provider==null || !StringUtils.equals(modelName,provider.getModelName()))
+				throw new ServiceException("视觉模型已变化，请重新核对后确认。",409);
+		}
+		current.setEnabled(enabled);
+		return persistAlgorithmConfig(id,current,existing);
+	}
+
+	private AlgorithmLlmReviewConfig persistAlgorithmConfig(Long algorithmId, AlgorithmLlmReviewConfig input, AlgorithmLlmReviewConfig existing) {
 		input.setAlgorithmId(algorithmId);
 		applyConfigDefaults(input);
 		validateAlgorithmConfig(input);
-		AlgorithmLlmReviewConfig existing = configMapper.selectOne(
-			new LambdaQueryWrapper<AlgorithmLlmReviewConfig>()
-				.eq(AlgorithmLlmReviewConfig::getAlgorithmId, algorithmId)
-				.last("limit 1"));
 		if (existing == null) {
 			input.setStatus(1);
 			input.setIsDeleted(0);

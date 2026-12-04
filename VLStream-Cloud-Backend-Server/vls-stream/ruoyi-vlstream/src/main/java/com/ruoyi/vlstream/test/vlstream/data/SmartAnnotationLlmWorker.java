@@ -155,6 +155,7 @@ public class SmartAnnotationLlmWorker {
     private Outcome infer(Claim claim) {
         SmartAnnotationTask task = claim.task;
         Outcome outcome = new Outcome();
+        String stage = "校验模型授权";
         try {
             providers.verifyBinding(data.tenant(), task.getSourceId(), task.getModelName(), task.getLlmProviderFingerprint());
             if (!Integer.valueOf(LlmAnnotationAdapter.PROMPT_VERSION).equals(task.getLlmPromptVersion())) {
@@ -162,6 +163,7 @@ public class SmartAnnotationLlmWorker {
                 outcome.error = "任务提示词版本不可用，请重新创建任务";
                 return outcome;
             }
+            stage = "核对任务快照";
             loadSnapshot(claim);
             AnnotationImage image = frozenImages.get(claim.image.getImageId());
             if (image == null) return Outcome.failed("图片不属于本轮输入快照");
@@ -172,18 +174,24 @@ public class SmartAnnotationLlmWorker {
                 outcome.error = "图片已有人工标注，已跳过模型调用";
                 return outcome;
             }
+            stage = "读取原图";
             byte[] bytes = readImage(image);
             outcome.sha256 = DigestUtils.sha256Hex(bytes);
             if (org.apache.commons.lang3.StringUtils.isNotBlank(image.getContentSha256()) && !image.getContentSha256().equalsIgnoreCase(outcome.sha256))
                 return Outcome.failed("对象存储图片与本轮快照不一致");
+            stage = "校验原图尺寸";
             LlmAnnotationImage.Dimensions dimensions = LlmAnnotationImage.inspect(bytes);
             outcome.width = dimensions.getWidth(); outcome.height = dimensions.getHeight();
             if (!matchesDimension(image.getMediaWidth(), outcome.width) || !matchesDimension(image.getMediaHeight(), outcome.height))
                 return Outcome.failed("图片实际尺寸与本轮快照不一致");
+            stage = "准备标注请求";
             String prompt = adapter.prompt(frozen, task.getLlmPrompt(), outcome.width, outcome.height);
             if (!stillClaimed(claim)) return Outcome.failed("任务已取消或执行权已失效");
+            stage = "等待模型服务返回";
             outcome.raw = providers.annotate(data.tenant(), task.getSourceId(), task.getModelName(), task.getLlmProviderFingerprint(), prompt, bytes);
+            stage = "复查模型授权";
             providers.verifyBinding(data.tenant(), task.getSourceId(), task.getModelName(), task.getLlmProviderFingerprint());
+            stage = "解析模型结果";
             LlmAnnotationAdapter.Result result = adapter.parse(frozen, outcome.raw, outcome.width, outcome.height);
             outcome.boxes = result.getBoxes();
             outcome.error = reviewReason(task, result, outcome.width, outcome.height);
@@ -195,8 +203,8 @@ public class SmartAnnotationLlmWorker {
         } catch (IOException failure) {
             outcome.error = "读取或解码本轮图片失败";
         } catch (RuntimeException failure) {
-            log.warn("Vision annotation image processing failed for task {} ({})", task.getId(), failure.getClass().getSimpleName());
-            outcome.error = "无法处理本轮图片或模型结果，请检查后手动重试";
+            log.warn("Vision annotation image processing failed for task {} at {} ({})", task.getId(), stage, failure.getClass().getSimpleName());
+            outcome.error = "标注失败步骤：" + stage;
         }
         return outcome;
     }

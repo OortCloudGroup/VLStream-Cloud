@@ -11,7 +11,6 @@
       ref="catalogRef"
       @add="openCatalogAlgorithmAdd"
       @edit="editAlgorithm"
-      @evaluate="evaluateAlgorithm"
       @deploy="deployAlgorithm"
       @publish="publishToModelHub"
     />
@@ -91,8 +90,6 @@
                   <el-dropdown-menu>
                     <el-dropdown-item @click="editAlgorithm(algorithm)">
                       <el-icon><Edit /></el-icon> {{ $tp('编辑') }} </el-dropdown-item>
-                    <el-dropdown-item @click="evaluateAlgorithm(algorithm)">
-                      <el-icon><DataAnalysis /></el-icon> {{ $tp('算法评估') }} </el-dropdown-item>
                     <el-dropdown-item @click="deployAlgorithm(algorithm)">
                       <el-icon><Download /></el-icon> {{ $tp('下发到摄像机') }} </el-dropdown-item>
                     <el-dropdown-item @click="publishToModelHub(algorithm)">
@@ -506,7 +503,7 @@ import { currentLocale, translatePhrase as uiText } from '@/i18n'
 import {computed, onBeforeUnmount, ref, shallowRef} from 'vue'
 import { useRouter } from 'vue-router'
 import {ElMessage, ElMessageBox} from 'element-plus'
-import {DataAnalysis, Delete, Download, Edit, MagicStick, MoreFilled, Plus, Upload} from '@element-plus/icons-vue'
+import {Delete, Download, Edit, MagicStick, MoreFilled, Plus, Upload} from '@element-plus/icons-vue'
 import { clacPXToVW } from '@/utils/index'
 import DeviceClassificationLayout from '@/components/DeviceClassificationLayout/index.vue'
 import AlgorithmCatalogView from './components/AlgorithmCatalogView.vue'
@@ -521,7 +518,6 @@ import {
   createAlgorithmRepository,
   deleteAlgorithm,
   deleteAlgorithmRepository,
-  evaluateAlgorithm as apiEvaluateAlgorithm,
   generateAlgorithmDraft,
   getAlgorithmPage,
   getAlgorithmCatalogCategories,
@@ -1044,23 +1040,6 @@ const openCatalogAlgorithmAdd = (repositoryId) => {
   }
   activeTopMenu.value = normalizedRepositoryId
   addAlgorithm()
-}
-
-const evaluateAlgorithm = async (algorithm) => {
-  try {
-    ElMessage.info(uiText('正在进行算法评估...'))
-    const response = await apiEvaluateAlgorithm(algorithm.id)
-
-    if (response.code === 200) {
-      ElMessage.success(uiText('算法评估完成'))
-      console.log('评估结果:', response.data)
-    } else {
-      ElMessage.error(response.message || uiText('算法评估失败'))
-    }
-  } catch (error) {
-    console.error('算法评估失败:', error)
-    ElMessage.error(uiText('算法评估失败'))
-  }
 }
 
 const coverMimeTypes = ['image/jpeg', 'image/png', 'image/webp']

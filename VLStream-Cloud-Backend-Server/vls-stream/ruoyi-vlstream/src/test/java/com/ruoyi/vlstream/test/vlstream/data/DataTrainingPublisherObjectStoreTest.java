@@ -44,6 +44,7 @@ class DataTrainingPublisherObjectStoreTest {
     }
     @Test void publishesReferenceOnlyAfterFrozenVersionCommittedAndObjectVerified() throws Exception {
         assertTrue(publisher.publish(1L));
+        assertEquals("2", report.getVersionId());
         org.mockito.InOrder order = inOrder(data, preflight, storage);
         order.verify(data).snapshotForVersion(1L);
         order.verify(preflight).check(eq(1L), any());

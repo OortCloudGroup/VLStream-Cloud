@@ -72,14 +72,13 @@
             <article v-for="algorithm in algorithms" :key="algorithm.id" class="algorithm-card">
               <div class="algorithm-image">
                 <img :src="algorithmCoverUrl(algorithm)" :alt="algorithm.name" loading="lazy" decoding="async" />
-                <el-dropdown v-if="!algorithm.catalogReadOnly" class="card-actions" trigger="click" @command="command => handleAlgorithmCommand(command, algorithm)">
+                <el-dropdown v-if="algorithm.catalogSeed || !algorithm.catalogReadOnly" class="card-actions" trigger="click" @command="command => handleAlgorithmCommand(command, algorithm)">
                   <button type="button"><el-icon><MoreFilled /></el-icon></button>
                   <template #dropdown><el-dropdown-menu>
-                    <el-dropdown-item command="edit">{{ $tp('编辑') }}</el-dropdown-item>
-                    <el-dropdown-item command="evaluate">{{ $tp('算法评估') }}</el-dropdown-item>
+                    <el-dropdown-item v-if="!algorithm.catalogReadOnly" command="edit">{{ $tp('编辑') }}</el-dropdown-item>
                     <el-dropdown-item command="deploy">{{ $tp('下发到摄像机') }}</el-dropdown-item>
                     <el-dropdown-item command="publish">{{ $tp('发布到 Model Hub') }}</el-dropdown-item>
-                    <el-dropdown-item command="delete" divided>{{ $tp('删除') }}</el-dropdown-item>
+                    <el-dropdown-item v-if="!algorithm.catalogReadOnly" command="delete" divided>{{ $tp('删除') }}</el-dropdown-item>
                   </el-dropdown-menu></template>
                 </el-dropdown>
               </div>
@@ -161,7 +160,7 @@ import {
   getAlgorithmCatalogSettings, saveAlgorithmCatalogCategory, saveAlgorithmCatalogSettings
 } from '@/api/algorithmManagement'
 
-const emit = defineEmits(['add', 'edit', 'evaluate', 'deploy', 'publish'])
+const emit = defineEmits(['add', 'edit', 'deploy', 'publish'])
 const ROOT_ID = 'root'
 const visitModelHub = () => openOortCloudModelHub(
   getPlatformAccessToken(),
@@ -386,11 +385,12 @@ async function saveSettings() {
 }
 function handleNodeCommand(command, row) { if (command === 'edit') openEdit(row); if (command === 'settings') openSettings(row); if (command === 'delete') removeCategories([row.id]) }
 async function handleAlgorithmCommand(command, algorithm) {
+  if (command === 'deploy' || command === 'publish') {
+    if (algorithm.catalogSeed || !algorithm.catalogReadOnly) emit(command, algorithm)
+    return
+  }
   if (algorithm.catalogReadOnly) return
   if (command === 'edit') emit('edit', algorithm)
-  if (command === 'evaluate') emit('evaluate', algorithm)
-  if (command === 'deploy') emit('deploy', algorithm)
-  if (command === 'publish') emit('publish', algorithm)
   if (command === 'delete') {
     try { await ElMessageBox.confirm(uiText('确定删除算法“{value0}”吗？', { value0: algorithm.name }), uiText('删除算法'), { type: 'warning' }) }
     catch { return }

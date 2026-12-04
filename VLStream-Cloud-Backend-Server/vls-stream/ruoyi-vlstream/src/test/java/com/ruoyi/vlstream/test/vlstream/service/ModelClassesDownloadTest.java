@@ -6,9 +6,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.util.ReflectionTestUtils;
 import java.io.FileNotFoundException;
+import com.ruoyi.vlstream.test.vlstream.controller.VlsAlgorithmTrainingController;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+@org.junit.jupiter.api.Tag("dev")
 class ModelClassesDownloadTest {
     @Test void downloadsClassesBoundToTrainingAndSavedModelPt() throws Exception {
         ModelFileDownloadService service = new ModelFileDownloadService();
@@ -30,6 +32,50 @@ class ModelClassesDownloadTest {
         assertEquals("run-hash", first.getHeader("X-Model-SHA256"));
         assertEquals("saved-hash", second.getHeader("X-Model-SHA256"));
         verify(artifacts).stream(eq(run), any()); verify(artifacts).stream(eq(saved), any());
+    }
+
+    @Test void failedStorageReadDiscardsBufferedFileHeadersAndBytes() throws Exception {
+        VlsAlgorithmTrainingController controller = new VlsAlgorithmTrainingController();
+        ModelFileDownloadService service = mock(ModelFileDownloadService.class);
+        ReflectionTestUtils.setField(controller, "modelFileDownloadService", service);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setHeader("X-Request-Id", "keep");
+        doAnswer(call -> {
+            response.setHeader("Content-Disposition", "attachment; filename=best.pt");
+            response.setHeader("X-Model-SHA256", "artifact-hash");
+            response.setContentLengthLong(168312428);
+            response.getOutputStream().write(new byte[]{1,2,3});
+            throw new java.io.IOException("internal storage endpoint");
+        }).when(service).downloadTrainingModel(1L, "pt", response);
+        controller.downloadTrainingModel(1L, "pt", response);
+        assertEquals(500, response.getStatus());
+        assertEquals("Artifact download failed", response.getContentAsString());
+        assertEquals(response.getContentAsByteArray().length, response.getContentLength());
+        assertEquals("inline", response.getHeader("Content-Disposition"));
+        assertEquals("", response.getHeader("X-Model-SHA256"));
+        assertEquals("keep", response.getHeader("X-Request-Id"));
+    }
+
+    @Test void bothDownloadsReturnASafeGatewayFailureWhenTheStoredObjectCannotBeOpened() throws Exception {
+        ModelFileDownloadService service = mock(ModelFileDownloadService.class);
+        VlsAlgorithmTrainingController training = new VlsAlgorithmTrainingController();
+        ReflectionTestUtils.setField(training,"modelFileDownloadService",service);
+        com.ruoyi.vlstream.test.vlstream.controller.VlsAlgorithmModelController model =
+            new com.ruoyi.vlstream.test.vlstream.controller.VlsAlgorithmModelController(null,service,null);
+        for (boolean saved : new boolean[]{false,true}) {
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            response.setHeader("X-Model-SHA256","not-valid-for-error");
+            response.getOutputStream().write(new byte[]{1,2,3});
+            ModelArtifactObjectStore.ArchiveReadException error = new ModelArtifactObjectStore.ArchiveReadException(new RuntimeException("private-endpoint"));
+            if(saved) {
+                doThrow(error).when(service).downloadModel(1L,"pt",response); model.downloadModelFile(1L,"pt",response);
+            } else {
+                doThrow(error).when(service).downloadTrainingModel(1L,"pt",response); training.downloadTrainingModel(1L,"pt",response);
+            }
+            assertEquals(502,response.getStatus());assertEquals("Registered archive could not be read",response.getContentAsString());
+            assertEquals("",response.getHeader("X-Model-SHA256"));assertEquals("inline",response.getHeader("Content-Disposition"));
+            assertEquals(response.getContentAsByteArray().length,response.getContentLength());
+        }
     }
 
     @Test void missingTrainingCannotResolveAnArtifactPath() {

@@ -59,6 +59,47 @@ class OpenAiVisionAnnotationTest {
     }
 
     @Test
+    void distinguishesUnavailableModelOnlyOnStructuredRelayEvidence() {
+        AtomicReference<String> body = new AtomicReference<>();
+        server.createContext("/v1/chat/completions", ex -> reply(ex, 503, body.get()));
+        for (String response : new String[]{"{\"error\":{\"code\":\"model_not_found\"}}",
+            "{\"error\":{\"message\":\"model_not_found\"}}", org.apache.commons.lang3.StringUtils.repeat("x", 4096)}) {
+            body.set(response);
+            org.springframework.mock.web.MockHttpServletResponse outgoing = new org.springframework.mock.web.MockHttpServletResponse();
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(new org.springframework.mock.web.MockHttpServletRequest(), outgoing));
+            try {
+                ServiceException e = assertThrows(ServiceException.class, () -> client.planBusinessQuery(provider,"s","q","{}"));
+                boolean missing = response.contains("\"code\"");
+                assertEquals(missing, e.getMessage().contains("所选模型"));
+                assertEquals(missing ? "model-settings" : null, outgoing.getHeader("X-VLS-Assistant-Recovery"));
+                assertFalse(e.getMessage().contains("model_not_found"));
+            } finally {
+                org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+            }
+        }
+    }
+
+    @Test
+    void failedPlanningReportsNoNewBusinessActionWithoutReplayingTheModelRequest() {
+        AtomicInteger attempts = new AtomicInteger();
+        AtomicInteger status = new AtomicInteger(503);
+        server.createContext("/v1/chat/completions", exchange -> {
+            attempts.incrementAndGet();
+            reply(exchange, status.get(), status.get() == 200 ? "invalid-json" : "private upstream diagnostic");
+        });
+        for (int code : new int[]{503, 429, 200}) {
+            status.set(code);
+            ServiceException error = assertThrows(ServiceException.class, () ->
+                client.planBusinessQuery(provider, "instructions", "question", "{}"));
+            assertEquals(Integer.valueOf(code == 200 ? 502 : code), error.getCode());
+            assertTrue(error.getMessage().contains("未执行新的 VLS 操作"));
+            assertFalse(error.getMessage().contains("private upstream"));
+        }
+        assertEquals(3, attempts.get());
+    }
+
+    @Test
     void streamsTextPageCodeThroughTheSelectedRelayModel() {
         AtomicReference<JSONObject> sent = new AtomicReference<>();
         server.createContext("/v1/chat/completions", exchange -> {

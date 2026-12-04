@@ -26,6 +26,23 @@ import static org.mockito.Mockito.when;
 
 @Tag("dev")
 class OpenAiVisionClientTest {
+	@Test
+	void exposesOnlyTheCurrentRequestsRelayIdentifier() {
+		org.springframework.mock.web.MockHttpServletResponse response = new org.springframework.mock.web.MockHttpServletResponse();
+		org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+			new org.springframework.web.context.request.ServletRequestAttributes(new org.springframework.mock.web.MockHttpServletRequest(), response));
+		try {
+			for (String value : new String[] {null, "Bearer dummy", "dummy\r\nInjected: header"}) {
+				OpenAiVisionClient.exposeRelayRequestId(value);
+				org.junit.jupiter.api.Assertions.assertNull(response.getHeader("X-VLS-Model-Request-Id"));
+			}
+			String id = "20261203094000123456789decafbadABcd1234";
+			OpenAiVisionClient.exposeRelayRequestId(id);
+			assertEquals(id, response.getHeader("X-VLS-Model-Request-Id"));
+		} finally {
+			org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+		}
+	}
 
 	private final LlmApiKeyCipher apiKeyCipher = mock(LlmApiKeyCipher.class);
 	private final VlsLlmReviewProperties properties = new VlsLlmReviewProperties();

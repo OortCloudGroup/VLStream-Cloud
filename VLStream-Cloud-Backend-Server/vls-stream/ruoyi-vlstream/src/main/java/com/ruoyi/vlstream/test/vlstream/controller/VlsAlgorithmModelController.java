@@ -353,29 +353,19 @@ public class VlsAlgorithmModelController extends BladeController {
 		try {
 			modelFileDownloadService.downloadModel(id, type, response);
 		} catch (IllegalArgumentException e) {
-			writeDownloadError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+			ArtifactDownloadError.write(response, HttpServletResponse.SC_BAD_REQUEST, "Invalid artifact request");
 		} catch (java.io.FileNotFoundException e) {
-			writeDownloadError(response, HttpServletResponse.SC_NOT_FOUND, e.getMessage());
+			ArtifactDownloadError.write(response, HttpServletResponse.SC_NOT_FOUND, "Artifact not found");
+		} catch (com.ruoyi.vlstream.test.vlstream.service.ModelArtifactObjectStore.ArchiveReadException e) {
+			log.warn("模型下载未能打开原归档文件", e);
+			ArtifactDownloadError.write(response, HttpServletResponse.SC_BAD_GATEWAY, "Registered archive could not be read");
 		} catch (Exception e) {
 			log.error("下载模型文件失败", e);
-			writeDownloadError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Download failed: " + e.getMessage());
+			ArtifactDownloadError.write(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Artifact download failed");
 		}
 	}
 
-	/**
-	 * in not failed .
-	 */
-	private void writeDownloadError(HttpServletResponse response, int status, String message) {
-		try {
-			if (!response.isCommitted()) {
-				response.setStatus(status);
-				response.setContentType("text/plain;charset=UTF-8");
-				response.getWriter().write(message);
-			}
-		} catch (Exception ex) {
-			log.error("写入下载错误响应失败", ex);
-		}
-	}
+
 
 	@Operation(description = "部署模型")
 	@SaCheckPermission(value = {"vls:menu:algorithm-model", "vls:menu:algorithm-arrangement", "vls:menu:vlstream:device"}, mode = SaMode.OR)

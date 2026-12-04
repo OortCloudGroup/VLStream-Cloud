@@ -10,6 +10,7 @@ public class DatasetGenerationReport {
     private String status = "CHECKED";
     private String datasetId;
     private String reference;
+    private String versionId;
     private String jobId;
     private String message;
     private int checkedImages;

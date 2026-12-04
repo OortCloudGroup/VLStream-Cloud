@@ -45,6 +45,24 @@ test('tree and flat navigation share selected category and catalog filtering API
 })
 import { runInNewContext } from 'node:vm'
 
+test('preset cards can dispatch and publish without allowing edits or deletion', async () => {
+ const source = readFileSync(new URL('../src/views/AlgorithmWarehouse/components/AlgorithmCatalogView.vue', import.meta.url), 'utf8')
+ const handler = source.slice(source.indexOf('async function handleAlgorithmCommand('), source.indexOf('const TreePreview'))
+ const actions = []
+ const runCommand = runInNewContext(handler + '\nhandleAlgorithmCommand', {
+  emit: command => actions.push(command),
+  ElMessageBox: { confirm: () => assert.fail('read-only algorithms must not prompt for deletion') }
+ })
+ const preset = { id: '1', catalogSeed: true, catalogReadOnly: true }
+ const foreign = { id: '2', catalogSeed: false, catalogReadOnly: true }
+ for (const command of ['edit', 'deploy', 'publish', 'delete']) {
+  await runCommand(command, preset)
+  await runCommand(command, foreign)
+ }
+ await runCommand('edit', { id: '3', catalogReadOnly: false })
+ assert.deepEqual(actions, ['deploy', 'publish', 'edit'])
+})
+
 for (const loaded of [false, true]) {
  test(`algorithm save ${loaded ? 'saves loaded review' : 'preserves unloaded review without a write'}`, async () => {
   const source=readFileSync(new URL('../src/views/AlgorithmWarehouse/AlgorithmManagement.vue',import.meta.url),'utf8')

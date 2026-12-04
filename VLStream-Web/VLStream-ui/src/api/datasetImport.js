@@ -17,6 +17,8 @@ export const getDatasetUpload = (id, signal) => call('/uploads/' + encodeURIComp
 export const retryDatasetImport = (id, expectedRevision) => call(`/imports/${id}/retry`, 'post', undefined,
   expectedRevision == null ? undefined : { expectedRevision })
 export const cancelDatasetImport = id => call(`/uploads/${id}`, 'delete')
+export const cancelConfirmedDatasetImport = (id, expectedState, expectedRevision) =>
+  call(`/imports/${id}/cancel-confirmed`, 'post', undefined, {expectedState,expectedRevision})
 export const listDatasetSources = params => call('/sources', 'get', undefined, params)
 export const saveDatasetSource = (id, data) => call(id ? `/sources/${id}` : '/sources', id ? 'put' : 'post', data)
 export const deleteDatasetSource = id => call(`/sources/${id}`, 'delete')

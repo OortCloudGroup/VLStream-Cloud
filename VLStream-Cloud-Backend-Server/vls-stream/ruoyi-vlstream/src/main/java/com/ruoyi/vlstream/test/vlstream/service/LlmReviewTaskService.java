@@ -64,6 +64,39 @@ public class LlmReviewTaskService {
 	/** Review a persisted event without creating another formal event or enabling future reviews. */
 	@Transactional(rollbackFor = Exception.class)
 	public LlmReviewTask reviewExistingEvent(String eventId) {
+		return reviewExistingEvent(eventId, null);
+	}
+
+	@Transactional(rollbackFor = Exception.class)
+	public LlmReviewTask reviewExistingEvent(String eventId, String expected) {
+		ReviewInput input = inspectExistingEvent(eventId);
+		if (input.existing != null) return input.existing;
+		if (expected != null && !expected.equals(input.fingerprint())) {
+			throw new ServiceException("事件图片或视觉复核配置已变化，请重新核对后确认。", 409);
+		}
+		return insertTask(input.event, input.config, input.provider.getId(), input.algorithmId(), eventId);
+	}
+
+	@lombok.RequiredArgsConstructor
+	static class ReviewInput {
+		final JSONObject event;
+		final AlgorithmLlmReviewConfig config;
+		final LlmProvider provider;
+		final LlmReviewTask existing;
+
+		Long algorithmId() { return event.getJSONObject("mqttPayload").getLong("algorithmId"); }
+
+		String fingerprint() {
+			return org.apache.commons.codec.digest.DigestUtils.sha256Hex(JSONUtil.toJsonStr(java.util.Arrays.asList(
+				event.getStr("tenantId"), event.getStr("deviceId"), event.getStr("sourceMessageId"),
+				event.getStr("deviceEventId"), event.getStr("mediaId"), algorithmId(), provider.getId(),
+				provider.getModelName(), provider.getBaseUrl(), provider.getApiKeyCiphertext(), config.getPromptTemplate(), config.getDecisionThreshold(),
+				config.getMaxRetries(), config.getFailureStrategy(), config.getImageMode())));
+		}
+	}
+
+	/** Reuse the same tenant, device, attachment and provider checks for a preview and submission. */
+	ReviewInput inspectExistingEvent(String eventId) {
 		String tenantId = TenantContextHolder.getTenantId();
 		if (StringUtils.isAnyBlank(eventId, tenantId)) throw new ServiceException("事件编号或可信租户不能为空");
 		if (!Boolean.TRUE.equals(properties.getEnabled())) throw new ServiceException("当前环境的大模型复核服务未启用");
@@ -73,7 +106,7 @@ public class LlmReviewTaskService {
 			throw new ServiceException("当前事件缺少设备上报信息，无法发起大模型复核");
 		}
 		LlmReviewTask existing = existingTask(event);
-		if (existing != null) return existing;
+		if (existing != null) return new ReviewInput(event, null, null, existing);
 		JSONObject payload = event.getJSONObject("mqttPayload");
 		Long algorithmId = parseLong(payload == null ? null : payload.getStr("algorithmId"));
 		AlgorithmLlmReviewConfig config = managementService.getEventReviewConfig(algorithmId);
@@ -82,7 +115,7 @@ public class LlmReviewTaskService {
 		candidates.add(event.getStr("mediaId"));
 		cn.hutool.json.JSONArray media = payload == null ? null : payload.getJSONArray("media");
 		if (media != null) {
-			for (int index = 0; index < media.size(); index++) candidates.add(media.getJSONObject(index).getStr("mediaId"));
+			for (int index = 0; index < media.size(); index++) candidates.add(attachmentId(media.get(index)));
 		}
 		DeviceMediaUpload image = null;
 		for (String mediaId : candidates) {
@@ -90,14 +123,14 @@ public class LlmReviewTaskService {
 			if (upload != null && tenantId.equals(upload.getTenantId())
 				&& event.getStr("deviceId").equals(upload.getDeviceId())
 				&& event.getStr("sourceMessageId").equals(upload.getBoundEventMessageId())
-				&& "BOUND".equals(upload.getUploadStatus()) && !DeviceMediaUploadService.isVideoType(upload.getContentType())) {
+				&& "BOUND".equals(upload.getUploadStatus()) && DeviceMediaUploadService.isSupportedImageType(upload.getContentType())) {
 				image = upload;
 				break;
 			}
 		}
 		if (image == null) throw new ServiceException("当前事件缺少本环境已绑定的抓拍图片，无法进行视觉复核");
 		event.set("mediaId", image.getMediaId());
-		return insertTask(event, config, provider.getId(), algorithmId, eventId);
+		return new ReviewInput(event, config, provider, null);
 	}
 
 	private LlmReviewTask existingTask(JSONObject event) {
@@ -137,6 +170,7 @@ public class LlmReviewTaskService {
 		if (DeviceMediaUploadService.isVideoType(upload.getContentType())) {
 			throw new ServiceException("当前事件要求图片复核，请同时上报抓拍图片和视频");
 		}
+		if (!DeviceMediaUploadService.isSupportedImageType(upload.getContentType())) throw new ServiceException("抓拍图片类型不受支持，请上传 JPEG、PNG 或 WebP");
 		if (config.getProviderId() == null) throw new ServiceException("当前事件已开启复核，请先配置视觉大模型");
 
 		JSONObject event = new JSONObject();
@@ -247,7 +281,7 @@ public class LlmReviewTaskService {
 			LlmProvider provider = providerForUse(task.getProviderId(), true);
 			JSONObject event = JSONUtil.parseObj(task.getEventPayloadJson());
 			JSONObject config = JSONUtil.parseObj(task.getConfigSnapshotJson());
-			byte[] fullImage = mediaUploadService.readBoundImage(task.getMediaId(),
+			byte[] fullImage = mediaUploadService.readBoundImage(task.getMediaId(), task.getTenantId(), task.getDeviceId(), task.getSourceMessageId(),
 				defaultInt(properties.getMaxImageBytes(), 10485760));
 			List<byte[]> images = selectImages(fullImage, event.getJSONObject("mqttPayload"),
 				config.getStr("imageMode"));
@@ -342,6 +376,12 @@ public class LlmReviewTaskService {
 			.build());
 	}
 
+	private String attachmentId(Object entry) {
+		if (!(entry instanceof JSONObject)) return null;
+		Object id = ((JSONObject) entry).get("mediaId");
+		return id instanceof String && StringUtils.isNotBlank((String) id) ? (String) id : null;
+	}
+
 	private List<String> boundMediaIds(JSONObject payload, boolean video, LlmReviewTask task) {
 		List<String> ids = new ArrayList<String>();
 		cn.hutool.json.JSONArray media = payload == null ? null : payload.getJSONArray("media");
@@ -350,13 +390,14 @@ public class LlmReviewTaskService {
 			return ids;
 		}
 		for (int index = 0; index < media.size(); index++) {
-			DeviceMediaUpload item = mediaUploadService.getByMediaId(media.getJSONObject(index).getStr("mediaId"));
-			if (item == null || !"BOUND".equals(item.getUploadStatus())
+			String mediaId = attachmentId(media.get(index));
+			DeviceMediaUpload item = mediaId == null ? null : mediaUploadService.getByMediaId(mediaId);
+			if (item == null || !task.getTenantId().equals(item.getTenantId()) || !"BOUND".equals(item.getUploadStatus())
 				|| !task.getDeviceId().equals(item.getDeviceId())
 				|| !task.getSourceMessageId().equals(item.getBoundEventMessageId())) {
 				throw new ServiceException("复核事件媒体关联无效");
 			}
-			if (DeviceMediaUploadService.isVideoType(item.getContentType()) == video) ids.add(item.getMediaId());
+			if (video ? DeviceMediaUploadService.isVideoType(item.getContentType()) : DeviceMediaUploadService.isSupportedImageType(item.getContentType())) ids.add(item.getMediaId());
 		}
 		return ids;
 	}

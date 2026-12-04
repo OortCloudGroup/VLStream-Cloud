@@ -25,8 +25,8 @@ public class VlsSmartAnnotationController {
 
     @GetMapping
     public R<IPage<SmartAnnotationTask>> list(@RequestParam(required = false) Long datasetId, @RequestParam(defaultValue = "1") int page,
-                                             @RequestParam(name = "mode", defaultValue = "compute") String mode) {
-        return R.data(service.list(datasetId, page, mode));
+                                             @RequestParam(name = "mode", defaultValue = "compute") String mode, @RequestParam(name = "taskName", required = false) String taskName) {
+        return R.data(service.list(datasetId, page, mode, taskName));
     }
     @GetMapping("/options/{datasetId}")
     public R<Map<String, Object>> options(@PathVariable Long datasetId, @RequestParam(defaultValue = "false") boolean forActiveLearning) {
@@ -73,7 +73,14 @@ public class VlsSmartAnnotationController {
         service.rerunLlmPilot(id, request.getPrompt(), request.getExpectedRoundId(), request.getExpectedPrompt());
         return R.data(true);
     }
-    @PostMapping("/{id}/finish") public R<Boolean> finish(@PathVariable Long id) { service.finish(id); return R.data(true); }
+    @PostMapping("/{id}/finish") public R<Boolean> finish(@PathVariable Long id, @RequestParam(required = false) String expectedReviewRevision) {
+        service.finish(id, expectedReviewRevision);
+        return R.data(true);
+    }
+    @PostMapping(value = "/{id}/finish", params = "versionReceipt=true")
+    public R<DatasetVersion> finishVersion(@PathVariable Long id, @RequestParam String expectedReviewRevision) {
+        return R.data(service.finishVersion(id, expectedReviewRevision));
+    }
     @PostMapping("/{id}/retry") public R<Boolean> retry(@PathVariable Long id) { service.retry(id); return R.data(true); }
     @PostMapping("/{id}/cancel") public R<Boolean> cancel(@PathVariable Long id) { service.cancel(id); return R.data(true); }
     @GetMapping("/{id}/logs") public R<String> logs(@PathVariable Long id) { return R.data(worker.logs(id)); }

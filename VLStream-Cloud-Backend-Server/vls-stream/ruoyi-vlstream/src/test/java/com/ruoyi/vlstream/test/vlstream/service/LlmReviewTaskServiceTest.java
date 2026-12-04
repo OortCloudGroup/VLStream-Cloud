@@ -37,6 +37,7 @@ import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @Tag("dev")
@@ -44,6 +45,19 @@ class LlmReviewTaskServiceTest {
 
 	@AfterEach
 	void clearTenant() { TenantContextHolder.clear(); }
+
+	@Test void checkingDoesNotQueueAReviewAndChangedConfigurationRequiresAnotherConfirmation() {
+		Fixture f = new Fixture(true);
+		f.existingEvent();
+		String id = "camera-20261116-4";
+		String stamp = f.service.inspectExistingEvent(id).fingerprint();
+		verify(f.taskMapper, never()).insertIgnore(any());
+		verifyNoInteractions(f.visionClient);
+		f.systemProvider.setModelName("another-model");
+		assertThrows(ServiceException.class, () -> f.service.reviewExistingEvent(id, stamp));
+		verify(f.taskMapper, never()).insertIgnore(any());
+		assertEquals("PENDING", f.service.reviewExistingEvent(id, f.service.inspectExistingEvent(id).fingerprint()).getReviewStatus());
+	}
 
 	@Test
 	void submitsExistingEventUsingDisabledAlgorithmConfigAndBoundImage() {
@@ -56,6 +70,27 @@ class LlmReviewTaskServiceTest {
 		assertEquals("检查告警", JSONUtil.parseObj(task.getConfigSnapshotJson()).getStr("promptTemplate"));
 		verify(fixture.sink, never()).report(any());
 	}
+
+	@Test
+    void skipsUnsupportedPrimaryAndUsesBoundSupportedAttachment() {
+        Fixture fixture = new Fixture(true);
+        JSONObject event = fixture.existingEvent();
+        DeviceMediaUpload image = fixture.media.getByMediaId("media-1");
+        DeviceMediaUpload primary = fixture.upload();
+        primary.setContentType("application/octet-stream"); primary.setTenantId(image.getTenantId());
+        primary.setDeviceId(image.getDeviceId()); primary.setBoundEventMessageId(image.getBoundEventMessageId());
+        primary.setUploadStatus("BOUND"); primary.setMediaId("unknown");
+        when(fixture.media.getByMediaId("unknown")).thenReturn(primary);
+        event.set("mediaId", "unknown");
+        event.getJSONObject("mqttPayload").set("media", new cn.hutool.json.JSONArray());
+        assertThrows(ServiceException.class, () -> fixture.service.reviewExistingEvent("camera-20261116-4"));
+        verify(fixture.taskMapper, never()).insertIgnore(any());
+        event.getJSONObject("mqttPayload").getJSONArray("media").add("invalid attachment");
+        event.getJSONObject("mqttPayload").getJSONArray("media").add(new JSONObject().set("mediaId",42));
+        assertThrows(ServiceException.class, () -> fixture.service.reviewExistingEvent("camera-20261116-4"));
+        event.getJSONObject("mqttPayload").getJSONArray("media").add(new JSONObject().set("mediaId","media-1"));
+        assertEquals("media-1", fixture.service.reviewExistingEvent("camera-20261116-4").getMediaId());
+    }
 
 	@Test
 	void repeatedSubmissionReturnsExistingTask() {
@@ -108,7 +143,7 @@ class LlmReviewTaskServiceTest {
 			LlmReviewTask task = fixture.service.reviewExistingEvent("camera-20261116-4");
 			OpenAiVisionClient.VisionDecision decision = new OpenAiVisionClient.VisionDecision();
 			decision.setDecision(verdict); decision.setConfidence(new BigDecimal("0.95"));
-			when(fixture.media.readBoundImage(anyString(), anyInt())).thenReturn(new byte[]{1});
+			when(fixture.media.readBoundImage(eq("media-1"), eq("000000"), eq("CAM-1"), eq("message-1"), anyInt())).thenReturn(new byte[]{1});
 			when(fixture.visionClient.review(any(), anyString(), anyList())).thenReturn(decision);
 			when(fixture.taskMapper.finishAttempt(any(), anyString(), anyString(), anyString(), anyInt(), any(),
 				nullable(String.class), nullable(BigDecimal.class), nullable(String.class), nullable(String.class),
@@ -218,6 +253,24 @@ class LlmReviewTaskServiceTest {
 	}
 
 	@Test
+	void foreignTenantAttachmentCannotBePublishedWithAnOtherwiseMatchingDeviceAndMessage() {
+		Fixture f = new Fixture(true);
+		LlmReviewTask task = new LlmReviewTask();
+		task.setId(1L); task.setTenantId("000000"); task.setDeviceId("CAM-1"); task.setSourceMessageId("message-1");
+		JSONObject payload = f.envelope().getJSONObject("payload");
+		payload.set("media", new cn.hutool.json.JSONArray().put(new JSONObject().set("mediaId","media-1")));
+		task.setEventPayloadJson(new JSONObject().set("eventTime",1L).set("mqttPayload",payload).toString());
+		when(f.taskMapper.selectById(1L)).thenReturn(task);
+		DeviceMediaUpload attachment = f.upload();
+		attachment.setUploadStatus("BOUND"); attachment.setDeviceId("CAM-1");
+		attachment.setBoundEventMessageId("message-1"); attachment.setTenantId("another-tenant");
+		when(f.media.getByMediaId("media-1")).thenReturn(attachment);
+		assertThrows(ServiceException.class, () -> f.service.manualDecision(1L,"CONFIRMED"));
+		verify(f.sink,never()).report(any());
+		verify(f.taskMapper,never()).updateById(any(LlmReviewTask.class));
+	}
+
+	@Test
 	void automaticReviewCreatesFormalEventOnlyForConfirmedVerdict() throws Exception {
 		for (String verdict : new String[]{"CONFIRMED", "REJECTED", "UNCERTAIN"}) {
 			Fixture fixture = new Fixture(true);
@@ -233,7 +286,7 @@ class LlmReviewTaskServiceTest {
 			assertEquals(null, task.getFormalEventId());
 			OpenAiVisionClient.VisionDecision decision = new OpenAiVisionClient.VisionDecision();
 			decision.setDecision(verdict); decision.setConfidence(new BigDecimal("0.95"));
-			when(fixture.media.readBoundImage(anyString(), anyInt())).thenReturn(new byte[]{1});
+			when(fixture.media.readBoundImage(eq("media-1"), eq("000000"), eq("CAM-1"), eq("message-1"), anyInt())).thenReturn(new byte[]{1});
 			when(fixture.visionClient.review(any(), anyString(), anyList())).thenReturn(decision);
 			when(fixture.sink.report(any())).thenReturn(com.ruoyi.vlstream.test.vlstream.pojo.dto.ActiveSafetyEventReportResult
 				.builder().activeSafetyEventId("formal-new").build());
@@ -266,6 +319,23 @@ class LlmReviewTaskServiceTest {
 			nullable(String.class), nullable(BigDecimal.class), nullable(String.class), nullable(String.class), anyString(), eq(null), any());
 		verify(fixture.sink, never()).report(any());
 		verify(fixture.visionClient, never()).review(any(), anyString(), anyList());
+	}
+
+	@Test
+	void workerDoesNotSendAnImageWhenItsOriginalReportBindingCannotBeVerified() {
+		Fixture f = new Fixture(true);
+		f.existingEvent();
+		LlmReviewTask task = f.service.reviewExistingEvent("camera-20261116-4");
+		task.setConfigSnapshotJson("{\"maxRetries\":0}");
+		when(f.media.readBoundImage(eq("media-1"),eq("000000"),eq("CAM-1"),eq("message-1"),anyInt()))
+			.thenThrow(new ServiceException("抓拍与原始上报不匹配"));
+		f.stubFinish();
+		f.service.processClaimed(task,"worker");
+		verify(f.media).readBoundImage(eq("media-1"),eq("000000"),eq("CAM-1"),eq("message-1"),anyInt());
+		verifyNoInteractions(f.visionClient);
+		verify(f.sink,never()).report(any());
+		verify(f.taskMapper).finishAttempt(eq(task.getId()),eq("000000"),eq("worker"),eq("MANUAL_REVIEW"),eq(1),any(),
+			nullable(String.class),nullable(BigDecimal.class),nullable(String.class),nullable(String.class),anyString(),eq(task.getFormalEventId()),any());
 	}
 
 	@Test
@@ -348,7 +418,7 @@ class LlmReviewTaskServiceTest {
 
 		DeviceMediaUpload upload() {
 			DeviceMediaUpload upload = new DeviceMediaUpload();
-			upload.setMediaId("media-1");
+			upload.setMediaId("media-1"); upload.setContentType("image/jpeg");
 			return upload;
 		}
 	}

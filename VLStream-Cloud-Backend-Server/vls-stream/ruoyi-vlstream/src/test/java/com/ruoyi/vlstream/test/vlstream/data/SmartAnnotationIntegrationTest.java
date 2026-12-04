@@ -330,6 +330,13 @@ class SmartAnnotationIntegrationTest {
             .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(21))
             .andExpect(jsonPath("$.data.records.length()").value(20))
             .andExpect(jsonPath("$.data.records[?(@.mode == 'llm')]").isEmpty());
+        api.perform(get(path).param("taskName", "list-0"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(1))
+            .andExpect(jsonPath("$.data.records[0].taskName").value("list-0"));
+        api.perform(get(path).param("taskName", "list-0").param("mode", "llm"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(0));
+        api.perform(get(path).param("taskName", "%"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(0));
         api.perform(get(path).param("mode", "compute").param("page", "2"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(21))
             .andExpect(jsonPath("$.data.records.length()").value(1))
@@ -388,6 +395,18 @@ class SmartAnnotationIntegrationTest {
             assertEquals("CANCELLED", visionState(sample));
         });
         verify(provider).verifyBinding(eq("tenant-a"), eq(400L), eq("vision-test"), anyString());
+    }
+
+    @Test void unexpectedProviderErrorRecordsItsStageWithoutLeakingProviderDetails() throws Exception {
+        Long sample = visionImage(1);
+        LlmAnnotationProviderService provider = visionProvider();
+        when(provider.annotate(eq("tenant-a"), eq(400L), eq("vision-test"), anyString(), anyString(), any(byte[].class)))
+            .thenThrow(new IllegalStateException("private provider detail"));
+        SmartAnnotationTask task = createVision();
+        context.getBean(SmartAnnotationLlmWorker.class).advance(task.getId());
+        assertEquals("FAILED", visionState(sample));
+        assertEquals("标注失败步骤：等待模型服务返回", jdbc.queryForObject(
+            "SELECT review_error FROM vls_smart_annotation_candidate WHERE task_id=? AND image_id=?", String.class, task.getId(), sample));
     }
 
     @Test void visionThresholdAndRetryPreserveAcceptedAndManualCandidates() throws Exception {
@@ -485,6 +504,7 @@ class SmartAnnotationIntegrationTest {
         assertTrue(visionReviewCandidates(id, "PILOT").isEmpty());
         assertEquals(1, data.snapshot(dataset).getInstances().size());
 
+        String previousFinishRevision = (String) smart.detail(id).get("finishReviewRevision");
         List<SmartAnnotationCandidate> checks = visionReviewCandidates(id, "SPOT_CHECK");
         assertEquals(2, checks.size());
         assertThrows(ServiceException.class, () -> smart.confirmBatch(id, Collections.singletonList(checks.get(0).getId())));
@@ -499,7 +519,11 @@ class SmartAnnotationIntegrationTest {
         SmartAnnotationRequests.Review skip = new SmartAnnotationRequests.Review();
         skip.setSkip(true);
         smart.review(id, checks.get(1).getId(), skip);
-        api.perform(post(task + "/finish")).andExpect(status().isOk());
+        int versionsBeforeFinish = data.versions(dataset).size();
+        assertThrows(ServiceException.class, () -> smart.finish(id, previousFinishRevision));
+        assertEquals("REVIEW", smart.task(id).getTaskState());
+        assertEquals(versionsBeforeFinish, data.versions(dataset).size());
+        api.perform(post(task + "/finish").param("expectedReviewRevision", (String) smart.detail(id).get("finishReviewRevision"))).andExpect(status().isOk());
         api.perform(get(task)).andExpect(status().isOk()).andExpect(jsonPath("$.data.task.taskState").value("COMPLETED"));
         assertEquals(2, data.snapshot(dataset).getInstances().size());
         DatasetVersion version = data.version(dataset, data.versions(dataset).get(0).getId());

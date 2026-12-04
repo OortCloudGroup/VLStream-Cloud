@@ -734,7 +734,13 @@ const next = () => run(async () => {
   clearPredictions()
   await refresh()
 })
-const finish = () => run(async () => { await ElMessageBox.confirm(uiText('完成任务并保存数据集版本。未确认结果会保留在任务记录中，不会自动写入正式标注。'), uiText('完成智能标注')); await finishSmartTask(detail.value.task.id); await refresh() })
+const finish = () => run(async () => {
+  const taskId = detail.value.task.id
+  const revision = detail.value.finishReviewRevision
+  await ElMessageBox.confirm(uiText('完成任务并保存数据集版本。未确认结果会保留在任务记录中，不会自动写入正式标注。'), uiText('完成智能标注'))
+  await finishSmartTask(taskId, revision)
+  await refresh()
+})
 const cancel = () => run(async () => {
   await ElMessageBox.confirm(uiText(llmTask.value
     ? '取消会停止提交后续图片。已发出的模型请求可能仍会完成并产生费用，已确认标注会保留。'

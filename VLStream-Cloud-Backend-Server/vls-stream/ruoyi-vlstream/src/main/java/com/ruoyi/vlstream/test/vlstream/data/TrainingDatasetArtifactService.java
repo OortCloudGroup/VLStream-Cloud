@@ -87,6 +87,7 @@ public class TrainingDatasetArtifactService {
                 || !saved.getVersionId().toString().equals(version.path("versionId").asText())) throw new IOException("生成检查清单与版本不一致");
             DatasetGenerationReport report = new DatasetGenerationReport();
             report.setDatasetId(datasetId.toString()); report.setReference(saved.getReference()); report.setStatus("READY");
+            report.setVersionId(saved.getVersionId().toString());
             report.setCheckedImages(version.path("train").asInt() + version.path("val").asInt());
             for (com.fasterxml.jackson.databind.JsonNode correction : details.path("corrections")) {
                 if (!correction.path("imageId").isTextual() || !correction.path("imageId").asText().matches("[0-9]+")) throw new IOException("检查清单图片编号无效");

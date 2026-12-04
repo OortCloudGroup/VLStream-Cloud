@@ -18,4 +18,5 @@ public class DatasetVersion extends TenantEntity {
     private Integer sampleCount;
     private Integer trainCount;
     private Integer validationCount;
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false) private Boolean trainingPackageReady;
 }

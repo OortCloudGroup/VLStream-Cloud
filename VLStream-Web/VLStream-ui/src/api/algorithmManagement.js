@@ -352,18 +352,6 @@ export function deployAlgorithmToDevices(algorithmId, deviceIds) {
 }
 
 /**
- * algorithm
- * @param {number} algorithmId algorithmID
- * @param {Object} testData data ( )
- */
-export function evaluateAlgorithm(algorithmId) {
-  return request({
-    url: `/vlsAlgorithm/${algorithmId}/evaluate`,
-    method: 'post'
-  })
-}
-
-/**
  * Get algorithm
  */
 export function getAlgorithmCategoryStatistics() {

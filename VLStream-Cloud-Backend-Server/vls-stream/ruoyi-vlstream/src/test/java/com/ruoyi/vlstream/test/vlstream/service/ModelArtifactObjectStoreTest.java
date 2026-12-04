@@ -72,6 +72,17 @@ class ModelArtifactObjectStoreTest {
         verifyNoInteractions(client, jdbc);
     }
 
+    @Test void unavailableRegisteredArchiveDoesNotWriteSubstituteBytes() {
+        ModelArtifactObjectStore.StoredArtifact original = new ModelArtifactObjectStore.StoredArtifact("fixed","original/key","best.pt",3,"hash");
+        when(client.getObjectContent("original/key")).thenThrow(new IllegalStateException("unavailable private endpoint"));
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        assertThrows(ModelArtifactObjectStore.ArchiveReadException.class, () -> store.stream(original,output));
+        assertEquals(0,output.size());
+        verify(store).client("fixed");
+        verify(client).getObjectContent("original/key");
+        verifyNoMoreInteractions(client);
+    }
+
     @Test void pinnedWritesAndReusesVerifiedBytesOnlyInTheOriginalStore() throws Exception {
         String location = "endpoint-a|Y|models";
         StorageTarget target = new StorageTarget("submitter", "models", ModelArtifactObjectStore.hash(location));

@@ -57,11 +57,22 @@ public class ModelArtifactObjectStore {
     }
 
     public void stream(StoredArtifact artifact, OutputStream output) throws IOException {
-        try (InputStream input = client(artifact.configKey).getObjectContent(artifact.objectKey)) {
+        InputStream source;
+        try {
+            source = client(artifact.configKey).getObjectContent(artifact.objectKey);
+        } catch (RuntimeException ex) {
+            throw new ArchiveReadException(ex);
+        }
+        try (InputStream input = source) {
             byte[] buffer = new byte[65536];
             int length;
             while ((length = input.read(buffer)) != -1) output.write(buffer, 0, length);
         } catch (RuntimeException e) { throw new IOException("MinIO 模型读取失败", e); }
+    }
+
+    /** The fixed archive location failed to supply the registered object. */
+    public static final class ArchiveReadException extends IOException {
+        public ArchiveReadException(Throwable cause) { super("无法打开原归档文件", cause); }
     }
 
     protected OssClient client(String configKey) {

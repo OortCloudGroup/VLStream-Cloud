@@ -98,6 +98,18 @@ class DatasetImportRetryIntegrationTest {
     }
 
     @Test
+    void confirmedCancellationBindsStateAndAttemptUnderTheJobLock() {
+        insert(109,"QUEUED",false);
+        jdbc.update("UPDATE vls_dataset_import_job SET import_type='s3-file',retry_revision=2 WHERE id=109");
+        assertThrows(ServiceException.class, () -> transaction.executeWithoutResult(tx -> uploads.cancel(109L,"QUEUED",1)));
+        assertThrows(ServiceException.class, () -> transaction.executeWithoutResult(tx -> uploads.cancel(109L,"UPLOADING",2)));
+        assertEquals("QUEUED",uploads.get(109L).getJobState());
+        jdbc.execute("CREATE TABLE IF NOT EXISTS vls_dataset_upload_part (job_id BIGINT)");
+        transaction.executeWithoutResult(tx -> uploads.cancel(109L,"QUEUED",2));
+        assertEquals("CANCELLED",uploads.get(109L).getJobState());
+    }
+
+    @Test
     void failedAndPartialRequeueTheSameRowAndKeepPriorCountsUntilWorkerFinishes() {
         insert(101, "FAILED", false);
         insert(102, "PARTIAL", false);

@@ -19,7 +19,11 @@
         <el-table-column :label="$tp('模型')" min-width="220">
           <template #default="{ row }">
             <el-select v-if="row.systemProvider" :model-value="row.modelName" filterable :disabled="!row.authorized || modelSaving" :loading="modelsLoading" :aria-label="$tp('选择模型')" @visible-change="visible => visible && loadModels(row)" @change="value => changeSystemModel(row, value)">
-              <el-option v-for="name in modelOptions(row)" :key="name" :label="name" :value="name" />
+              <el-option v-if="row.modelName && !modelCatalogues[row.id]?.includes(row.modelName)"
+                :value="row.modelName" :label="row.modelName" disabled>
+                {{ row.modelName }} · {{ $tp(Array.isArray(modelCatalogues[row.id]) ? '已配置，当前目录未列出' : '已配置，目录尚未确认') }}
+              </el-option>
+              <el-option v-for="name in modelCatalogues[row.id] || []" :key="name" :label="name" :value="name" />
             </el-select>
             <span v-else>{{ row.modelName }}</span>
           </template>
@@ -77,6 +81,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { createLlmProvider, deleteLlmProvider, getLlmProviders, getOortCloudLlmAuthorization, testLlmProvider, updateLlmProvider, getLlmProviderModels, revokeOortCloudLlm, selectOortCloudLlmModel } from '@/api/llmReview'
 
 import { syncLlmAuthorization } from '@/utils/llmAuthorization'
+import { watchModelAuthorization } from '@/utils/assistantPlatformScope.mjs'
 import { authManager } from '@/utils/auth'
 
 const providers = ref([])
@@ -84,6 +89,7 @@ const authorizationSaving = ref(false)
 const modelSaving = ref(false)
 const modelsLoading = ref(false)
 const modelCatalogues = ref({})
+const catalogueIdentities = new Map()
 let active = true
 let loadVersion = 0
 const modelOptions = row => [...new Set([row.modelName, ...(modelCatalogues.value[row.id] || [])].filter(Boolean))]
@@ -92,17 +98,22 @@ async function loadModels(row) {
   if (modelsLoading.value) return
   const identity = authManager.getIdentitySnapshot()
   modelsLoading.value = true
+  delete modelCatalogues.value[row.id]
+  catalogueIdentities.delete(row.id)
   try {
     const response = await getLlmProviderModels(row.id)
     if (!active || !authManager.isIdentityCurrent(identity)) return
-    if (Number(response.code) !== 200) throw new Error('Model catalogue unavailable')
-    modelCatalogues.value[row.id] = response.data || []
+    if (Number(response.code) !== 200 || !Array.isArray(response.data) || response.data.some(name => typeof name !== 'string' || !name.trim())) throw new Error('Model catalogue unavailable')
+    modelCatalogues.value[row.id] = [...new Set(response.data)]
+    catalogueIdentities.set(row.id, identity)
   } catch {
     if (active && authManager.isIdentityCurrent(identity)) ElMessage.warning(uiText('模型列表加载失败，已保留当前模型，请稍后重试'))
   } finally { modelsLoading.value = false }
 }
 
 async function changeSystemModel(row, modelName) {
+  if (!row.systemProvider || !row.authorized || modelSaving.value || modelsLoading.value || modelName === row.modelName ||
+      !modelCatalogues.value[row.id]?.includes(modelName) || !authManager.isIdentityCurrent(catalogueIdentities.get(row.id))) return
   const identity = authManager.getIdentitySnapshot()
   modelSaving.value = true
   try {
@@ -125,6 +136,7 @@ async function changeAuthorization(row) {
       if (!current()) return
       if (Number(response.code) !== 200) throw new Error('Revoke failed')
       modelCatalogues.value = {}
+      catalogueIdentities.clear()
     } else {
       const mode = await authManager.getTenantMode()
       if (!current()) return
@@ -236,13 +248,14 @@ async function runTest() {
   } catch (error) { ElMessage.error(errorMessage(error, uiText('测试失败'))) } finally { testing.value = false }
 }
 
+let stopWatchingAuthorization
 onMounted(() => {
-  window.addEventListener('llmAuthorizationChanged', load)
+  stopWatchingAuthorization = watchModelAuthorization(load)
   load()
 })
 onBeforeUnmount(() => {
   active = false
-  window.removeEventListener('llmAuthorizationChanged', load)
+  stopWatchingAuthorization?.()
 })
 </script>
 

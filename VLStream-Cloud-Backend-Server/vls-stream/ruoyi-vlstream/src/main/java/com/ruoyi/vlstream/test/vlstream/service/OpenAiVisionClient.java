@@ -13,6 +13,9 @@ import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import javax.imageio.ImageIO;
 import java.awt.Color;
@@ -207,6 +210,8 @@ public class OpenAiVisionClient {
 	}
 
 	/** Only tool call arguments are consumed. Model-authored answers never become business facts. */
+    static final String TOOL_PLAN_LENGTH_LIMIT = "业务问答模型输出达到长度上限，本轮未执行操作。";
+
 	String planBusinessQuery(LlmProvider provider, String instructions, String input, String functionSchema) {
 		return planBusinessQuery(provider, instructions, input, functionSchema, false, false);
 	}
@@ -247,7 +252,16 @@ public class OpenAiVisionClient {
 				output.write(body);
 			}
 			int status = connection.getResponseCode();
+			if (toolPlan) exposeRelayRequestId(connection.getHeaderField("X-Oneapi-Request-Id"));
 			if (status < 200 || status >= 300) {
+				if (toolPlan && (status >= 500 || status == 429)) {
+					String reason = status == 429 ? "OortCloud 模型请求受限" : "OortCloud 模型服务暂时不可用";
+					if (status == 503 && noAvailableModel(connection)) {
+						exposeResponseHeader("X-VLS-Assistant-Recovery", "model-settings");
+                        throw new ServiceException("OortCloud 暂时无法为当前租户所选模型提供服务，本次未执行新的 VLS 操作。请稍后重试，或在大模型管理中检查可用模型。", status);
+                    }
+                    throw new ServiceException(reason + "，本次未执行新的 VLS 操作。请稍后重试。", status);
+				}
 				if (delta != null && status == 429) {
 					throw new ServiceException("OortCloud 返回 HTTP 429，请稍后重试或在视频广场切换模型", status);
 				}
@@ -266,7 +280,8 @@ public class OpenAiVisionClient {
 			if (delta != null) {
 				checkSceneFinishReason(finishReason);
 			} else if ("length".equals(finishReason) || "content_filter".equals(finishReason)) {
-				throw new ServiceException(operation + "模型输出被截断或过滤");
+				if (toolPlan && "length".equals(finishReason)) throw new ServiceException(TOOL_PLAN_LENGTH_LIMIT, 422);
+				throw new ServiceException(operation + ("length".equals(finishReason) ? "模型输出达到长度上限，内容已截断" : "模型输出被过滤"));
 			}
 			if (toolPlan) {
 				JSONObject message = choice.getJSONObject("message");
@@ -286,12 +301,46 @@ public class OpenAiVisionClient {
 			// A closed preview connection or an unusable edit cancels upstream work without another response.
 			throw exception;
 		} catch (SocketTimeoutException exception) {
+			if (toolPlan) throw new ServiceException("等待 OortCloud 模型回复超时，本次未执行新的 VLS 操作。请稍后重试。", 504);
 			throw new ServiceException(operation + "模型请求超时，上游执行情况未知");
 		} catch (Exception exception) {
+			if (toolPlan) throw new ServiceException("未能读取 OortCloud 模型回复，本次未执行新的 VLS 操作。请稍后重试。", 502);
 			throw new ServiceException(operation + "模型通信失败或返回格式无效，上游执行情况未知");
 		} finally {
 			if (connection != null) connection.disconnect();
 		}
+	}
+
+	/** Correlate this assistant response with its relay request without retaining prompts or credentials. */
+    // Only the relay's structured code is relevant. Never surface its free-text diagnostics.
+    private static boolean noAvailableModel(HttpURLConnection connection) {
+        try (InputStream in = connection.getErrorStream()) {
+            if (in == null) return false;
+            byte[] bytes = new byte[2049];
+            int length = 0;
+            while (length < bytes.length) {
+                int count = in.read(bytes, length, bytes.length - length);
+                if (count <= 0) break;
+                length += count;
+            }
+            if (length == 0 || length == bytes.length) return false;
+            com.fasterxml.jackson.databind.JsonNode body = VlsAssistantQuery.JSON.readTree(bytes, 0, length);
+            return body != null && "model_not_found".equals(body.path("error").path("code").asText());
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+	static void exposeRelayRequestId(String id) {
+		if (id == null || !id.matches("[0-9]{23}[A-Za-z0-9]{16}")) return;
+		exposeResponseHeader("X-VLS-Model-Request-Id", id);
+	}
+
+	private static void exposeResponseHeader(String name, String value) {
+		RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
+		if (!(attributes instanceof ServletRequestAttributes)) return;
+		javax.servlet.http.HttpServletResponse response = ((ServletRequestAttributes) attributes).getResponse();
+		if (response != null && !response.isCommitted()) response.setHeader(name, value);
 	}
 
 	private void readSceneStream(InputStream stream, Consumer<String> delta) throws IOException {

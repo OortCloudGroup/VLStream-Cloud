@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+import { notifyAssistantPlatformChange } from '@/utils/assistantPlatformScope.mjs'
 import request from '@/utils/request'
 import { CanceledError } from 'axios'
 import { authManager } from '@/utils/auth'
@@ -23,7 +24,10 @@ export function revokeOortCloudLlm() {
   cancelOortCloudLoginIntent()
   const identity = authManager.getIdentitySnapshot()
   // If a login request already reached the server, cancel after it completes.
-  return enqueueAuthorization(() => requestForIdentity({ url: '/vlsLlmReview/oortcloud-authorization', method: 'delete' }, identity))
+  return enqueueAuthorization(() => requestForIdentity({ url: '/vlsLlmReview/oortcloud-authorization', method: 'delete' }, identity)).then(result => {
+    if (Number(result?.code) === 200) notifyAssistantPlatformChange('llmAuthorizationChanged')
+    return result
+  })
 }
 
 export function selectOortCloudLlmModel(modelName) {
@@ -84,6 +88,11 @@ export function getAlgorithmLlmReviewConfig(algorithmId) {
 
 export function saveAlgorithmLlmReviewConfig(algorithmId, data) {
   return request({ url: `/vlsLlmReview/algorithms/${algorithmId}/config`, method: 'put', data })
+}
+
+export function toggleAlgorithmLlmReviewConfig(algorithmId, enabled, expected, modelName) {
+  return requestForIdentity({ url: `/vlsLlmReview/algorithms/${algorithmId}/config/enabled`, method: 'put',
+    params: { enabled, modelName }, data: expected }, authManager.getIdentitySnapshot())
 }
 
 export function getReviewScope(type, id, identity) {

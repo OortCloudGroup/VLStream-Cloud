@@ -27,6 +27,7 @@ public class VlsDatasetImportController {
         @RequestParam @Pattern(regexp="[a-f0-9]{64}") String sha256,@RequestParam MultipartFile file)throws IOException{uploads.part(id,part,sha256,file);return R.data("分片已保存");}
     @PostMapping("/uploads/{id}/complete") public R<DatasetImportJob> complete(@PathVariable Long id){return R.data(uploads.complete(id));}
     @DeleteMapping("/uploads/{id}") public R<String> cancel(@PathVariable Long id){uploads.cancel(id);return R.data("任务已取消");}
+    @PostMapping("/imports/{id}/cancel-confirmed") public R<String> cancelConfirmed(@PathVariable Long id,@RequestParam String expectedState,@RequestParam Integer expectedRevision){uploads.cancel(id,expectedState,expectedRevision);return R.data("任务已取消");}
     @GetMapping("/imports") public R<List<DatasetImportJob>> jobs(@RequestParam(required=false) Long datasetId){return R.data(uploads.list(datasetId));}
     @PostMapping("/imports/{id}/retry") public R<String> retry(@PathVariable Long id, @RequestParam(required=false) @PositiveOrZero Integer expectedRevision) {
         uploads.retry(id, expectedRevision);

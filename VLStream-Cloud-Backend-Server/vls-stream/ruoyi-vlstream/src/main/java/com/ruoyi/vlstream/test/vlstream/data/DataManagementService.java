@@ -544,7 +544,10 @@ public class DataManagementService {
     public List<DatasetVersion> versions(Long projectId) {
         project(projectId);
         return versions.selectList(this.<DatasetVersion>scope(projectId).select("id", "tenant_id", "annotation_id", "version_number", "version_name",
-            "description", "sample_count", "train_count", "validation_count", "create_time", "create_user").orderByDesc("version_number"));
+            "description", "sample_count", "train_count", "validation_count", "create_time", "create_user",
+            "EXISTS (SELECT 1 FROM vls_training_dataset_artifact a WHERE a.tenant_id=vls_dataset_version.tenant_id "
+                + "AND a.dataset_id=vls_dataset_version.annotation_id AND a.version_id=vls_dataset_version.id "
+                + "AND a.storage_state='READY') AS training_package_ready").orderByDesc("version_number"));
     }
 
     public DatasetVersion version(Long projectId, Long versionId) {

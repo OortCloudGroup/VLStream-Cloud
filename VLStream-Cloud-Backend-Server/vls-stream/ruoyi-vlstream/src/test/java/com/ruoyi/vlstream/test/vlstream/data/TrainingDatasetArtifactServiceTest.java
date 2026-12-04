@@ -131,6 +131,7 @@ class TrainingDatasetArtifactServiceTest {
         service.ensure(20L,version);
         clearInvocations(storage,media,jdbc);
         DatasetGenerationReport report=service.readGenerationReport(20L,row.getReference());
+        assertEquals(version.getId().toString(),report.getVersionId());
         assertEquals("READY",report.getStatus()); assertEquals(2,report.getCheckedImages()); assertEquals(1,report.getCorrections().size());
         assertEquals("1",report.getCorrections().get(0).get("imageId")); assertEquals(original,snapshot.getInstances().get(0).getAnnotationData());
         verify(storage,never()).uploadFile(any(File.class),anyString(),anyString()); verifyNoInteractions(media);

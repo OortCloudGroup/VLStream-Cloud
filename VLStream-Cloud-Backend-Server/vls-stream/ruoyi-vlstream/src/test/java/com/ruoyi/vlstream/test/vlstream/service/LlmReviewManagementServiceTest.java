@@ -86,7 +86,7 @@ class LlmReviewManagementServiceTest {
 	void enablesReviewWithExplicitCustomProviderWithoutOortCloudAuthorization() {
 		LlmProvider custom = provider(22L, "External Relay", null);
 		custom.setApiKeyCiphertext("encrypted-secret");
-		when(algorithmMapper.selectById(11L)).thenReturn(new Algorithm());
+		when(algorithmMapper.selectOne(any())).thenReturn(new Algorithm());
 		when(providerMapper.selectById(22L)).thenReturn(custom);
 		when(configMapper.selectOne(any())).thenReturn(null);
 
@@ -99,6 +99,17 @@ class LlmReviewManagementServiceTest {
 		assertTrue(saved.getEnabled());
 		verify(systemProviderService, never()).isAuthorized(any());
 		verify(configMapper).insert(saved);
+	}
+
+	@Test void staleAssistantToggleLeavesNewPromptUntouched() {
+		when(algorithmMapper.selectOne(any())).thenReturn(new Algorithm());
+		AlgorithmLlmReviewConfig current = new AlgorithmLlmReviewConfig(), expected = new AlgorithmLlmReviewConfig();
+		current.setAlgorithmId(11L); expected.setAlgorithmId(11L);
+		current.setPromptTemplate("edited elsewhere"); expected.setPromptTemplate("original");
+		when(configMapper.selectOne(any())).thenReturn(current);
+		assertThrows(ServiceException.class, ()->service().toggleAlgorithmConfig(11L,false,expected,null));
+		verify(configMapper,never()).updateById(any());
+		verify(configMapper,never()).insert(any());
 	}
 
 	private LlmProvider provider(Long id, String name, String apiKey) {

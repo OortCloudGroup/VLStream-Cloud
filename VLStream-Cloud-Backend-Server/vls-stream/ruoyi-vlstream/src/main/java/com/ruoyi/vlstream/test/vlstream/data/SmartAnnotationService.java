@@ -111,11 +111,20 @@ public class SmartAnnotationService {
     }
 
     public IPage<SmartAnnotationTask> list(Long datasetId, int page, String mode) {
+        return list(datasetId, page, mode, null);
+    }
+
+    public IPage<SmartAnnotationTask> list(Long datasetId, int page, String mode, String taskName) {
         QueryWrapper<SmartAnnotationTask> query = scope();
         if ("llm".equals(mode)) query.eq("mode", "llm");
         else if (mode == null || mode.isEmpty() || "compute".equals(mode)) query.in("mode", "active", "model");
         else throw new ServiceException("无效的智能标注方式筛选");
         if (datasetId != null) { requireDataset(datasetId); query.eq("dataset_id", datasetId); }
+        if (taskName != null && !taskName.trim().isEmpty()) {
+            String name = taskName.trim();
+            if (name.length() > 160) throw new ServiceException("标注任务名称过长");
+            query.apply("LOCATE({0}, task_name) > 0", name);
+        }
         return tasks.selectPage(new Page<>(Math.max(1, page), 20), query.orderByDesc("id"))
             .convert(task -> taskView(task, false));
     }
@@ -380,11 +389,19 @@ public class SmartAnnotationService {
         else compute.enqueue(task, round, snapshot, LoginHelper.getUserId());
     }
 
-    public Map<String, Object> detail(Long id) {
-        SmartAnnotationTask task = task(id); SmartAnnotationRound round = current(task);
-        Map<String, Long> counts = candidates.selectMaps(this.<SmartAnnotationCandidate>scope().eq("round_id", round.getId())
+    private Map<String, Long> reviewCounts(SmartAnnotationRound round) {
+        return candidates.selectMaps(this.<SmartAnnotationCandidate>scope().eq("round_id", round.getId())
             .select("review_state", "COUNT(*) AS state_count").groupBy("review_state")).stream()
             .collect(Collectors.toMap(row -> (String) row.get("review_state"), row -> ((Number) row.get("state_count")).longValue()));
+    }
+
+    private String finishReviewRevision(SmartAnnotationRound round, Map<String, Long> counts) {
+        return org.apache.commons.codec.digest.DigestUtils.sha256Hex(round.getId() + "/" + new TreeMap<>(counts));
+    }
+
+    public Map<String, Object> detail(Long id) {
+        SmartAnnotationTask task = task(id); SmartAnnotationRound round = current(task);
+        Map<String, Long> counts = reviewCounts(round);
         long pendingHard = candidates.selectCount(this.<SmartAnnotationCandidate>scope().eq("round_id", round.getId())
             .eq("hard_example", 1).eq("review_state", "PENDING"));
         long pendingSpotChecks = "llm".equals(task.getMode()) ? pendingSpotChecks(round) : 0;
@@ -393,7 +410,7 @@ public class SmartAnnotationService {
         List<SmartAnnotationRound> history = rounds.selectList(this.<SmartAnnotationRound>scope().eq("task_id", id).orderByAsc("round_number"))
             .stream().map(item -> roundView(task, item, canReadDiagnostics && Objects.equals(item.getId(), round.getId()))).collect(Collectors.toList());
         return DataManagementService.map("task", taskView(task, canReadDiagnostics), "round", roundView(task, round, canReadDiagnostics), "rounds", history,
-            "counts", counts, "pendingHard", pendingHard, "pendingSpotChecks", pendingSpotChecks,
+            "counts", counts, "finishReviewRevision", finishReviewRevision(round, counts), "pendingHard", pendingHard, "pendingSpotChecks", pendingSpotChecks,
             "canContinueLlm", SmartAnnotationTask.PILOT_REVIEW.equals(task.getTaskState()) && round.getPredictedCount() > 0,
             "labels", data.datasetLabels(task.getDatasetId()), "maxRounds", maxRounds, "roundActionGuards", true,
             "canUseRoundModel", task.getComputeNodeId() == null || canReadDiagnostics,
@@ -684,14 +701,26 @@ public class SmartAnnotationService {
     }
 
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
-    public void finish(Long id) {
+    public void finish(Long id) { finish(id, null); }
+
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public void finish(Long id, String expectedReviewRevision) {
+        finishVersion(id, expectedReviewRevision);
+    }
+
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public DatasetVersion finishVersion(Long id, String expectedReviewRevision) {
         SmartAnnotationTask task = task(id); data.lockDatasetForTask(task.getDatasetId()); task = task(id);
         if (!"REVIEW".equals(task.getTaskState())) throw new ServiceException("当前任务不可完成");
-        if ("llm".equals(task.getMode()) && pendingSpotChecks(current(task)) > 0)
+        SmartAnnotationRound round = current(task);
+        if (expectedReviewRevision != null && !finishReviewRevision(round, reviewCounts(round)).equals(expectedReviewRevision))
+            throw new ServiceException("当前轮次或审核数量已变化，请重新预览完成操作");
+        if ("llm".equals(task.getMode()) && pendingSpotChecks(round) > 0)
             throw new ServiceException("请先处理待抽检的高分图片");
         DataRequests.Version version = new DataRequests.Version(); version.setName("智能标注结果 · " + shortName(task.getTaskName()));
-        version.setDescription("仅包含已确认标注，未确认预标注不会进入训练"); data.saveVersion(task.getDatasetId(), version);
+        version.setDescription("仅包含已确认标注，未确认预标注不会进入训练"); DatasetVersion saved = data.saveVersion(task.getDatasetId(), version);
         task.setTaskState("COMPLETED"); tasks.updateById(task);
+        return saved;
     }
 
     private long pendingSpotChecks(SmartAnnotationRound round) {
