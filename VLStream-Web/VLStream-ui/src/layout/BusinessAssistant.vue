@@ -33,15 +33,7 @@
                     </div>
                 </header>
             <div ref="thread" class="assistant-thread" role="log" aria-live="polite">
-                <div v-if="!accessReady" class="assistant-starters" role="status">
-                    <h3>{{ tp('连接 OortCloud') }}</h3>
-                    <p>{{ tp(accessNotice) }}</p>
-                    <div class="assistant-chips">
-                        <button v-if="!platformSignedIn" type="button" @click="loginForAssistant">{{ tp('登录 OortCloud') }}</button>
-                        <button v-else type="button" @click="refreshAccess">{{ tp('重新检查授权') }}</button>
-                    </div>
-                </div>
-                <div v-else-if="!turns.length" class="assistant-starters">
+                <div v-if="!turns.length" class="assistant-starters">
                     <h3>{{ tp('有什么可以帮您？') }}</h3>
                     <p>{{ tp('在 VLS 中查询业务数据，或选择下方操作。') }}</p>
                     <div class="assistant-chips">
@@ -822,9 +814,22 @@ async function openIpc(turn) {
 }
 function syncPortal() { portal.value = document.fullscreenElement || document.body }
 async function submit(question, resumed = false, displayQuestion = '') {
-    if (syncSession() || pending.value || (!resumed && continuingTurn.value) || !question.trim()) return
+    if (pending.value || (!resumed && continuingTurn.value) || !question.trim()) return
     if (question.trim().length > 1000) return
-    if (!accessReady.value || !getOortCloudSession(props.tenantMode).accessToken) { await refreshAccess(); return }
+    if (syncSession()) {
+        if (!getOortCloudSession(props.tenantMode).accessToken) {
+            platformSignedIn.value = false
+            accessNotice.value = '使用 VLS 业务助手前，请先登录 OortCloud 并授权大模型。'
+            handleAccessBlocked()
+        }
+        return
+    }
+    if (!accessReady.value || !getOortCloudSession(props.tenantMode).accessToken) {
+        if (!await refreshAccess()) {
+            handleAccessBlocked()
+            return
+        }
+    }
     const preview = turns.value.at(-1)
     if (preview?.result?.preview?.id && !preview.operation && preview.result.action !== 'confirm_page' &&
         (approvalReply.test(question.trim()) || cancelReply.test(question.trim()))) {
@@ -934,6 +939,17 @@ let accessCheck = 0
 function loginForAssistant() {
     if (props.tenantMode === 'single') startModelHubLogin()
     else redirectToPlatformLogin()
+}
+function handleAccessBlocked() {
+    const action = resolveAssistantAccessAction({
+        platformSignedIn: platformSignedIn.value,
+        accessNotice: accessNotice.value,
+    })
+    if (action === 'login') {
+        loginForAssistant()
+        return
+    }
+    ElMessage.warning(translateUiMessage(accessNotice.value || '未能确认平台授权。'))
 }
 function assistantPlatformDenied() {
     ++accessCheck
@@ -1103,6 +1119,10 @@ onBeforeUnmount(() => {
 .assistant-operation small { display: block; margin-bottom: 8px; color: var(--el-text-color-secondary); }
 .assistant-operation button { border: 0; border-radius: 9px; padding: 6px 11px; background: var(--el-fill-color-light); color: inherit; }
 .assistant-operation .confirm-operation { background: var(--el-color-primary); color: white; }
+.assistant-access-banner { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 20px; border-top: 1px solid #e4ecff; background: linear-gradient(90deg, #f5f8ff 0%, #f8f5ff 100%); color: #475569; font-size: 12.5px; line-height: 1.45; }
+.assistant-access-text { min-width: 0; }
+.assistant-access-action { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 5px 12px; border: 1px solid #c9d9ff; border-radius: 999px; background: white; color: #3469e8; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.assistant-access-action:hover { border-color: #9bb8ff; background: #eef4ff; color: #2454cc; }
 .assistant-footer { flex: none; padding: 14px 20px 13px; border-top: 1px solid var(--hairline); }
 .scene-link { border: 0; border-radius: 5px; padding: 4px 5px; margin-bottom: 6px; background: transparent; font-size: 13px; }
 .assistant-footer form { display: flex; align-items: center; gap: 13px; }
@@ -1145,6 +1165,9 @@ onBeforeUnmount(() => {
 html.dark .business-assistant { --surface: rgb(29 32 41 / 97%); --text: #f1f3fa; --muted: #bdc3d1; --quiet: #a3adbe; --hairline: #393d48; --hover: #333845; }
 html.dark .assistant-question { background: #2c3957; color: #e5ecff; }
 html.dark .assistant-operation { background: var(--hover); }
+html.dark .assistant-access-banner { border-top-color: #343d52; background: linear-gradient(90deg, #252c3f 0%, #2a273c 100%); color: #cbd5e1; }
+html.dark .assistant-access-action { border-color: #3e4e73; background: #1e2433; color: #93b4ff; }
+html.dark .assistant-access-action:hover { background: #29334b; color: #bdd2ff; }
 @media (max-width: 560px) {
     .business-assistant { --card-gutter: 8px; --card-bottom: max(10px, env(safe-area-inset-bottom)); border-radius: 22px; }
     .assistant-heading { height: 52px; padding: 0 9px; }

@@ -166,7 +166,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { AuthManager } from '@/utils/auth'
 import { logoutUser } from '@/api/auth'
 import { logoutModelHubSession } from '@/api/modelHubUser'
-import { getCloudPlatformUserPath } from '@/utils/modelHubAuth'
+import { getCloudPlatformUserPath, startModelHubLogin } from '@/utils/modelHubAuth'
+import { redirectToPlatformLogin } from '@/utils/platformSession'
 import { getCurrentPlatformLogo } from '@/api/platformLogo'
 import { logSafeRequestError } from '@/utils/safeRequestError.mjs'
 import { isLocalEventRoute } from '@/utils/localEventAccess.mjs'
@@ -357,6 +358,11 @@ function hasCurrentSubmission() {
 }
 function submitFromCapsule() {
   if (assistantShell.getState().mode === 'panel' || assistantPending.value || !assistantDraft.value.trim() || syncDraftIdentity()) return
+  if (!getOortCloudSession(tenantMode.value).accessToken) {
+    if (tenantMode.value === 'single') startModelHubLogin()
+    else redirectToPlatformLogin()
+    return
+  }
   capsuleSubmission.value = assistantDraft.value
   openBusinessAssistant()
 }
