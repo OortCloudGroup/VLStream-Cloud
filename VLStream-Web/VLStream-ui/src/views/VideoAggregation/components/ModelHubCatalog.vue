@@ -206,15 +206,15 @@ onBeforeUnmount(() => { sequence++; fileSequence++; translationSequence++; clear
 
 <style scoped>
 .hub-catalog { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
-.hub-header { display: flex; align-items: center; justify-content: space-between; gap: 32px; flex: none; padding-bottom: 10px; }
+.hub-header { display: flex; align-items: center; justify-content: space-between; gap: 32px; flex: none; padding-bottom: 6px; }
 .hub-header :deep(.source-tabs) { flex: none; min-width: 0; }
 .hub-header :deep(.el-tabs__header) { margin-bottom: 0; }
 .hub-toolbar { display: flex; justify-content: flex-end; align-items: center; gap: 12px; flex: 1; min-width: 0; }
 .hub-toolbar .el-input { width: 340px; min-width: 0; flex: 1; max-width: 340px; }
 .hub-categories { width: 200px; flex: 0 0 200px; }
-.hub-toolbar :deep(.el-input__wrapper), .hub-toolbar :deep(.el-select__wrapper) { min-height: 38px; border-radius: 8px; background: #fff; box-shadow: 0 0 0 1px #dfe5ee inset; }
+.hub-toolbar :deep(.el-input__wrapper), .hub-toolbar :deep(.el-select__wrapper) { min-height: 34px; border-radius: 8px; background: #fff; box-shadow: 0 0 0 1px #dfe5ee inset; }
 .hub-toolbar :deep(.el-input__wrapper.is-focus), .hub-toolbar :deep(.el-select__wrapper.is-focused) { box-shadow: 0 0 0 1px #307bff inset; }
-.hub-note { flex: none; font-size: 12px; color: #7b8799; line-height: 1.8; margin: 8px 0 12px; }
+.hub-note { flex: none; font-size: 12px; color: #7b8799; line-height: 1.8; margin: 4px 0 8px; }
 .hub-catalog > .el-alert, .hub-error { flex: none; }
 .hub-list { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 2px 10px 16px 2px; }
 .hub-list::-webkit-scrollbar { width: 8px; }

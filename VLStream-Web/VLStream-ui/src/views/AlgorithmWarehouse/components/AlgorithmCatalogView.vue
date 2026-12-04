@@ -39,10 +39,73 @@
         <el-alert v-if="catalogLoadFailed" :title="$tp('加载分类列表失败')" type="warning" :closable="false" show-icon>
           <el-button link type="primary" @click="loadCatalogOptions">{{ $tp('重试') }}</el-button>
         </el-alert>
-        <nav v-if="section === 'library' && viewMode === 'flat'" class="flat-navigation">
-          <div v-for="group in flatGroups" :key="group.id" class="flat-row">
-            <span class="flat-parent" :class="{ active: activeCategoryId === group.id }" role="button" tabindex="0" :aria-pressed="activeCategoryId === group.id" @keydown.enter.prevent="selectFlat(group.id)" @keydown.space.prevent="selectFlat(group.id)" @click="selectFlat(group.id)">{{ group.name }}</span>
-            <span v-for="child in flatChildren(group)" :key="child.id" class="flat-child" :class="{ active: activeCategoryId === child.id }" role="button" tabindex="0" :aria-pressed="activeCategoryId === child.id" @keydown.enter.prevent="selectFlat(child.id)" @keydown.space.prevent="selectFlat(child.id)" @click="selectFlat(child.id)">/　{{ child.name }}</span>
+        <nav v-if="section === 'library' && viewMode === 'flat' && flatGroups.length" class="flat-navigation" :aria-label="$tp('所有分类')">
+          <div class="flat-primary">
+            <button type="button" class="flat-pill flat-all" :class="{ active: activeCategoryId === '0' }" :aria-pressed="activeCategoryId === '0'" @click="selectFlat('0')">
+              <span class="flat-pill-label">{{ $tp('全部') }}</span>
+            </button>
+            <button
+              v-for="group in compactFlatGroups"
+              :key="group.id"
+              type="button"
+              class="flat-pill flat-parent"
+              :class="{
+                active: activeCategoryId === group.id,
+                'has-active-child': activeFlatGroup?.id === group.id && activeCategoryId !== group.id,
+                'has-children': flatChildren(group).length > 0
+              }"
+              :aria-pressed="activeCategoryId === group.id"
+              :title="group.name"
+              @click="toggleFlat(group.id)"
+            >
+              <span class="flat-pill-label">{{ group.name }}</span>
+              <span v-if="flatChildren(group).length" class="flat-count">{{ flatChildren(group).length }}</span>
+            </button>
+          </div>
+          <div v-if="activeCompactFlatChildren.length" class="flat-secondary">
+            <span class="flat-sub-label">{{ activeFlatGroup.name }}</span>
+            <button
+              v-for="child in activeCompactFlatChildren"
+              :key="child.id"
+              type="button"
+              class="flat-pill flat-child"
+              :class="{ active: activeCategoryId === child.id }"
+              :aria-pressed="activeCategoryId === child.id"
+              :title="child.name"
+              @click="toggleFlat(child.id)"
+            >
+              <span class="flat-pill-label">{{ child.name }}</span>
+            </button>
+          </div>
+          <div v-if="expandedFlatGroups.length" class="flat-rows">
+            <div v-for="group in expandedFlatGroups" :key="group.id" class="flat-row">
+              <button
+                type="button"
+                class="flat-row-parent"
+                :class="{
+                  active: activeCategoryId === group.id,
+                  'has-active-child': activeFlatGroup?.id === group.id && activeCategoryId !== group.id
+                }"
+                :aria-pressed="activeCategoryId === group.id"
+                :title="group.name"
+                @click="toggleFlat(group.id)"
+              >
+                <span class="flat-pill-label">{{ group.name }}</span>
+              </button>
+              <template v-for="child in flatChildren(group)" :key="child.id">
+                <span class="flat-row-sep" aria-hidden="true">/</span>
+                <button
+                  type="button"
+                  class="flat-row-child"
+                  :class="{ active: activeCategoryId === child.id }"
+                  :aria-pressed="activeCategoryId === child.id"
+                  :title="child.name"
+                  @click="toggleFlat(child.id)"
+                >
+                  <span class="flat-pill-label">{{ child.name }}</span>
+                </button>
+              </template>
+            </div>
           </div>
         </nav>
 
@@ -234,6 +297,26 @@ const flatChildren = group => {
 }
 const parseIds = value => { try { return Array.isArray(value) ? value.map(String) : JSON.parse(value || '[]').map(String) } catch { return [] } }
 const typeName = value => algorithmTypes.find(item => item.value === value)?.label || uiText('算法')
+const FLAT_ROW_THRESHOLD = 3
+const compactFlatGroups = computed(() => flatGroups.value.filter(group => flatChildren(group).length < FLAT_ROW_THRESHOLD))
+const expandedFlatGroups = computed(() => flatGroups.value.filter(group => flatChildren(group).length >= FLAT_ROW_THRESHOLD))
+const activeFlatGroup = computed(() => {
+  if (activeCategoryId.value === '0') return null
+  const byId = new Map(normalizedRows.value.map(row => [row.id, row]))
+  const seen = new Set()
+  let current = byId.get(activeCategoryId.value)
+  while (current && current.parentId !== '0' && !seen.has(current.id)) {
+    seen.add(current.id)
+    current = byId.get(current.parentId)
+  }
+  return current ? flatGroups.value.find(group => group.id === current.id) || null : null
+})
+const activeCompactFlatChildren = computed(() => {
+  const group = activeFlatGroup.value
+  if (!group) return []
+  const children = flatChildren(group)
+  return children.length > 0 && children.length < FLAT_ROW_THRESHOLD ? children : []
+})
 
 let catalogRequest
 let algorithmRequest
@@ -334,6 +417,10 @@ function selectFlat(id) { activeCategoryId.value = String(id); return submitAlgo
 function resetEditor(parentId) { Object.assign(editor, { id: null, name: '', parentId: String(parentId || '0'), sortOrder: 0, remark: '' }) }
 function openCreate(parentId) { resetEditor(parentId === ROOT_ID ? '0' : parentId); editorOpen.value = true }
 function openEdit(row) { Object.assign(editor, { id: String(row.id), name: row.name, parentId: String(row.parentId || '0'), sortOrder: row.sortOrder || 0, remark: row.remark || '' }); editorOpen.value = true }
+function toggleFlat(id) {
+  const target = String(id)
+  return selectFlat(activeCategoryId.value === target ? '0' : target)
+}
 async function saveCategory() {
   if (saving.value || !formRef.value) return
   saving.value = true
@@ -408,12 +495,38 @@ defineExpose({ refreshAll })
 </script>
 
 <style scoped>
-.flat-parent.active,.flat-child.active{color:var(--el-color-primary);background:var(--el-color-primary-light-9);box-shadow:inset 0 0 0 1px var(--el-color-primary-light-7);border-radius:6px;padding:5px 10px;font-weight:600}
-.flat-parent:focus-visible,.flat-child:focus-visible{outline:2px solid var(--el-color-primary);outline-offset:3px}
-
-.catalog-shell{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:#fff;border-radius:16px;color:#1f2533}.catalog-header{height:56px;flex-shrink:0;border-bottom:1px solid #eef1f6;display:flex;align-items:flex-end;justify-content:space-between;padding:0 20px}.catalog-tabs{width:220px}.catalog-tabs :deep(.el-tabs__header){margin:0}.model-hub{height:55px;display:flex;gap:6px;align-items:center;color:var(--el-color-primary);font-weight:500;text-decoration:none}.model-hub:hover{color:var(--el-color-primary-dark-2)}.catalog-body{display:grid;grid-template-columns:280px minmax(0,1fr);flex:1;min-height:0;overflow:hidden}.catalog-body.flat-layout{grid-template-columns:minmax(0,1fr)}.category-aside{min-height:0;padding:20px;border-right:1px solid #eef0f4;overflow-y:auto}.category-aside h3{font-size:16px;margin:0 0 16px;padding-left:9px;border-left:3px solid var(--el-color-primary);font-weight:600}.category-aside .el-input{margin-bottom:14px}.tree-node{width:100%;display:flex;align-items:center;justify-content:space-between;min-width:0}.node-label{display:flex;align-items:center;gap:8px;overflow:hidden;text-overflow:ellipsis}.node-label .el-icon{color:var(--el-color-primary-light-3)}.node-actions{display:flex;opacity:0}.tree-node:hover .node-actions{opacity:1}.node-actions .el-button{margin:0;padding:2px}.category-main{min-width:0;min-height:0;padding:20px;overflow-y:auto}.toolbar{display:flex;justify-content:space-between;gap:20px;margin-bottom:18px}.toolbar-primary{flex-shrink:0}.toolbar-search{display:flex;align-items:center;gap:8px}.toolbar-search .el-input{width:340px}.flat-navigation{display:flex;flex-direction:column;gap:14px;margin:-2px 0 18px;padding-bottom:4px}.flat-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-height:24px}.flat-parent,.flat-child{cursor:pointer;transition:color .18s ease}.flat-parent{flex-shrink:0;font-weight:600;border-left:3px solid var(--el-color-primary);padding-left:8px}.flat-child{color:#7a8399}.flat-parent:hover,.flat-child:hover{color:var(--el-color-primary)}.type-pills{display:flex;gap:22px;border-bottom:1px solid #edf0f5;margin-bottom:20px}.type-pills .el-button{padding:10px 0 12px;color:#7a808b;border-radius:0}.type-pills .active{color:var(--el-color-primary);border-bottom:2px solid var(--el-color-primary)}.algorithm-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:20px;align-items:start}.algorithm-card{border:1px solid #e8ebf2;border-radius:14px;overflow:hidden;box-shadow:0 1px 2px rgb(23 34 64 / 4%);background:#fff;transition:transform .25s cubic-bezier(.2,0,0,1),box-shadow .25s cubic-bezier(.2,0,0,1),border-color .25s ease}.algorithm-card:hover{transform:translateY(-3px);border-color:#d6def5;box-shadow:0 2px 4px rgb(23 34 64 / 4%),0 16px 32px -16px rgb(26 83 255 / 28%)}.algorithm-image{height:148px;position:relative;overflow:hidden;background:#e8eeff}.algorithm-image img{display:block;width:100%;height:100%;object-fit:cover;transition:transform .5s cubic-bezier(.2,0,0,1)}.algorithm-card:hover .algorithm-image img{transform:scale(1.04)}.card-actions{position:absolute;right:10px;top:10px}.card-actions button{border:0;width:30px;height:30px;border-radius:9px;background:rgb(255 255 255 / 86%);backdrop-filter:blur(6px);color:#475066;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgb(23 34 64 / 12%);transition:background .18s ease,transform .18s ease}.card-actions button:hover{background:#fff;transform:scale(1.06)}.algorithm-copy{padding:14px 16px 16px;cursor:pointer}.algorithm-copy h4{margin:0 0 8px;font-size:15px;font-weight:600;line-height:1.45;color:#1f2533}.algorithm-copy small{display:inline-block;margin-inline-start:4px;padding:0 7px;border-radius:6px;background:#eef2ff;font-size:12px;line-height:20px;color:#3f5bd9;font-weight:500;vertical-align:1px}.algorithm-copy p{height:36px;margin:0;color:#7a8399;font-size:13px;line-height:18px;overflow:hidden}.view-toggle{display:flex;align-items:center;gap:12px}.view-toggle span{color:#8a919d}.view-toggle span.active{color:var(--el-color-primary)}.settings-hint{color:#a1a7b1;font-size:13px}.view-previews{display:grid;grid-template-columns:1fr 1fr;gap:18px}.view-previews button{height:145px;background:white;border:2px solid transparent;border-radius:7px;padding:12px;text-align:left}.view-previews button.active{border-color:var(--el-color-primary)}.mini{height:100%;border-radius:5px;background:#f5f7fb;color:#aab4c6;line-height:25px;padding:12px}.flat-settings{margin-top:20px}.field-hint{width:100%;margin:6px 0 0;color:#9299a3;font-size:12px;line-height:18px}.danger-item{color:#f56c6c}@media(max-width:1000px){.catalog-body:not(.flat-layout){grid-template-columns:220px 1fr}.toolbar{flex-direction:column}.toolbar-search .el-input{width:min(340px,80%)}}
-.flat-navigation{gap:10px;margin-bottom:14px;padding-bottom:3px;font-size:13px}
-.flat-row{column-gap:8px;row-gap:5px;min-height:22px}
+.catalog-shell{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:#fff;border-radius:16px;color:#1f2533}.catalog-header{height:56px;flex-shrink:0;border-bottom:1px solid #eef1f6;display:flex;align-items:flex-end;justify-content:space-between;padding:0 20px}.catalog-tabs{width:220px}.catalog-tabs :deep(.el-tabs__header){margin:0}.model-hub{height:55px;display:flex;gap:6px;align-items:center;color:var(--el-color-primary);font-weight:500;text-decoration:none}.model-hub:hover{color:var(--el-color-primary-dark-2)}.catalog-body{display:grid;grid-template-columns:280px minmax(0,1fr);flex:1;min-height:0;overflow:hidden}.catalog-body.flat-layout{grid-template-columns:minmax(0,1fr)}.category-aside{min-height:0;padding:20px;border-right:1px solid #eef0f4;overflow-y:auto}.category-aside h3{font-size:16px;margin:0 0 16px;padding-left:9px;border-left:3px solid var(--el-color-primary);font-weight:600}.category-aside .el-input{margin-bottom:14px}.tree-node{width:100%;display:flex;align-items:center;justify-content:space-between;min-width:0}.node-label{display:flex;align-items:center;gap:8px;overflow:hidden;text-overflow:ellipsis}.node-label .el-icon{color:var(--el-color-primary-light-3)}.node-actions{display:flex;opacity:0}.tree-node:hover .node-actions{opacity:1}.node-actions .el-button{margin:0;padding:2px}.category-main{min-width:0;min-height:0;padding:20px;overflow-y:auto}.toolbar{display:flex;justify-content:space-between;gap:20px;margin-bottom:18px}.toolbar-primary{flex-shrink:0}.toolbar-search{display:flex;align-items:center;gap:8px}.toolbar-search .el-input{width:340px}.type-pills{display:flex;gap:22px;border-bottom:1px solid #edf0f5;margin-bottom:20px}.type-pills .el-button{padding:10px 0 12px;color:#7a808b;border-radius:0}.type-pills .active{color:var(--el-color-primary);border-bottom:2px solid var(--el-color-primary)}.algorithm-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:20px;align-items:start}.algorithm-card{border:1px solid #e8ebf2;border-radius:14px;overflow:hidden;box-shadow:0 1px 2px rgb(23 34 64 / 4%);background:#fff;transition:transform .25s cubic-bezier(.2,0,0,1),box-shadow .25s cubic-bezier(.2,0,0,1),border-color .25s ease}.algorithm-card:hover{transform:translateY(-3px);border-color:#d6def5;box-shadow:0 2px 4px rgb(23 34 64 / 4%),0 16px 32px -16px rgb(26 83 255 / 28%)}.algorithm-image{height:148px;position:relative;overflow:hidden;background:#e8eeff}.algorithm-image img{display:block;width:100%;height:100%;object-fit:cover;transition:transform .5s cubic-bezier(.2,0,0,1)}.algorithm-card:hover .algorithm-image img{transform:scale(1.04)}.card-actions{position:absolute;right:10px;top:10px}.card-actions button{border:0;width:30px;height:30px;border-radius:9px;background:rgb(255 255 255 / 86%);backdrop-filter:blur(6px);color:#475066;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgb(23 34 64 / 12%);transition:background .18s ease,transform .18s ease}.card-actions button:hover{background:#fff;transform:scale(1.06)}.algorithm-copy{padding:14px 16px 16px;cursor:pointer}.algorithm-copy h4{margin:0 0 8px;font-size:15px;font-weight:600;line-height:1.45;color:#1f2533}.algorithm-copy small{display:inline-block;margin-inline-start:4px;padding:0 7px;border-radius:6px;background:#eef2ff;font-size:12px;line-height:20px;color:#3f5bd9;font-weight:500;vertical-align:1px}.algorithm-copy p{height:36px;margin:0;color:#7a8399;font-size:13px;line-height:18px;overflow:hidden}.view-toggle{display:flex;align-items:center;gap:12px}.view-toggle span{color:#8a919d}.view-toggle span.active{color:var(--el-color-primary)}.settings-hint{color:#a1a7b1;font-size:13px}.view-previews{display:grid;grid-template-columns:1fr 1fr;gap:18px}.view-previews button{height:145px;background:white;border:2px solid transparent;border-radius:7px;padding:12px;text-align:left}.view-previews button.active{border-color:var(--el-color-primary)}.mini{height:100%;border-radius:5px;background:#f5f7fb;color:#aab4c6;line-height:25px;padding:12px}.flat-settings{margin-top:20px}.field-hint{width:100%;margin:6px 0 0;color:#9299a3;font-size:12px;line-height:18px}.danger-item{color:#f56c6c}@media(max-width:1000px){.catalog-body:not(.flat-layout){grid-template-columns:220px 1fr}.toolbar{flex-direction:column}.toolbar-search .el-input{width:min(340px,80%)}}
+.flat-navigation { display: flex; flex-direction: column; gap: 10px; margin: 0 0 16px; padding: 12px 14px; border: 1px solid #e6ebf5; border-radius: 12px; background: #f8faff; }
+.flat-primary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.flat-pill { display: inline-flex; align-items: center; gap: 6px; height: 30px; max-width: 100%; padding: 0 12px; border: 1px solid #e3e8f2; border-radius: 999px; background: #fff; color: #475467; font: inherit; font-size: 13px; font-weight: 500; line-height: 1; cursor: pointer; transition: border-color 0.18s ease, background-color 0.18s ease, color 0.18s ease; }
+.flat-pill:hover { border-color: #b5c8ff; color: var(--el-color-primary); }
+.flat-pill:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
+.flat-pill.active { border-color: var(--el-color-primary); background: var(--el-color-primary); color: #fff; }
+.flat-pill-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px; }
+.flat-parent.has-children { padding-right: 6px; }
+.flat-parent.has-active-child { border-color: #b5c8ff; background: #eef3ff; color: var(--el-color-primary); font-weight: 600; }
+.flat-count { min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; background: #f0f3f9; color: #64748b; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.flat-parent.active .flat-count { background: rgba(255, 255, 255, 0.22); color: #fff; }
+.flat-parent.has-active-child .flat-count { background: #dce7ff; color: var(--el-color-primary); }
+.flat-secondary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 10px; border-top: 1px dashed #e2e8f4; }
+.flat-sub-label { display: inline-flex; align-items: center; gap: 6px; margin-right: 2px; color: #64748b; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.flat-sub-label::before { content: ''; width: 3px; height: 12px; border-radius: 2px; background: var(--el-color-primary); }
+.flat-child { height: 28px; padding: 0 11px; font-size: 12px; }
+.flat-rows { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px dashed #e2e8f4; }
+.flat-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 4px; min-height: 28px; }
+.flat-row-parent { display: inline-flex; align-items: center; gap: 7px; height: 28px; max-width: 100%; padding: 0 10px 0 8px; border: 0; border-radius: 7px; background: transparent; color: #1f2533; font: inherit; font-size: 13px; font-weight: 600; line-height: 1; cursor: pointer; transition: background-color 0.18s ease, color 0.18s ease; }
+.flat-row-parent::before { content: ''; flex: none; width: 3px; height: 13px; border-radius: 2px; background: var(--el-color-primary); }
+.flat-row-parent:hover { background: #eef3ff; color: var(--el-color-primary); }
+.flat-row-parent:focus-visible, .flat-row-child:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
+.flat-row-parent.has-active-child { background: #eef3ff; color: var(--el-color-primary); }
+.flat-row-parent.active { background: var(--el-color-primary); color: #fff; }
+.flat-row-parent.active::before { background: rgba(255, 255, 255, 0.78); }
+.flat-row-sep { color: #cbd5e1; font-size: 12px; user-select: none; padding: 0 2px; }
+.flat-row-child { display: inline-flex; align-items: center; height: 26px; max-width: 100%; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; color: #526482; font: inherit; font-size: 13px; font-weight: 500; line-height: 1; cursor: pointer; transition: background-color 0.18s ease, color 0.18s ease; }
+.flat-row-child:hover { background: #eef3ff; color: var(--el-color-primary); }
+.flat-row-child.active { background: var(--el-color-primary); color: #fff; }
+@media (prefers-reduced-motion: reduce) { .flat-pill, .flat-row-parent, .flat-row-child { transition: none; } }
 .algorithm-grid{grid-template-columns:repeat(auto-fill,minmax(215px,1fr));min-height:120px}
+.algorithm-grid :deep(.el-empty){grid-column:1 / -1}
 .algorithm-pagination{display:flex;justify-content:flex-end;margin-top:20px}
 </style>

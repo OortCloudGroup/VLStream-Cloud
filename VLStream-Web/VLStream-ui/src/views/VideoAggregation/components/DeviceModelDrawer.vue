@@ -375,18 +375,18 @@ onBeforeUnmount(() => {
 <style scoped>
 .picker-shell { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .source-tabs { flex: none; }
-.source-tabs :deep(.el-tabs__item) { height: 42px; font-size: 14px; padding: 0 22px; }
+.source-tabs :deep(.el-tabs__item) { height: 36px; font-size: 14px; padding: 0 22px; }
 .source-tabs :deep(.el-tabs__nav-wrap::after) { display: none; }
 .source-tabs :deep(.el-tabs__active-bar) { height: 3px; border-radius: 3px; }
-.picker-header { display: flex; align-items: center; justify-content: space-between; gap: 32px; flex: none; padding-bottom: 10px; }
+.picker-header { display: flex; align-items: center; justify-content: space-between; gap: 32px; flex: none; padding-bottom: 6px; }
 .picker-header :deep(.el-tabs__header) { margin-bottom: 0; }
 .picker-toolbar { display: flex; justify-content: flex-end; align-items: center; gap: 12px; flex: 1; min-width: 0; }
 .picker-toolbar .el-input { width: 340px; min-width: 0; flex: 1; max-width: 340px; }
-.picker-toolbar :deep(.el-input__wrapper) { min-height: 38px; border-radius: 8px; background: #fff; box-shadow: 0 0 0 1px #dfe5ee inset; }
+.picker-toolbar :deep(.el-input__wrapper) { min-height: 34px; border-radius: 8px; background: #fff; box-shadow: 0 0 0 1px #dfe5ee inset; }
 .picker-toolbar :deep(.el-input__wrapper.is-focus) { box-shadow: 0 0 0 1px #307bff inset; }
-.target-device { display: block; height: 38px; line-height: 38px; padding: 0 12px; font-size: 12px; color: #7b8799; background: #fff; border-radius: 8px; box-shadow: 0 0 0 1px #dfe5ee inset; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.category-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 10px; }
-.category-tabs button { border: 1px solid transparent; border-radius: 7px; background: transparent; padding: 7px 10px; cursor: pointer; color: #7b8799; font-size: 13px; }
+.target-device { display: block; height: 34px; line-height: 34px; padding: 0 12px; font-size: 12px; color: #7b8799; background: #fff; border-radius: 8px; box-shadow: 0 0 0 1px #dfe5ee inset; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.category-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 2px 0 8px; }
+.category-tabs button { border: 1px solid transparent; border-radius: 7px; background: transparent; padding: 5px 10px; cursor: pointer; color: #7b8799; font-size: 13px; }
 .category-tabs button.active { color: #307bff; font-weight: 500; background: #e9f1ff; }
 .category-tabs button:focus-visible { outline: 2px solid #307bff; outline-offset: 2px; }
 /* The selection summary docks below the catalog instead of beside it, so picking a model never reflows the card grid. */
@@ -464,9 +464,9 @@ onBeforeUnmount(() => {
 
 <style>
 .device-model-drawer.el-drawer { top: 16px; right: 16px; bottom: 16px; height: calc(100% - 32px); padding: 0; background: #f6f8fc; border: 1px solid #ffffff; border-radius: 18px; box-shadow: 0 24px 80px #182d4f26; overflow: hidden; }
-.device-model-drawer .el-drawer__header { flex: none; min-height: auto; margin-bottom: 0; padding: 20px 32px 12px; color: #26364c; }
-.device-model-drawer .el-drawer__title { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: .2px; }
-.device-model-drawer .el-drawer__close-btn { width: 32px; height: 32px; border-radius: 8px; color: #8390a3; }
+.device-model-drawer .el-drawer__header { flex: none; min-height: auto; margin-bottom: 0; padding: 12px 32px 6px; color: #26364c; }
+.device-model-drawer .el-drawer__title { font-size: 18px; line-height: 26px; font-weight: 600; letter-spacing: .2px; }
+.device-model-drawer .el-drawer__close-btn { width: 28px; height: 28px; border-radius: 8px; color: #8390a3; }
 .device-model-drawer .el-drawer__close-btn:hover { background: #eaf0f8; color: #307bff; }
 .device-model-drawer .el-drawer__body { padding: 0 32px 18px; min-height: 0; overflow: hidden; }
 .device-model-drawer--hub .el-drawer__body { padding-bottom: 16px; }
@@ -477,5 +477,5 @@ onBeforeUnmount(() => {
 .device-model-drawer .el-pagination__total { color: #7b8ba2; }
 .model-description-dialog { border-radius: 14px; padding: 24px; }
 .model-description-dialog .el-dialog__title { color: #26364c; font-weight: 600; }
-@media (max-width: 760px) { .device-model-drawer.el-drawer { top: 8px; right: 8px; bottom: 8px; height: calc(100% - 16px); width: calc(100vw - 16px) !important; border-radius: 14px; } .device-model-drawer .el-drawer__header { padding: 20px 20px 16px; } .device-model-drawer .el-drawer__body { padding: 0 20px 12px; } .device-model-drawer .el-drawer__footer { padding: 0 20px 12px; } }
+@media (max-width: 760px) { .device-model-drawer.el-drawer { top: 8px; right: 8px; bottom: 8px; height: calc(100% - 16px); width: calc(100vw - 16px) !important; border-radius: 14px; } .device-model-drawer .el-drawer__header { padding: 12px 20px 6px; } .device-model-drawer .el-drawer__body { padding: 0 20px 12px; } .device-model-drawer .el-drawer__footer { padding: 0 20px 12px; } }
 </style>
