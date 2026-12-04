@@ -50,7 +50,7 @@
         </div>
 
         <div class="header-right" :class="{ 'header-right--platform': tenantMode === 'multi' }">
-          <LocaleSwitcher v-if="tenantMode !== 'multi' || rightInfoStatus !== 'ready'" />
+          <LocaleSwitcher />
           <OortCloudPopover v-if="tenantMode === 'multi' || (tenantMode === 'single' && menuIsSystemAdmin)" :tenant-mode="tenantMode" />
 
           <RightInfoBar v-if="tenantMode === 'multi'" @ready-change="rightInfoStatus = $event ? 'ready' : 'failed'" />

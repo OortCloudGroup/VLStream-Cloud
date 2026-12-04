@@ -115,6 +115,7 @@ onMounted(async () => {
       appMarketPath: `${platformWebBase}/app_market/index.html#/moreApp`,
       locale: currentLocale.value,
       showTokenPlan: true,
+      showLanguage: false,
       onLocaleChange: setLocale,
       onLogout: handleLogout,
       onSwitchAccount: handleSwitch,

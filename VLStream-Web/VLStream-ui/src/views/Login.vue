@@ -8,7 +8,7 @@
 <template>
   <div class="login-container">
     <div class="login-locale-switcher">
-      <LocalePicker class="login-locale-picker" />
+      <LocalePicker class="login-locale-picker" variant="login" />
     </div>
     <header class="login-brand" aria-label="VLStream Cloud"><span class="brand-symbol" aria-hidden="true">VLS</span><span>VLStream <em>Cloud</em></span></header>
     <section class="vision-story" :aria-label="$tp('视觉智能平台')">
@@ -319,10 +319,6 @@ onMounted(initializeLogin)
 .login-brand em { font-style: normal; font-weight: 400; color: #688198; }
 .brand-symbol { display: grid; place-items: center; width: 38px; height: 38px; border: 1.5px solid #3e77b5; border-radius: 50%; color: #3473b9; font-size: 12px; letter-spacing: -.5px; }
 .login-locale-switcher { position: absolute; inset-block-start: 38px; inset-inline-end: 4vw; z-index: 2; width: 190px; }
-.login-locale-switcher :deep(.el-select__wrapper) { min-height: 40px; border-radius: 10px; background: #ffffff59; box-shadow: inset 0 0 0 1px #ffffffad; }
-.login-locale-switcher :deep(.el-select__wrapper:hover),
-.login-locale-switcher :deep(.el-select__wrapper.is-focused) { background: #ffffffa6; box-shadow: inset 0 0 0 1px #8aa7c380; }
-.login-locale-switcher :deep(.el-select__selected-item) { color: #50647a; }
 .vision-story { width: min(44vw, 600px); flex: 0 1 600px; text-align: center; animation: enter .9s ease-out both; }
 .optical-scene { position: relative; width: 100%; aspect-ratio: 1.2; direction: ltr; }
 .optical-orbit { position: absolute; border: 1px solid #8aa7c32e; border-radius: 50%; inset: 5% 10%; transform: rotate(-28deg) scaleY(.76); }
@@ -377,7 +373,7 @@ onMounted(initializeLogin)
   .login-brand { inset-inline-start: 24px; inset-block-start: 28px; font-size: 20px; gap: 8px; }
   .brand-symbol { width: 32px; height: 32px; font-size: 10px; }
   .login-locale-switcher { inset-block-start: 28px; inset-inline-end: 20px; width: 148px; }
-  .login-locale-switcher :deep(.el-select__wrapper) { min-height: 34px; font-size: 12px; }
+  .login-locale-switcher :deep(.locale-picker-trigger) { height: 34px; font-size: 12px; }
   .vision-story { flex: none; width: 100%; }
   .optical-scene { width: 240px; margin: -20px auto -5px; }
   .vision-copy { margin-top: 0; }.vision-copy h2 { font-size: 24px; margin-bottom: 8px; }.vision-copy p { font-size: 12px; }

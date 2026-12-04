@@ -5,6 +5,7 @@ import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { LANGUAGES, RTL_CODES, matchLocale, normalizeLocale } from '../src/i18n/languages.js'
 import { localeOptions, phraseCatalog } from '../src/i18n/catalog.js'
+import { groupLocaleOptions, matchesLocale } from '../src/i18n/localeSearch.js'
 import { tableHeaderEnglish } from '../src/i18n/tableHeaders.js'
 
 const testDir = path.dirname(fileURLToPath(import.meta.url))
@@ -77,4 +78,24 @@ test('lazy locale dictionaries preserve keys, placeholders, and non-empty values
       )
     }
   }
+})
+
+test('localeSearch filters by accent-folded names, localized names, and codes', () => {
+  const bySpanish = localeOptions.filter(opt => matchesLocale(opt, 'espanol'))
+  assert.ok(bySpanish.some(opt => opt.code === 'es-ES'))
+
+  const byKhmerEn = localeOptions.filter(opt => matchesLocale(opt, 'khmer'))
+  const byKhmerZh = localeOptions.filter(opt => matchesLocale(opt, '高棉'))
+  assert.ok(byKhmerEn.some(opt => opt.code === 'km-KH'))
+  assert.ok(byKhmerZh.some(opt => opt.code === 'km-KH'))
+
+  const byKa = localeOptions.filter(opt => matchesLocale(opt, 'ka-ge'))
+  assert.ok(byKa.some(opt => opt.code === 'ka-GE'))
+
+  const allGroups = groupLocaleOptions(localeOptions, '', { common: 'Common', more: 'More' })
+  assert.equal(allGroups.length, 2)
+  assert.equal(allGroups[0].options.length, 25)
+  assert.equal(allGroups.reduce((sum, g) => sum + g.options.length, 0), 71)
+
+  assert.deepEqual(groupLocaleOptions(localeOptions, 'zzzz', { common: 'Common', more: 'More' }), [])
 })
