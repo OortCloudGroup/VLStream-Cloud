@@ -34,7 +34,7 @@
             header-cell-class-name="header_tenant_cell"
             stripe
             v-loading="loading"
-            :data="tableData"
+            :data="pagedTableData"
             row-key="id"
             default-expand-all
             :tree-props="{ children: 'children', hasChildren: 'hasChildren' }"
@@ -59,6 +59,20 @@
               </template>
             </el-table-column>
           </TableSelf>
+
+          <div class="paginationBox flexRowAC">
+            <el-pagination
+              background
+              :current-page="pagination.current"
+              :page-size="pagination.size"
+              :page-sizes="[10, 20, 50, 100]"
+              :total="total"
+              layout="total, prev, pager, next, sizes"
+              class="justifyAlign"
+              @size-change="handleSizeChange"
+              @current-change="handleCurrentChange"
+            />
+          </div>
         </div>
       </div>
     </div>
@@ -117,7 +131,7 @@
 <script setup>
 import { translatePhrase as uiText } from '@/i18n'
 
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { clacPXToVW } from '@/utils/index'
@@ -142,6 +156,32 @@ const toolbarButtonList = computed(() => [
 ])
 
 const deptTreeOptions = ref([])
+
+const pagination = reactive({
+  current: 1,
+  size: 10
+})
+
+const total = computed(() => tableData.value.length)
+
+const pagedTableData = computed(() => {
+  const start = (pagination.current - 1) * pagination.size
+  return tableData.value.slice(start, start + pagination.size)
+})
+
+watch(total, (t) => {
+  const max = Math.max(1, Math.ceil(t / pagination.size))
+  if (pagination.current > max) pagination.current = max
+})
+
+function handleSizeChange(size) {
+  pagination.size = size
+  pagination.current = 1
+}
+
+function handleCurrentChange(current) {
+  pagination.current = current
+}
 
 const queryParams = reactive({
   deptName: '',
@@ -185,12 +225,14 @@ async function loadData() {
 }
 
 function handleSearch() {
+  pagination.current = 1
   loadData()
 }
 
 function handleReset() {
   queryParams.deptName = ''
   queryParams.fullName = ''
+  pagination.current = 1
   loadData()
 }
 
@@ -340,6 +382,11 @@ onMounted(() => {
   :deep(.header_tenant_cell) {
     background: #F8F8F9;
   }
+}
+
+.paginationBox {
+  justify-content: center;
+  height: 100px;
 }
 
 .operateAppBox {

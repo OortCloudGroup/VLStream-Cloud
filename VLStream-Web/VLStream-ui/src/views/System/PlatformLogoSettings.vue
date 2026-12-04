@@ -18,7 +18,7 @@
         </button>
 
         <article
-          v-for="item in logos"
+          v-for="item in pagedLogos"
           :key="item.systemDefault ? 'default' : item.id"
           class="logo-card"
           :class="{ active: item.active }"
@@ -64,6 +64,20 @@
             <el-icon><SetUp /></el-icon>{{ tp('设为当前生效') }}
           </el-button>
         </article>
+      </div>
+
+      <div class="paginationBox flexRowAC">
+        <el-pagination
+          background
+          :current-page="pagination.current"
+          :page-size="pagination.size"
+          :page-sizes="[10, 20, 50, 100]"
+          :total="total"
+          layout="total, prev, pager, next, sizes"
+          class="justifyAlign"
+          @size-change="handleSizeChange"
+          @current-change="handleCurrentChange"
+        />
       </div>
     </section>
 
@@ -114,7 +128,7 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CircleCheck, Clock, Delete, EditPen, MoreFilled, Plus, SetUp, Timer, User } from '@element-plus/icons-vue'
 import {
@@ -133,6 +147,26 @@ const tp = source => translatePhrase(source)
 const loading = ref(false)
 const saving = ref(false)
 const logos = ref([])
+const pagination = reactive({ current: 1, size: 10 })
+const total = computed(() => logos.value.length)
+const pagedLogos = computed(() => {
+  const start = (pagination.current - 1) * pagination.size
+  return logos.value.slice(start, start + pagination.size)
+})
+
+watch(total, (t) => {
+  const max = Math.max(1, Math.ceil(t / pagination.size))
+  if (pagination.current > max) pagination.current = max
+})
+
+function handleSizeChange(size) {
+  pagination.size = size
+  pagination.current = 1
+}
+
+function handleCurrentChange(current) {
+  pagination.current = current
+}
 const dialogVisible = ref(false)
 const editingId = ref(null)
 const existingLogoUrl = ref('')
@@ -279,6 +313,7 @@ onMounted(loadLogos)
 .section-heading h1 { margin: 0; color: #303133; font-size: 20px; font-weight: 600; }
 .section-heading p { margin: 8px 0 0; color: #909399; font-size: 14px; }
 .logo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 20px; align-items: stretch; }
+.paginationBox { justify-content: center; height: 100px; }
 .create-card, .logo-card { min-height: 224px; border: 1px solid #e4e7ed; border-radius: 6px; background: #f8f9fb; }
 .create-card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; border-style: dashed; color: #a8abb2; cursor: pointer; transition: 0.2s ease; }
 .create-card:hover { border-color: var(--el-color-primary); color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
