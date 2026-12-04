@@ -46,8 +46,13 @@ public class ComputeBillingAccountService {
         if (payer == null || gateway == null) throw new IllegalArgumentException("Verified current payer required");
         JsonNode actual = config;
         if (actual != null && actual.has("success")) {
-            if (!actual.path("success").isBoolean() || !actual.path("success").booleanValue())
+            JsonNode success = actual.get("success");
+            if (!success.isBoolean() || !success.booleanValue()) {
+                if (success.isBoolean() && "UNAUTHORIZED".equals(actual.path("error").asText())) {
+                    throw new IllegalStateException("BILLING_MERCHANT_AUTH_FAILED");
+                }
                 throw new IllegalArgumentException("Billing configuration unavailable");
+            }
             actual = actual.get("data");
         }
         if (actual == null || !actual.isObject()) throw new IllegalArgumentException("Billing configuration unavailable");

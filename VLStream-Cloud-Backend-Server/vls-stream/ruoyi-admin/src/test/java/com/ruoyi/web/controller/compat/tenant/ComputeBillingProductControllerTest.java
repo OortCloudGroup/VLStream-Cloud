@@ -140,6 +140,16 @@ class ComputeBillingProductControllerTest {
         assertThrows(ServiceException.class,()->controller.accept("run-test",new ComputeBillingBindingController.AccountCheck()));
         verifyNoInteractions(client,authorization,accounts,paid);
     }
+    @Test void merchantDeniedConfigExplainsTheFailureBeforeAnyBalanceOrGrantRequest() throws Exception {
+        ReflectionTestUtils.setField(controller, "accounts", new ComputeBillingAccountService());
+        when(client.config()).thenReturn(json.readTree("{\"success\":false,\"error\":\"UNAUTHORIZED\"}"));
+        ComputeBillingBindingController.AccountCheck request = new ComputeBillingBindingController.AccountCheck();
+        request.acceptBillingPermissions = true;
+        ServiceException failure = assertThrows(ServiceException.class, () -> controller.account(request));
+        assertEquals("平台计费商户认证失败，请联系管理员检查商户凭据与权限", failure.getMessage());
+        verify(client, never()).balance(anyString());
+        verify(authorization, never()).acceptBillingPermissions(any(), any());
+    }
     @Test void quoteUsesCurrentWalletBalanceAndBackendConfiguration() throws Exception {
         com.fasterxml.jackson.databind.JsonNode config=json.readTree("{\"conversion_version\":\"fixture\",\"quota_unit\":\"quota\",\"settlement_currency\":\"CNY\",\"quota_per_currency_unit\":{\"numerator\":\"500000\",\"denominator\":\"1\"}}");
         when(client.config()).thenReturn(config);
