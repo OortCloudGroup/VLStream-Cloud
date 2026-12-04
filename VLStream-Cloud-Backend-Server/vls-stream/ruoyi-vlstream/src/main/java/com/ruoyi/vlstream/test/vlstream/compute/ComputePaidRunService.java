@@ -83,6 +83,7 @@ public class ComputePaidRunService {
         private final boolean archiveRecovery,archiveRecoveryAvailable;
         private final String archiveRecoverySourceRunId;
         private final List<String> archiveRecoveryJobIds;
+        private List<String> recoverableJobIds = Collections.emptyList();
         private final BillingDiagnostics billingDiagnostics;
         private boolean physicallyStopped;
         private boolean settlementAuthorizationRequired;
@@ -918,14 +919,15 @@ public class ComputePaidRunService {
             if(!observations.isEmpty())remaining=observations.get(0);
         }
         List<String> jobs=recoveryJobs(row);
-        boolean available=false;
+        List<String> recoverable = Collections.emptyList();
         if(archiveRecovery!=null&&terminal(text(row,"state")))try {
             String source=recoverySource(row);Map<String,Object> original=source==null?row:row(source,false);
             if(samePayer(row,original)&&"COMPLETED".equals(text(original,"state"))
                 &&jdbc.queryForList("SELECT run_id FROM vls_compute_paid_run WHERE active_instance_key=?",text(original,"instance_key")).isEmpty())
-                available=!recoverableJobs(nodes.get(Long.valueOf(text(original,"node_id"))),original).isEmpty();
-        }catch(RuntimeException unavailable){available=false;}
-        View result = new View(row,BillingSnapshot.read(text(row,"quote_snapshot"),json),charged.toString(),remaining,available,jobs,recoverySource(row),diagnostics);
+                recoverable = recoverableJobs(nodes.get(Long.valueOf(text(original,"node_id"))),original);
+        }catch(RuntimeException unavailable){recoverable = Collections.emptyList();}
+        View result = new View(row,BillingSnapshot.read(text(row,"quote_snapshot"),json),charged.toString(),remaining,!recoverable.isEmpty(),jobs,recoverySource(row),diagnostics);
+        result.recoverableJobIds = Collections.unmodifiableList(new ArrayList<>(recoverable));
         if ("STOPPING".equals(result.state) || "RELEASING".equals(result.state)) {
             List<Map<String,Object>> stopped = jdbc.queryForList(
                 "SELECT s.risk_code FROM vls_compute_usage u JOIN vls_compute_billing_session s ON s.usage_id=u.id"

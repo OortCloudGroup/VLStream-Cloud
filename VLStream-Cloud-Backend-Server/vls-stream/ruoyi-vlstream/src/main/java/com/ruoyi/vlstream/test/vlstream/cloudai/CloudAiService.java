@@ -176,7 +176,13 @@ public class CloudAiService {
     }
     @Transactional
     public void taskEnabled(String id, boolean enabled) {
+        taskEnabled(id, enabled, null);
+    }
+    @Transactional
+    public void taskEnabled(String id, boolean enabled, Integer revision) {
         Map<String,Object> task = owned("task", id, true);
+        if (revision != null && revision.intValue() != ((Number)task.get("revision")).intValue())
+            throw new ServiceException("任务已更新，请重新核对后确认", 409);
         if (enabled && !executionScope().equals(read(String.valueOf(task.get("schedule_json"))).path("executionScope").asText()))
             throw new ServiceException("该任务尚未绑定当前执行环境，请编辑并保存任务配置后启用");
         CloudAiSchedule schedule = schedule(String.valueOf(task.get("schedule_json")));

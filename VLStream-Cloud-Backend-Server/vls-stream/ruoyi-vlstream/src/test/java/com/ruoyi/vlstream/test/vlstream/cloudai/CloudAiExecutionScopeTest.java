@@ -170,4 +170,30 @@ class CloudAiExecutionScopeTest {
 
         void reconcile() { ReflectionTestUtils.invokeMethod(worker, "reconcile", "run"); }
     }
+
+    @org.junit.jupiter.api.Test
+    void cameraPreparationReceiptDistinguishesDeniedOfflineAndUnavailableWithoutLeakingRemoteText() {
+        org.junit.jupiter.api.Assertions.assertTrue(new CloudAiWorker.CameraPreparationFailure(2,403).getMessage().contains("第 2 路摄像机的取流授权不可用"));
+        org.junit.jupiter.api.Assertions.assertTrue(new CloudAiWorker.CameraPreparationFailure(1,409).getMessage().contains("在线状态"));
+        org.junit.jupiter.api.Assertions.assertTrue(new CloudAiWorker.CameraPreparationFailure(3,null).getMessage().contains("设备服务连接"));
+    }
+
+    @Test void aRejectedSecondCameraStopsPreparationBeforeAnyUpload() throws Exception {
+        CloudAiSources sources = mock(CloudAiSources.class);
+        CloudAiWorker worker = new CloudAiWorker(null,null,sources,null,null,null,null,null,null,null);
+        ComputeSsh.Connection connection = mock(ComputeSsh.Connection.class);
+        ObjectMapper json = new ObjectMapper();
+        ObjectNode snapshot = (ObjectNode) json.readTree("{\"cameras\":[{\"grantId\":\"a\"},{\"grantId\":\"b\"}]}");
+        when(sources.resolve("a","tenant","user")).thenReturn(json.createObjectNode());
+        when(sources.resolve("b","tenant","user")).thenThrow(new com.ruoyi.common.exception.ServiceException("private upstream details",403));
+        Map<String,Object> run = new HashMap<>();
+        run.put("tenant_id","tenant"); run.put("actor_id","user");
+        try {
+            CloudAiWorker.CameraPreparationFailure failure = assertThrows(CloudAiWorker.CameraPreparationFailure.class,
+                () -> worker.prepare(connection,null,"python","unused",run,snapshot));
+            assertTrue(failure.getMessage().contains("第 2 路"));
+            assertFalse(failure.getMessage().contains("private"));
+            verifyNoInteractions(connection);
+        } finally { worker.shutdown(); }
+    }
 }

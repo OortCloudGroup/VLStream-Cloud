@@ -1,5 +1,5 @@
 <template>
-  <section class="billing-panel" :aria-label="uiText('平台余额与付费实例')">
+  <section class="billing-panel" :class="{ compact }" :aria-label="uiText('平台余额与付费实例')">
     <div class="account-line">
       <div class="account-summary">
         <strong class="account-label"><el-icon aria-hidden="true"><Wallet /></el-icon>{{ uiText('平台账户余额') }}</strong>
@@ -33,7 +33,7 @@ import { captureComputeIdentity } from '@/utils/computeIdentityRequest'
 import { requireComputePlatformAuthorization, isComputeAuthorizationCurrent } from '@/utils/computePlatformAuth'
 import { billingCurrency, paidRunState, paidRunActive, paidRunErrorPresentation, paidRunQuoteText } from '@/utils/computeBillingPresentation.mjs'
 
-const props = defineProps({ resources: { type: Array, default: () => [] }, inlineActions: { type: Boolean, default: true } })
+const props = defineProps({ resources: { type: Array, default: () => [] }, inlineActions: { type: Boolean, default: true }, compact: { type: Boolean, default: false } })
 const emit = defineEmits(['changed'])
 const router = useRouter()
 const capabilities = ref({ accountAvailable: false, paidAdmissionEnabled: false })
@@ -235,15 +235,15 @@ onUnmounted(() => { active = false; clearInterval(timer); window.removeEventList
 </script>
 
 <style scoped>
-.billing-panel { max-width: 1200px; margin: 0 auto 20px; }
+.billing-panel { max-width: 1280px; margin: 0 auto 16px; }
 .account-line, .paid-run { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 0; }
-.account-line { min-height: 112px; box-sizing: border-box; gap: 24px; padding: 20px 24px; border: 1px solid #e3eafb; border-radius: 12px; background: #f5f8ff; }
-.account-summary { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.account-line { min-height: 0; box-sizing: border-box; gap: 24px; padding: 14px 20px; border-radius: 12px; background: #f5f8ff; }
+.account-summary { display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 8px 16px; min-width: 0; }
 .account-label { display: flex; align-items: center; gap: 8px; color: #526482; font-size: 13px; font-weight: 500; line-height: 20px; }
 .account-label .el-icon { color: #2454d6; font-size: 17px; }
-.account-amount { color: #172b4d; font-size: 30px; font-weight: 600; line-height: 1.2; letter-spacing: -0.6px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.account-fraction { color: #526482; font-size: 18px; font-weight: 500; letter-spacing: 0; }
-.account-placeholder { min-height: 36px; display: flex; align-items: center; color: #64748b; font-size: 14px; }
+.account-amount { color: #172b4d; font-size: 24px; font-weight: 600; line-height: 1.2; letter-spacing: -0.6px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.account-fraction { color: #526482; font-size: 15px; font-weight: 500; letter-spacing: 0; }
+.account-placeholder { min-height: 0; display: flex; align-items: center; color: #64748b; font-size: 14px; }
 .account-query { flex-shrink: 0; min-height: 38px; padding: 0 16px; border-color: #dce5fa; border-radius: 8px; background: #fff; color: #2454d6; font-weight: 500; }
 .account-query:not(:disabled):hover { background: #edf2ff; border-color: #b5c8ff; }
 .account-query:focus-visible { outline: 2px solid #2454d6; outline-offset: 3px; }
@@ -251,5 +251,14 @@ onUnmounted(() => { active = false; clearInterval(timer); window.removeEventList
 .paid-run span, .paid-run small { display: block; margin-top: 5px; color: #606266; }
 .paid-run { border-top: 1px solid #eee; margin-top: 8px; }
 .run-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
-@media (max-width: 700px) { .paid-run { align-items: flex-start; flex-direction: column; } .account-line { flex-wrap: wrap; gap: 16px; padding: 18px; } .account-amount { font-size: 26px; } .account-fraction { font-size: 16px; } .account-query { margin-left: auto; } }
+@media (max-width: 700px) { .paid-run { align-items: flex-start; flex-direction: column; } .account-line { flex-wrap: wrap; gap: 12px; padding: 14px 16px; } .account-amount { font-size: 22px; } .account-fraction { font-size: 14px; } .account-query { margin-left: auto; } }
+/* Compact variant: a balance pill for page headers. */
+.billing-panel.compact { max-width: 440px; margin: 0; }
+.billing-panel.compact .account-line { min-height: 0; flex-wrap: nowrap; gap: 16px; padding: 6px 6px 6px 14px; border: 1px solid #e3eafb; border-radius: 10px; background: #f7f9ff; }
+.billing-panel.compact .account-summary { gap: 4px 12px; }
+.billing-panel.compact .account-amount { font-size: 20px; letter-spacing: -0.3px; }
+.billing-panel.compact .account-fraction { font-size: 13px; }
+.billing-panel.compact .account-placeholder { font-size: 13px; }
+.billing-panel.compact .account-query { min-height: 32px; margin-left: 0; padding: 0 12px; }
+.billing-panel.compact > .el-alert { margin-top: 8px; }
 </style>

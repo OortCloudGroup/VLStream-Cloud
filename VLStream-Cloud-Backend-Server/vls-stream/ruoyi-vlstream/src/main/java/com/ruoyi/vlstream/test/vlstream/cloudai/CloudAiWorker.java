@@ -156,7 +156,7 @@ public class CloudAiWorker {
             }
             Integer admitted = jdbc.queryForObject("SELECT dispatched FROM vls_cloud_ai_run WHERE id=?", Integer.class, id);
             if (admitted != null && admitted >= 2) jdbc.update("UPDATE vls_cloud_ai_run SET state='UNKNOWN',message='执行或证据归档状态待确认，后台将重试；不会重复启动或提前释放GPU' WHERE id=? AND lease_owner=?", id, worker);
-            else terminal(id, "FAILED", "RESOURCE".equals(phase) ? "执行资源校验失败，请核对当前后台的YAML资源绑定与运行快照"
+            else terminal(id, "FAILED", error instanceof CameraPreparationFailure ? error.getMessage() : "RESOURCE".equals(phase) ? "执行资源校验失败，请核对当前后台的YAML资源绑定与运行快照"
                 : "GPU_CONNECT".equals(phase) ? "GPU连接失败，请核对后台SSH身份与网络"
                 : "准备失败，请核对检测运行环境、模型归档和摄像机授权", System.currentTimeMillis(), deploymentNodeId);
             log.warn("Cloud AI reconciliation {} at {}: {}", id, phase, error.getClass().getSimpleName());
@@ -172,7 +172,26 @@ public class CloudAiWorker {
         String selected = connection.execute("if test -x " + quote(isolated) + "; then printf isolated; else printf base; fi",20).trim();
         return "env -u PYTHONHOME PYTHONPATH='' PYTHONNOUSERSITE=1 " + quote("isolated".equals(selected) ? isolated : node.getPythonPath()) + " -B";
     }
-    private void prepare(ComputeSsh.Connection connection, ComputeNode node, String python, String root, Map<String,Object> run, ObjectNode snapshot) throws IOException {
+    // Only controlled text and the one-based snapshot position can reach the run receipt.
+    static final class CameraPreparationFailure extends IOException {
+        CameraPreparationFailure(int position, Integer code) {
+            super("第 " + position + " 路摄像机" + (Objects.equals(code, 403)
+                ? "的取流授权不可用，请在场景配置中重新选择有权访问的摄像机。"
+                : Objects.equals(code, 409) ? "当前不可用于取流，请先核对设备在线状态。"
+                : "的取流授权未能核验，请检查设备服务连接和授权状态。"));
+        }
+    }
+
+    void prepare(ComputeSsh.Connection connection, ComputeNode node, String python, String root, Map<String,Object> run, ObjectNode snapshot) throws IOException {
+        ObjectNode config = snapshot.deepCopy();
+        ArrayNode cameras = config.putArray("cameras");
+        for (JsonNode camera : snapshot.path("cameras")) {
+            try {
+                cameras.add(sources.resolve(camera.path("grantId").asText(), String.valueOf(run.get("tenant_id")), String.valueOf(run.get("actor_id"))));
+            } catch (com.ruoyi.common.exception.ServiceException ex) {
+                throw new CameraPreparationFailure(cameras.size() + 1, ex.getCode());
+            }
+        }
         connection.execute(python + " -c " + quote("import aiortc,aiohttp,av,cv2,torch,ultralytics; assert aiortc.__version__=='1.14.0'; assert ultralytics.__version__=='8.3.240'"),30);
         connection.mkdir(root + "/models");
         connection.execute("chmod 700 -- " + quote(root) + " " + quote(root+"/models"),20);
@@ -193,13 +212,10 @@ public class CloudAiWorker {
                 connection.execute("chmod 600 -- " + quote(target+".tmp") + " && mv -- " + quote(target+".tmp") + " " + quote(target),20);
             } finally { Files.deleteIfExists(temporary); }
         }
-        ObjectNode config = snapshot.deepCopy();
         config.put("kind","CLOUD_AI"); config.put("runId",String.valueOf(run.get("id"))); config.put("gpuIndex",node.getGpuIndex());
         config.put("sourceHandshake",true);
         config.put("plannedEnd",run.get("planned_end") == null ? null : ((Number)run.get("planned_end")).longValue());
         config.put("durationSeconds",run.get("duration_seconds") == null ? null : ((Number)run.get("duration_seconds")).intValue());
-        ArrayNode cameras = config.putArray("cameras");
-        for (JsonNode camera : snapshot.path("cameras")) cameras.add(sources.resolve(camera.path("grantId").asText(), String.valueOf(run.get("tenant_id")), String.valueOf(run.get("actor_id"))));
         if (snapshot.path("shared").asBoolean()) config.set("sharedQueue", service.read(service.write(queue.configuration(node,String.valueOf(run.get("id")),snapshot.path("queueOwner").asText()))));
         config.put("dispatchedAt",System.currentTimeMillis());
         putAtomic(connection,root+"/job.json",config.toString());

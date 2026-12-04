@@ -54,6 +54,12 @@ public class CloudAiController {
     @SaCheckPermission(TASKS)
     @PutMapping("/tasks/{id}/enabled") public R<?> taskEnabled(@PathVariable String id, @RequestBody Toggle body) { service.taskEnabled(id, body.enabled); return R.success("定时配置已更新"); }
     @SaCheckPermission(TASKS)
+    @PutMapping("/tasks/{id}/enabled/{revision}")
+    public R<?> changeTaskEnabled(@PathVariable String id, @PathVariable int revision, @javax.validation.Valid @RequestBody PlanToggle body) {
+        service.taskEnabled(id, body.enabled, revision);
+        return R.success("定时配置已更新");
+    }
+    @SaCheckPermission(TASKS)
     @DeleteMapping("/tasks/{id}") public R<?> deleteTask(@PathVariable String id) { service.deleteTask(id); return R.success("任务配置已删除，历史运行仍保留"); }
     @SaCheckPermission(value = {TASKS, RUNS}, mode = SaMode.OR)
     @GetMapping("/runs") public R<?> runs(@RequestParam(defaultValue="1") int page, @RequestParam(defaultValue="20") int size, @RequestParam(required=false) String search, @RequestParam(required=false) String state, @RequestParam(required=false) String sceneId) { return R.data(service.page("run", page, size, search, state, sceneId)); }
@@ -65,6 +71,7 @@ public class CloudAiController {
     @GetMapping("/events") public R<?> events(@RequestParam(defaultValue="1") int page, @RequestParam(defaultValue="20") int size, @RequestParam(required=false) String search, @RequestParam(required=false) String status, @RequestParam(required=false) String sceneId, @RequestParam(required=false) String runId) { return R.data(events.page(page,size,search,status,sceneId,runId)); }
     @SaCheckPermission(value = {ANALYSIS, EVENTS}, mode = SaMode.OR)
     @GetMapping("/events/{eventId}") public R<?> event(@PathVariable Long eventId) { return R.data(events.detail(eventId)); }
+    public static class PlanToggle { @javax.validation.constraints.NotNull public Boolean enabled; }
     public static class Toggle { public boolean enabled; }
     public static class Token { public String token; }
 }

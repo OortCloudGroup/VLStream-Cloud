@@ -48,6 +48,29 @@ export function marketDisplayResources(resources = []) {
   return resources.filter(resource => !historical(resource))
 }
 
+// Presentation only: a status hint for the card. The action buttons stay the authority
+// for what the viewer may do; this never grants or blocks an operation.
+const occupancyStatus = {
+  FREE: { tone: 'idle', label: '空闲' },
+  OWNED: { tone: 'mine', label: '使用中' },
+  OCCUPIED: { tone: 'busy', label: '占用中' }
+}
+const claimStatus = {
+  FREE: { tone: 'idle', label: '空闲' },
+  MINE: { tone: 'mine', label: '使用中' },
+  OTHER: { tone: 'busy', label: '占用中' },
+  ISOLATED: { tone: 'unknown', label: '暂不可用' },
+  SHARED_QUEUE: { tone: 'queue', label: '按任务排队' }
+}
+const unknownStatus = { tone: 'unknown', label: '状态待确认' }
+export function marketAvailability(resource) {
+  if (resource?.executionOccupancy) return occupancyStatus[resource.executionOccupancy] || unknownStatus
+  if (resource?.claimState) return claimStatus[resource.claimState] || unknownStatus
+  if (resource?.powerState === 'RUNNING') return { tone: 'idle', label: '运行中' }
+  if (resource?.powerState === 'STOPPED') return { tone: 'unknown', label: '已关机' }
+  return unknownStatus
+}
+
 export function marketPricePresentation(resource) {
   if (resource?.pricePolicy === 'VLS_FIXED') {
     const amount = resource.userHourlyPrice

@@ -247,7 +247,24 @@ public class CloudTrainingService {
         result.setPercentage(job.getProgress()); result.setStatus(training.getTrainStatus().getCode());
         result.setCompleted("COMPLETED".equals(job.getJobState())); result.setFailed("FAILED".equals(job.getJobState()));
         result.setMessage(job.getMessage() == null ? "等待所选实例调度" : job.getMessage());
+        if ("COMPLETED".equals(job.getJobState()) && training.getOmConversionStatus()!=null && training.getModelOutputPath()!=null)
+            result.setOmConversionPhase(omPhase(jdbc,training,job.getId()));
         return result;
+    }
+    static String omPhase(JdbcTemplate jdbc, AlgorithmTraining training, String execution) {
+        List<Map<String,Object>> rows=jdbc.queryForList(
+            "SELECT job_state,message,create_time FROM vls_om_conversion_job WHERE tenant_id=? AND BINARY tenant_id=BINARY ? "
+                +"AND training_id=? AND BINARY source_job_id=BINARY ? AND BINARY source_pt_path=BINARY ? ORDER BY create_time DESC LIMIT 2",
+            training.getTenantId(),training.getTenantId(),training.getId(),execution,training.getModelOutputPath());
+        if(rows.isEmpty() || rows.size()>1 && Objects.equals(rows.get(0).get("create_time"),rows.get(1).get("create_time"))) return null;
+        Map<String,Object> row=rows.get(0);
+        String state=String.valueOf(row.get("job_state")), message=String.valueOf(row.get("message"));
+        if("CONVERTING".equals(state)) {
+            if(message.startsWith("等待转换容器执行")) return "WAITING_WORKER";
+            if("Hi3519DV500 OM 转换中".equals(message)) return "WORKER_STARTED";
+            return null;
+        }
+        return Arrays.asList("QUEUED","ARCHIVING","FAILED","COMPLETED").contains(state)?state:null;
     }
     public RemoteTrainingService.LogResult logs(AlgorithmTraining training) {
         CloudTrainingJob job = current(training);

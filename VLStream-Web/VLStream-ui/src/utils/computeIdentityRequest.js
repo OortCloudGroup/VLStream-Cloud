@@ -80,6 +80,9 @@ export function currentIdentityRequest(config) {
   }, error => {
     assertCurrent()
     const safe = new Error('请求未完成，请核对当前授权与权限')
+    // Keep the status without retaining the Axios response or its request headers.
+    const status = error?.response?.status
+    if (Number.isInteger(status) && status >= 400 && status <= 599) safe.httpStatus = status
     safe.code = error?.code
     const data = error?.data || error?.response?.data
     safe.data = { code: data?.code, msg: data?.msg, message: data?.message }

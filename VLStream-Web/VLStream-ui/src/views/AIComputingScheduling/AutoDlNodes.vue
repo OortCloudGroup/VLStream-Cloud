@@ -12,7 +12,7 @@
     <el-alert v-if="managementError" class="management-notice" show-icon type="warning" :closable="false" :title="managementError" />
     <el-alert v-if="permissionError" class="management-notice" show-icon type="warning" :closable="false" :title="$tp('权限信息未就绪，请刷新重试')" />
     <p class="management-intro">{{ $tp('接入你自行购买或搭建的 GPU 服务器；平台统一供给请在算力市场和训练配置中选择。移除旧自有记录前，须确认其已转为平台统一供给。') }}</p>
-    <el-table :data="nodes" class="cloud-table" :empty-text="$tp(loading ? '加载中' : '暂无接入实例')">
+    <el-table :data="pagedNodes" class="cloud-table" :empty-text="$tp(loading ? '加载中' : '暂无接入实例')">
       <el-table-column :label="$tp('实例')" min-width="210"><template #default="{ row }">
         <div class="instance-name">{{ row.name }}</div>
         <div v-if="row.configurationMigrationPending" class="instance-meta">{{ $tp('旧记录身份尚未核对，暂不可移除') }}</div>
@@ -50,6 +50,19 @@
         <el-button v-if="canEditNode(row)" link type="danger" @click="remove(row)">{{ $tp('移除') }}</el-button>
       </div></template></template></el-table-column>
     </el-table>
+    <div class="paginationBox flexRowAC">
+      <el-pagination
+        background
+        :current-page="pagination.current"
+        :page-size="pagination.size"
+        :page-sizes="[10, 20, 50, 100]"
+        :total="total"
+        layout="total, prev, pager, next, sizes"
+        class="justifyAlign"
+        @size-change="handleSizeChange"
+        @current-change="handleCurrentChange"
+      />
+    </div>
     <el-dialog v-model="providerVisible" :title="$tp('厂商接口配置') + ' · ' + (selectedProvider?.name || '')" width="min(620px, calc(100vw - 32px))" destroy-on-close @closed="clearProviderSecrets">
       <el-alert :closable="false" type="warning" :title="$tp('保存不会调用厂商。默认仅手工管理，API 需管理员启用服务端控制开关；凭据只提交后端加密保存，留空保留，更换实例或产品须重填。')" />
       <el-form label-width="150px"><el-form-item :label="$tp('控制方式')"><el-select v-model="providerForm.controlMode"><el-option :label="$tp('厂商控制台手工管理')" value="MANUAL" /><el-option :label="$tp('已验证产品 API')" value="API" /></el-select></el-form-item>
@@ -181,6 +194,23 @@ const saveOffer = async () => {
 }
 
 const nodes = ref([])
+const pagination = reactive({ current: 1, size: 10 })
+const total = computed(() => nodes.value.length)
+const pagedNodes = computed(() => {
+  const start = (pagination.current - 1) * pagination.size
+  return nodes.value.slice(start, start + pagination.size)
+})
+watch(total, (t) => {
+  const max = Math.max(1, Math.ceil(t / pagination.size))
+  if (pagination.current > max) pagination.current = max
+})
+const handleSizeChange = size => {
+  pagination.size = size
+  pagination.current = 1
+}
+const handleCurrentChange = current => {
+  pagination.current = current
+}
 const companyConfigurationRow = ref(null)
 const publicNode = ref(''), publicIdentityVisible = ref(false)
 const publicIdentityForm = reactive({ accountScope: '', instanceId: '' })
@@ -355,6 +385,7 @@ onMounted(() => { window.addEventListener('modelHubAuthChanged', managementIdent
 .cloud-table { margin: 0 0 20px; border: 1px solid var(--el-border-color-lighter); border-radius: 10px; }
 .cloud-table :deep(th.el-table__cell) { background: var(--el-fill-color-lighter); font-weight: 500; }
 .cloud-table :deep(.el-table__cell) { padding: 16px 0; }
+.paginationBox { justify-content: center; height: 100px; }
 .instance-name { font-weight: 600; color: var(--el-text-color-primary); overflow-wrap: anywhere; }
 .instance-meta { margin-top: 5px; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }
 .connection-address { font-size: 13px; overflow-wrap: anywhere; }

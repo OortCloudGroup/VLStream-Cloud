@@ -7,12 +7,46 @@ import { renderToString } from '@vue/server-renderer'
 import { paidClaimLabel } from '../src/utils/computeBillingPresentation.mjs'
 
 const source = await readFile(new URL('../src/utils/computeMarketPresentation.js', import.meta.url), 'utf8')
-const { marketDisplayResources, marketPricePresentation } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))
+const { marketDisplayResources, marketPricePresentation, marketAvailability } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))
 const specificationSource = await readFile(new URL('../src/utils/computeMarketSpecifications.js', import.meta.url), 'utf8')
-const { getMarketSpecifications, formatMarketCpu } = await import('data:text/javascript;base64,' + Buffer.from(specificationSource).toString('base64'))
+const { getMarketSpecifications, formatMarketCpu, splitMarketGpuLabel, marketCpuParts } = await import('data:text/javascript;base64,' + Buffer.from(specificationSource).toString('base64'))
 const historical = Object.freeze({ id: '792022144331380001', provider: 'autodl', configurationManaged: false, configurationCode: null, serverGroup: 'autodl-pro-7920a22db144', billingType: 'POINTS', name: 'RTX 6000D' })
 const official = Object.freeze({ id: '-6000', provider: 'autodl', configurationManaged: true, configurationCode: 'official-autodl', billingType: 'POINTS', name: 'RTX 6000D' })
 const free = id => Object.freeze({ id, provider: 'self', billingType: 'FREE', name: 'RTX 6000D' })
+
+test('market card hero splits the GPU label into model and VRAM only for the published format', () => {
+  assert.deepEqual(splitMarketGpuLabel('Tesla P100 / 16 GB'), { model: 'Tesla P100', memory: '16', unit: 'GB' })
+  assert.deepEqual(splitMarketGpuLabel('RTX 6000D / 84 GB'), { model: 'RTX 6000D', memory: '84', unit: 'GB' })
+  assert.deepEqual(splitMarketGpuLabel('A100 / 79.5 GiB'), { model: 'A100', memory: '79.5', unit: 'GiB' })
+  assert.deepEqual(splitMarketGpuLabel('Tesla P100-PCIE-16GB'), { model: 'Tesla P100-PCIE-16GB', memory: null, unit: null })
+  assert.deepEqual(splitMarketGpuLabel(undefined), { model: '', memory: null, unit: null })
+})
+
+test('market CPU tile shows the count as value and the model as detail', () => {
+  assert.deepEqual(marketCpuParts({ cpuCount: 16, cpuUnit: 'vCPU', cpuModel: 'Xeon E5-2667 v4' }), { value: '16 vCPU', detail: 'Xeon E5-2667 v4' })
+  assert.deepEqual(marketCpuParts({ cpuCount: 22, cpuUnit: 'CORE', cpuModel: 'Xeon Platinum 8470Q' }, text => text === '核' ? 'cores' : text), { value: '22 cores', detail: 'Xeon Platinum 8470Q' })
+  assert.deepEqual(marketCpuParts({ cpu: ' 48 vCPU AMD ', cpuCount: 8, cpuModel: 'ignored' }), { value: '48 vCPU AMD', detail: '' })
+  assert.deepEqual(marketCpuParts({ cpuModel: 'Only model' }), { value: 'Only model', detail: '' })
+  assert.deepEqual(marketCpuParts(null), { value: '', detail: '' })
+})
+
+test('market status hint follows occupancy, then claim, then power state', () => {
+  const status = resource => marketAvailability(resource)
+  assert.deepEqual(status({ executionOccupancy: 'FREE', claimState: 'OTHER' }), { tone: 'idle', label: '空闲' })
+  assert.deepEqual(status({ executionOccupancy: 'OWNED' }), { tone: 'mine', label: '使用中' })
+  assert.deepEqual(status({ executionOccupancy: 'OCCUPIED' }), { tone: 'busy', label: '占用中' })
+  assert.deepEqual(status({ executionOccupancy: 'UNKNOWN' }), { tone: 'unknown', label: '状态待确认' })
+  assert.deepEqual(status({ claimState: 'FREE' }), { tone: 'idle', label: '空闲' })
+  assert.deepEqual(status({ claimState: 'MINE' }), { tone: 'mine', label: '使用中' })
+  assert.deepEqual(status({ claimState: 'OTHER' }), { tone: 'busy', label: '占用中' })
+  assert.deepEqual(status({ claimState: 'ISOLATED' }), { tone: 'unknown', label: '暂不可用' })
+  assert.deepEqual(status({ claimState: 'SHARED_QUEUE' }), { tone: 'queue', label: '按任务排队' })
+  assert.deepEqual(status({ claimState: 'PENDING_CONFIGURATION' }), { tone: 'unknown', label: '状态待确认' })
+  assert.deepEqual(status({ claimState: null, powerState: 'RUNNING' }), { tone: 'idle', label: '运行中' })
+  assert.deepEqual(status({ claimState: null, powerState: 'STOPPED' }), { tone: 'unknown', label: '已关机' })
+  assert.deepEqual(status({}), { tone: 'unknown', label: '状态待确认' })
+  assert.deepEqual(status(null), { tone: 'unknown', label: '状态待确认' })
+})
 
 test('platform specifications update existing and newly managed machine cards', () => {
   const specification = { cpuCount: 48, cpuUnit: 'CORE', cpuModel: 'Platform CPU', memory: '256 GB', cuda: '12.8', recordedAt: '2026-11-13' }
@@ -152,14 +186,16 @@ test('the actual market displays the fixed RTX 6000D price independently of star
     .replace('export function render', 'function render') + '\nreturn render')(Vue)
   const renderCard = item => {
     const app = Vue.createSSRApp({ setup: () => ({
-      loading: false, route: { query: {} }, resources: [item], pagedResources: [item], page: 1, pageSize: 20,
+      loading: false, route: { query: {} }, resources: [item], pagedResources: [item], filteredResources: [item], page: 1, pageSize: 20,
+      billingFilter: 'ALL', marketFilters: [], marketStats: { ALL: 1, FREE: 0, PAID: 1 }, marketPageSizes: [12, 24, 48],
+      splitMarketGpuLabel, marketCpuParts, marketAvailability,
       marketText: text => text, marketError: '', operating: '', marketResourceName: row => row.name,
       getMarketSpecifications: () => null, marketPricePresentation,
       paidClaimLabel, billingPanel: { activeRun: () => null, recoverableRun: () => null, startLabel: () => '付费开机' },
       load() {}, claim() {}, release() {}, refresh() {}, health() {}, power() {}, router: { push() {} }
     }), render })
     app.component('ComputeBillingPanel', { render: () => Vue.h('section') })
-    for (const name of ['el-alert', 'el-empty', 'ArrowRight', 'el-icon', 'el-pagination']) app.component(name, { render: () => Vue.h('span') })
+    for (const name of ['el-alert', 'el-empty', 'ArrowRight', 'Cpu', 'el-icon', 'el-pagination']) app.component(name, { render: () => Vue.h('span') })
     app.component('el-button', { props: ['disabled'], render() { return Vue.h('button', { disabled: this.disabled }, this.$slots.default?.()) } })
     app.directive('loading', { getSSRProps: () => ({}) })
     return renderToString(app)

@@ -1,77 +1,114 @@
 <template>
   <section class="compute-market" v-loading="loading">
-    <h2 class="market-title">{{ marketText('算力市场') }}</h2>
-    <ComputeBillingPanel ref="billingPanel" :resources="resources" :inline-actions="false" @changed="load" />
-    <div v-if="route.query.returnTo === 'training'" class="return-action"><el-button type="primary" @click="router.push('/algorithm-training')">{{ marketText('返回训练配置') }}</el-button></div>
-    <el-alert v-if="marketError" class="market-error" show-icon type="warning" :closable="false" :title="marketText(marketError)" />
-    <el-empty v-if="!loading && !resources.length && !marketError" :description="marketText('暂无已发布算力')" />
-    <div class="cards">
-      <article v-for="item in pagedResources" :key="item.id" class="compute-card" :class="{ selected: item.id === route.query.nodeId }" :aria-label="marketResourceName(item)" data-i18n-ignore-attributes :data-resource-id="item.id">
-        <div class="card-heading">
-          <div class="resource-title">
-            <div class="machine-meta"><span data-i18n-ignore>{{ marketResourceName(item) || marketText('名称未提供') }}</span></div>
-            <h3>{{ getMarketSpecifications(item)?.gpuLabel || item.gpuModel || marketText('规格未登记') }}</h3>
-          </div>
-          <span class="billing-tag" :class="{ free: item.billingType === 'FREE' }">{{ marketText(item.billingType === 'FREE' ? '免费' : '收费') }}</span>
-        </div>
-        <div class="resource-body">
-          <template v-if="getMarketSpecifications(item)">
-            <div class="spec-column"><h4>{{ marketText(getMarketSpecifications(item).shared ? '共享主机配置' : '每GPU分配') }}</h4><p><span>CPU:</span> {{ formatMarketCpu(getMarketSpecifications(item), marketText) }}</p><p><span>{{ marketText('内存') }}:</span> {{ getMarketSpecifications(item).memory }}</p></div>
-            <div class="spec-column"><h4>{{ marketText(getMarketSpecifications(item).shared ? '硬盘（文件系统）' : '硬盘') }}</h4><p><span>{{ marketText('系统盘') }}:</span> {{ getMarketSpecifications(item).systemDisk }}</p><p><span>{{ marketText('数据盘') }}:</span> {{ getMarketSpecifications(item).dataDiskShared ? marketText('与系统盘共用') : getMarketSpecifications(item).dataDisk }}</p></div>
-            <div class="spec-column"><h4>{{ marketText('其它') }}</h4><p><span>{{ marketText('GPU驱动') }}:</span> {{ getMarketSpecifications(item).driver }}</p><p :title="marketText('驱动报告的CUDA上限，不代表训练环境内置运行时版本')"><span>{{ marketText('CUDA版本') }}:</span> ≤ {{ getMarketSpecifications(item).cudaMax }}</p></div>
-          </template>
-          <p v-else class="spec-unverified">{{ marketText('硬件规格待核验。') }}</p>
-          <div class="resource-price" :class="{ 'price-pending': item.billingType !== 'FREE' && marketPricePresentation(item) === null }">
-            <div class="price-line"><strong>{{ item.billingType === 'FREE' ? marketText('免费') : marketPricePresentation(item)?.amount ?? marketText('价格待确认') }}</strong><small v-if="item.billingType !== 'FREE' && marketPricePresentation(item) !== null">{{ marketText(marketPricePresentation(item).unit) }}</small></div>
-            <p v-if="!(item.billingType === 'FREE' && item.schedulingMode === 'SHARED_GPU_QUEUE')" class="price-note">{{ marketText(item.billingType === 'FREE' ? '整实例独享' : marketPricePresentation(item)?.reference ? '参考价 · 磁盘另费' : '确认报价后按用量结算') }}</p>
-            <template v-if="item.billingType === 'POINTS' && billingPanel?.activeRun(item.id)">
-              <p class="price-note">{{ marketText(paidRunState(billingPanel.activeRun(item.id))) }}</p>
-              <el-button v-if="billingPanel.activeRun(item.id).startFailureCode && ['CANCELLING', 'RELEASING'].includes(billingPanel.activeRun(item.id).state)" type="primary" disabled>{{ marketText('付费开机') }}</el-button>
-              <el-button v-else-if="billingPanel.activeRun(item.id).physicallyStopped" disabled>{{ marketText('已关机') }}</el-button>
-              <el-button v-else type="danger" plain :loading="billingPanel.busy === billingPanel.activeRun(item.id).runId" :disabled="['STOPPING', 'RELEASING', 'CANCELLING'].includes(billingPanel.activeRun(item.id).state)" @click="billingPanel.stop(billingPanel.activeRun(item.id))">{{ marketText('关机') }}</el-button>
-              <el-button v-if="billingPanel.activeRun(item.id).state === 'RUNNING' && !billingPanel.activeRun(item.id).archiveRecovery" type="primary" :disabled="!!billingPanel.busy" @click="billingPanel.prepareTraining(billingPanel.activeRun(item.id))">{{ marketText('前往训练') }}</el-button>
-              <p v-if="billingPanel.settlementErrors[billingPanel.activeRun(item.id).runId]" class="price-note">{{ marketText(billingPanel.settlementErrors[billingPanel.activeRun(item.id).runId]) }}</p>
-              <p v-else-if="paidRunErrorPresentation(billingPanel.activeRun(item.id))" class="price-note">{{ marketText(paidRunErrorPresentation(billingPanel.activeRun(item.id)).message) }}</p>
-            </template>
-            <el-button v-else-if="item.billingType === 'POINTS' && billingPanel?.recoverableRun(item.id)" type="primary"
-              :disabled="!!billingPanel.busy || !item.paidAdmissionEnabled"
-              @click="billingPanel.recoverArchive(billingPanel.recoverableRun(item.id))">{{ marketText(billingPanel.recoveryActionLabel(billingPanel.recoverableRun(item.id))) }}</el-button>
-            <el-button v-else-if="item.billingType === 'POINTS' && !['FREE', 'MINE'].includes(item.claimState)" disabled>{{ marketText(paidClaimLabel(item.claimState)) }}</el-button>
-            <el-button v-else-if="item.canClaim" type="primary" :disabled="item.billingType === 'POINTS'" :loading="operating === item.id" @click="claim(item)">{{ marketText('占用整实例') }}</el-button>
-            <el-button v-else-if="item.billingType === 'POINTS'" type="primary" :disabled="!item.paidAdmissionEnabled || item.operationPending || !['FREE', 'MINE'].includes(item.claimState) || (item.powerState !== 'STOPPED' && !(item.configurationManaged && item.provider === 'autodl' && item.powerState === 'UNKNOWN'))" @click="billingPanel?.start(item)">{{ marketText('付费开机') }}</el-button>
-            <p v-if="item.billingType === 'POINTS' && item.paidUnavailableReason" class="price-note">{{ marketText(item.paidUnavailableReason) }}</p>
-            <el-button v-else-if="item.schedulingMode === 'SHARED_GPU_QUEUE' && ['OCCUPIED', 'OWNED', 'UNKNOWN'].includes(item.executionOccupancy)" disabled>{{ marketText(item.executionOccupancy === 'UNKNOWN' ? '状态待确认' : '占用中') }}</el-button>
-            <el-button v-else-if="item.schedulingMode === 'SHARED_GPU_QUEUE'" type="primary" @click="router.push('/algorithm-training')">{{ marketText('前往训练') }}</el-button>
-          </div>
-        </div>
-        <p v-if="item.operationPending" class="status-note">{{ marketText('实例操作处理中') }}</p>
-        <div v-if="item.billingType !== 'POINTS' && item.canQueryProvider && item.apiControl" class="detail-actions">
-          <el-button v-if="item.canQueryProvider && item.apiControl" link type="primary" :loading="operating === item.id" @click="refresh(item)">{{ marketText('查询厂商状态') }}</el-button>
-          <el-button v-if="item.canQueryProvider && item.operationPending && item.apiControl" link type="primary" :loading="operating === item.id" @click="refresh(item, true)">{{ marketText('恢复挂起记录') }}</el-button>
-        </div>
-        <div v-if="(item.claimState === 'MINE' && (item.billingType !== 'POINTS' || item.workspaceDirty)) || (item.billingType !== 'POINTS' && (item.canOperate || (item.canRefreshEnvironment && item.schedulingMode !== 'SHARED_GPU_QUEUE'))) || item.canManage" class="card-actions">
-          <el-button v-if="item.claimState === 'MINE' && (item.billingType !== 'POINTS' || item.workspaceDirty)" :loading="operating === item.id" @click="release(item)">{{ marketText('释放占用') }}</el-button>
-          <el-button v-if="item.canOperate && item.billingType !== 'POINTS'" type="primary" :loading="operating === item.id" :disabled="item.operationPending || item.capacityState === 'UNAVAILABLE' || item.provider === 'self' || item.powerState === 'RUNNING'" @click="power(item, 'start')">{{ marketText(item.apiControl ? '启动实例' : '开机指引') }}</el-button>
-          <el-button v-if="item.canOperate && item.billingType !== 'POINTS'" :disabled="item.operationPending || item.taskCount > 0 || item.provider === 'self' || item.powerState === 'STOPPED'" :loading="operating === item.id" @click="power(item, 'stop')">{{ marketText(item.apiControl ? '停止实例' : '关机指引') }}</el-button>
-          <el-button v-if="item.billingType !== 'POINTS' && (item.canRefreshEnvironment || item.canOperate) && item.schedulingMode !== 'SHARED_GPU_QUEUE'" type="primary" plain :disabled="item.operationPending || (item.schedulingMode !== 'SHARED_GPU_QUEUE' && item.powerState !== 'RUNNING')" :loading="operating === item.id" @click="health(item)">{{ marketText('刷新环境') }}</el-button>
-          <el-button v-if="item.canManage" class="manage-action" link @click="router.push({ path: '/compute-management', query: { ...route.query, nodeId: item.id } })">{{ marketText('管理') }}<el-icon><ArrowRight /></el-icon></el-button>
-        </div>
-      </article>
+    <header class="market-header">
+      <div class="market-heading">
+        <h2 class="market-title">{{ marketText('算力市场') }}</h2>
+        <p class="market-subtitle">{{ marketText('按需选择 GPU 算力，用于模型训练') }}</p>
+      </div>
+      <div class="market-header-side">
+        <el-button v-if="route.query.returnTo === 'training'" type="primary" @click="router.push('/algorithm-training')">{{ marketText('返回训练配置') }}</el-button>
+        <ComputeBillingPanel ref="billingPanel" compact :resources="resources" :inline-actions="false" @changed="load" />
+      </div>
+    </header>
+    <div v-if="resources.length" class="market-filter" role="group" :aria-label="marketText('算力市场')">
+      <button v-for="filter in marketFilters" :key="filter.value" type="button" class="filter-option" :class="{ active: billingFilter === filter.value }" :aria-pressed="billingFilter === filter.value" @click="billingFilter = filter.value">{{ marketText(filter.label) }}<span class="filter-count">{{ marketStats[filter.value] }}</span></button>
     </div>
-    <el-pagination v-if="resources.length > pageSize" class="market-pagination" v-model:current-page="page" :page-size="pageSize" :total="resources.length" layout="prev, pager, next" />
+    <div ref="marketScroll" class="market-scroll">
+      <el-alert v-if="marketError" class="market-error" show-icon type="warning" :closable="false" :title="marketText(marketError)" />
+      <el-empty v-if="!loading && !resources.length && !marketError" :description="marketText('暂无已发布算力')" />
+      <el-empty v-else-if="!loading && resources.length && !filteredResources.length" :description="marketText('暂无匹配资源')" />
+      <div class="cards">
+        <article v-for="item in pagedResources" :key="item.id" class="compute-card" :class="{ selected: item.id === route.query.nodeId, 'tone-free': item.billingType === 'FREE' }" :aria-label="marketResourceName(item)" data-i18n-ignore-attributes :data-resource-id="item.id">
+          <header class="card-hero">
+            <div class="hero-top">
+              <span class="machine-meta" data-i18n-ignore :title="marketResourceName(item)">{{ marketResourceName(item) || marketText('名称未提供') }}</span>
+              <span class="status-pill" :class="'status-' + marketAvailability(item).tone"><i class="status-dot" aria-hidden="true"></i>{{ marketText(marketAvailability(item).label) }}</span>
+            </div>
+            <h3 class="gpu-model">{{ splitMarketGpuLabel(getMarketSpecifications(item)?.gpuLabel || item.gpuModel).model || marketText('规格未登记') }}</h3>
+            <p v-if="splitMarketGpuLabel(getMarketSpecifications(item)?.gpuLabel || item.gpuModel).memory" class="gpu-memory"><strong>{{ splitMarketGpuLabel(getMarketSpecifications(item)?.gpuLabel || item.gpuModel).memory }}</strong><span>{{ splitMarketGpuLabel(getMarketSpecifications(item)?.gpuLabel || item.gpuModel).unit }}</span><em>{{ marketText('显存') }}</em></p>
+            <el-icon class="hero-mark" aria-hidden="true"><Cpu /></el-icon>
+          </header>
+          <div class="resource-specs">
+            <template v-if="getMarketSpecifications(item)">
+              <div class="metric-grid" :title="getMarketSpecifications(item).note ? marketText(getMarketSpecifications(item).note) : null">
+                <div class="metric">
+                  <span class="metric-label">CPU</span>
+                  <strong class="metric-value">{{ marketCpuParts(getMarketSpecifications(item), marketText).value }}</strong>
+                  <span class="metric-detail" :title="marketCpuParts(getMarketSpecifications(item), marketText).detail">{{ marketCpuParts(getMarketSpecifications(item), marketText).detail }}</span>
+                </div>
+                <div class="metric">
+                  <span class="metric-label">{{ marketText('内存') }}</span>
+                  <strong class="metric-value">{{ getMarketSpecifications(item).memory }}</strong>
+                  <span class="metric-detail">{{ marketText(getMarketSpecifications(item).shared ? '共享主机配置' : '每GPU分配') }}</span>
+                </div>
+                <div class="metric">
+                  <span class="metric-label">{{ marketText('硬盘') }}</span>
+                  <strong class="metric-value">{{ getMarketSpecifications(item).systemDisk }}</strong>
+                  <span class="metric-detail">{{ getMarketSpecifications(item).dataDiskShared ? marketText('与系统盘共用') : getMarketSpecifications(item).dataDisk ? marketText('数据盘') + ' ' + getMarketSpecifications(item).dataDisk : '' }}</span>
+                </div>
+              </div>
+              <div class="spec-chips">
+                <span v-if="getMarketSpecifications(item).cudaMax" class="spec-chip" :title="marketText('驱动报告的CUDA上限，不代表训练环境内置运行时版本')">CUDA ≤ {{ getMarketSpecifications(item).cudaMax }}</span>
+                <span v-if="getMarketSpecifications(item).driver" class="spec-chip">{{ marketText('GPU驱动') }} {{ getMarketSpecifications(item).driver }}</span>
+              </div>
+            </template>
+            <p v-else class="spec-unverified">{{ marketText('硬件规格待核验。') }}</p>
+          </div>
+          <div class="resource-price" :class="{ free: item.billingType === 'FREE', 'price-pending': item.billingType !== 'FREE' && marketPricePresentation(item) === null }">
+            <div class="price-block">
+              <div class="price-line"><strong>{{ item.billingType === 'FREE' ? marketText('免费') : marketPricePresentation(item)?.amount ?? marketText('价格待确认') }}</strong><small v-if="item.billingType !== 'FREE' && marketPricePresentation(item) !== null">{{ marketText(marketPricePresentation(item).unit) }}</small></div>
+              <p v-if="!(item.billingType === 'FREE' && item.schedulingMode === 'SHARED_GPU_QUEUE')" class="price-note">{{ marketText(item.billingType === 'FREE' ? '整实例独享' : marketPricePresentation(item)?.reference ? '参考价 · 磁盘另费' : '确认报价后按用量结算') }}</p>
+            </div>
+            <div class="price-actions">
+              <template v-if="item.billingType === 'POINTS' && billingPanel?.activeRun(item.id)">
+                <p class="price-note">{{ marketText(paidRunState(billingPanel.activeRun(item.id))) }}</p>
+                <el-button v-if="billingPanel.activeRun(item.id).startFailureCode && ['CANCELLING', 'RELEASING'].includes(billingPanel.activeRun(item.id).state)" type="primary" disabled>{{ marketText('付费开机') }}</el-button>
+                <el-button v-else-if="billingPanel.activeRun(item.id).physicallyStopped" disabled>{{ marketText('已关机') }}</el-button>
+                <el-button v-else type="danger" plain :loading="billingPanel.busy === billingPanel.activeRun(item.id).runId" :disabled="['STOPPING', 'RELEASING', 'CANCELLING'].includes(billingPanel.activeRun(item.id).state)" @click="billingPanel.stop(billingPanel.activeRun(item.id))">{{ marketText('关机') }}</el-button>
+                <el-button v-if="billingPanel.activeRun(item.id).state === 'RUNNING' && !billingPanel.activeRun(item.id).archiveRecovery" type="primary" :disabled="!!billingPanel.busy" @click="billingPanel.prepareTraining(billingPanel.activeRun(item.id))">{{ marketText('前往训练') }}</el-button>
+                <p v-if="billingPanel.settlementErrors[billingPanel.activeRun(item.id).runId]" class="price-note">{{ marketText(billingPanel.settlementErrors[billingPanel.activeRun(item.id).runId]) }}</p>
+                <p v-else-if="paidRunErrorPresentation(billingPanel.activeRun(item.id))" class="price-note">{{ marketText(paidRunErrorPresentation(billingPanel.activeRun(item.id)).message) }}</p>
+              </template>
+              <el-button v-else-if="item.billingType === 'POINTS' && billingPanel?.recoverableRun(item.id)" type="primary"
+                :disabled="!!billingPanel.busy || !item.paidAdmissionEnabled"
+                @click="billingPanel.recoverArchive(billingPanel.recoverableRun(item.id))">{{ marketText(billingPanel.recoveryActionLabel(billingPanel.recoverableRun(item.id))) }}</el-button>
+              <el-button v-else-if="item.billingType === 'POINTS' && !['FREE', 'MINE'].includes(item.claimState)" disabled>{{ marketText(paidClaimLabel(item.claimState)) }}</el-button>
+              <el-button v-else-if="item.canClaim" type="primary" :disabled="item.billingType === 'POINTS'" :loading="operating === item.id" @click="claim(item)">{{ marketText('占用整实例') }}</el-button>
+              <el-button v-else-if="item.billingType === 'POINTS'" type="primary" :disabled="!item.paidAdmissionEnabled || item.operationPending || !['FREE', 'MINE'].includes(item.claimState) || (item.powerState !== 'STOPPED' && !(item.configurationManaged && item.provider === 'autodl' && item.powerState === 'UNKNOWN'))" @click="billingPanel?.start(item)">{{ marketText('付费开机') }}</el-button>
+              <p v-if="item.billingType === 'POINTS' && item.paidUnavailableReason" class="price-note">{{ marketText(item.paidUnavailableReason) }}</p>
+              <el-button v-else-if="item.schedulingMode === 'SHARED_GPU_QUEUE' && ['OCCUPIED', 'OWNED', 'UNKNOWN'].includes(item.executionOccupancy)" disabled>{{ marketText(item.executionOccupancy === 'UNKNOWN' ? '状态待确认' : '占用中') }}</el-button>
+              <el-button v-else-if="item.schedulingMode === 'SHARED_GPU_QUEUE'" type="primary" @click="router.push('/algorithm-training')">{{ marketText('前往训练') }}</el-button>
+            </div>
+          </div>
+          <p v-if="item.operationPending" class="status-note">{{ marketText('实例操作处理中') }}</p>
+          <div v-if="item.billingType !== 'POINTS' && item.canQueryProvider && item.apiControl" class="detail-actions">
+            <el-button v-if="item.canQueryProvider && item.apiControl" link type="primary" :loading="operating === item.id" @click="refresh(item)">{{ marketText('查询厂商状态') }}</el-button>
+            <el-button v-if="item.canQueryProvider && item.operationPending && item.apiControl" link type="primary" :loading="operating === item.id" @click="refresh(item, true)">{{ marketText('恢复挂起记录') }}</el-button>
+          </div>
+          <div v-if="(item.claimState === 'MINE' && (item.billingType !== 'POINTS' || item.workspaceDirty)) || (item.billingType !== 'POINTS' && (item.canOperate || (item.canRefreshEnvironment && item.schedulingMode !== 'SHARED_GPU_QUEUE'))) || item.canManage" class="card-actions">
+            <el-button v-if="item.claimState === 'MINE' && (item.billingType !== 'POINTS' || item.workspaceDirty)" :loading="operating === item.id" @click="release(item)">{{ marketText('释放占用') }}</el-button>
+            <el-button v-if="item.canOperate && item.billingType !== 'POINTS'" type="primary" :loading="operating === item.id" :disabled="item.operationPending || item.capacityState === 'UNAVAILABLE' || item.provider === 'self' || item.powerState === 'RUNNING'" @click="power(item, 'start')">{{ marketText(item.apiControl ? '启动实例' : '开机指引') }}</el-button>
+            <el-button v-if="item.canOperate && item.billingType !== 'POINTS'" :disabled="item.operationPending || item.taskCount > 0 || item.provider === 'self' || item.powerState === 'STOPPED'" :loading="operating === item.id" @click="power(item, 'stop')">{{ marketText(item.apiControl ? '停止实例' : '关机指引') }}</el-button>
+            <el-button v-if="item.billingType !== 'POINTS' && (item.canRefreshEnvironment || item.canOperate) && item.schedulingMode !== 'SHARED_GPU_QUEUE'" type="primary" plain :disabled="item.operationPending || (item.schedulingMode !== 'SHARED_GPU_QUEUE' && item.powerState !== 'RUNNING')" :loading="operating === item.id" @click="health(item)">{{ marketText('刷新环境') }}</el-button>
+            <el-button v-if="item.canManage" class="manage-action" link @click="router.push({ path: '/compute-management', query: { ...route.query, nodeId: item.id } })">{{ marketText('管理') }}<el-icon><ArrowRight /></el-icon></el-button>
+          </div>
+        </article>
+      </div>
+      <el-pagination v-if="filteredResources.length > marketPageSizes[0]" class="market-pagination" v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="marketPageSizes" :pager-count="5" background :total="filteredResources.length" layout="total, sizes, prev, pager, next" />
+    </div>
   </section>
 </template>
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
-import { ArrowRight } from '@element-plus/icons-vue'
+import { ArrowRight, Cpu } from '@element-plus/icons-vue'
 import { listComputeMarket, requestPublicComputePower, claimComputeInstance, releaseComputeClaim, refreshPublicComputeProviderState, refreshComputeHealth } from '@/api/compute'
 import { translateUiMessage as uiText } from '@/i18n'
 import { requireComputePlatformAuthorization, isComputeAuthorizationCurrent, bindComputeDraftToActor } from '@/utils/computePlatformAuth'
 import { captureComputeIdentity } from '@/utils/computeIdentityRequest'
-import { marketResourceName, marketPricePresentation, marketDisplayResources } from '@/utils/computeMarketPresentation'
-import { getMarketSpecifications, formatMarketCpu } from '@/utils/computeMarketSpecifications'
+import { marketResourceName, marketPricePresentation, marketDisplayResources, marketAvailability } from '@/utils/computeMarketPresentation'
+import { getMarketSpecifications, splitMarketGpuLabel, marketCpuParts } from '@/utils/computeMarketSpecifications'
 import ComputeBillingPanel from './components/ComputeBillingPanel.vue'
 import { paidRunState, paidRunErrorPresentation, paidClaimLabel } from '@/utils/computeBillingPresentation.mjs'
 const billingPanel = ref(null)
@@ -79,9 +116,24 @@ const marketText = uiText
 const route = useRoute(), router = useRouter()
 const resources = ref([]), loading = ref(false), operating = ref('')
 const marketError = ref('')
-const page = ref(1), pageSize = 20
-const pagedResources = computed(() => resources.value.slice((page.value - 1) * pageSize, page.value * pageSize))
-watch(() => resources.value.length, length => { page.value = Math.min(page.value, Math.max(1, Math.ceil(length / pageSize))) })
+// Page sizes divide evenly into 2/3/4/6 grid columns, so the last row is never half empty.
+const marketPageSizes = [12, 24, 48]
+const page = ref(1), pageSize = ref(marketPageSizes[0])
+const marketScroll = ref(null)
+const billingFilter = ref('ALL')
+const marketFilters = [{ value: 'ALL', label: '全部' }, { value: 'FREE', label: '免费' }, { value: 'PAID', label: '收费' }]
+const isFreeResource = item => item.billingType === 'FREE'
+const marketStats = computed(() => {
+  const free = resources.value.filter(isFreeResource).length
+  return { ALL: resources.value.length, FREE: free, PAID: resources.value.length - free }
+})
+const filteredResources = computed(() => billingFilter.value === 'ALL' ? resources.value
+  : resources.value.filter(item => (billingFilter.value === 'FREE') === isFreeResource(item)))
+const pagedResources = computed(() => filteredResources.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
+watch(() => filteredResources.value.length, length => { page.value = Math.min(page.value, Math.max(1, Math.ceil(length / pageSize.value))) })
+watch(billingFilter, () => { page.value = 1 })
+watch(pageSize, () => { page.value = 1 })
+watch([page, pageSize], () => marketScroll.value?.scrollTo({ top: 0 }), { flush: 'post' })
 let marketActive = true, marketRevision = 0, loadEpoch = 0, operationEpoch = 0
 let pageIdentity = captureComputeIdentity()
 const invalidateMarket = () => {
@@ -183,55 +235,75 @@ onUnmounted(() => {
 </script>
 <style scoped>
 
-.compute-market { padding: 24px 28px; width: 100%; min-width: 0; box-sizing: border-box; color: #1f2533; background: #fff; }
-.market-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.return-action { max-width: 1200px; margin: 0 auto 12px; text-align: right; }
-.market-error { max-width: 1200px; margin: 0 auto 16px; }
-.cards { display: flex; flex-direction: column; gap: 16px; max-width: 1200px; margin: auto; }
-.compute-card { position: relative; min-width: 0; border: 1px solid #e6e9f0; border-radius: 14px; background: #fff; overflow: hidden; box-shadow: 0 1px 2px rgba(23, 34, 64, 0.04); transition: border-color 0.2s ease, box-shadow 0.2s ease; }
-.compute-card:hover { border-color: #d3dcf5; box-shadow: 0 2px 4px rgba(23, 34, 64, 0.04), 0 14px 28px -18px rgba(26, 83, 255, 0.3); }
-.compute-card.selected { border-color: var(--el-color-primary); box-shadow: 0 0 0 1px var(--el-color-primary), 0 14px 28px -18px rgba(26, 83, 255, 0.4); }
-.card-heading { min-height: 60px; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; padding: 10px 28px; background: linear-gradient(180deg, #f7f9fc, #f2f5fa); border-bottom: 1px solid #edf0f5; }
-.resource-title { min-width: 0; padding-right: 24px; }
-.machine-meta { color: #8a93a6; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
-.resource-title h3 { margin: 2px 0 0; font-size: 1.125rem; font-weight: 600; letter-spacing: -0.1px; line-height: 1.5rem; overflow-wrap: anywhere; }
-.billing-tag { align-self: start; margin-top: 4px; padding: 1px 8px; border-radius: 999px; background: #fdecec; color: #dc3d3d; font-size: 12px; font-weight: 500; line-height: 20px; }
-.billing-tag.free { background: #e8f6ed; color: #1f8a4c; }
-.resource-body { display: grid; grid-template-columns: 27.7% 27.7% 17.5% 27.1%; min-height: 114px; box-sizing: border-box; padding: 12px 28px 8px; }
-.spec-column { min-width: 0; padding-right: 12px; font-size: 14px; line-height: 20px; color: #1f2533; }
-.spec-column h4 { margin: 0 0 8px; color: #8a93a6; font-weight: 500; font-size: 14px; line-height: 20px; font-weight: 400; }
-.spec-column p { margin: 0 0 8px; overflow-wrap: anywhere; }
-.spec-column p > span { color: #7a8399; margin-right: 4px; }
-.spec-unverified { grid-column: span 3; margin: 8px 20px 8px 0; color: #999; font-size: 14px; line-height: 24px; }
-.resource-price { min-width: 0; align-self: start; }
-.price-line { display: flex; align-items: baseline; gap: 2px; flex-wrap: wrap; min-height: 30px; }
-.price-line strong { color: #e5484d; letter-spacing: -0.3px; font-size: 24px; line-height: 30px; font-weight: 700; overflow-wrap: anywhere; }
-.price-line small { font-size: 13px; }
-.price-pending strong { font-size: 20px; }
-.price-note { margin: 0 0 8px; color: #8a93a6; font-size: 12px; line-height: 18px; }
-.resource-price .el-button { height: 32px; min-width: 88px; padding: 0 18px; border-radius: 8px; font-size: 14px; }
-.resource-price .el-button.is-disabled { --el-button-disabled-bg-color: var(--el-color-primary-light-5); --el-button-disabled-border-color: var(--el-color-primary-light-5); }
-.status-note { margin: 0 28px 8px; color: #a46513; font-size: 12px; }
-.detail-actions, .card-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
-.detail-actions:not(:empty), .card-actions { padding: 0 28px 12px; }
+.market-scroll { flex: 1; min-height: 0; overflow: auto; padding: 16px 6px; }
+.compute-market { display: flex; flex-direction: column; height: 100%; padding: 0 24px; width: 100%; min-width: 0; box-sizing: border-box; color: #1f2533; background: #fff; }
+.market-header { flex: none; width: 100%; box-sizing: border-box; display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 16px; padding: 20px 6px 0; }
+.market-heading { min-width: 0; }
+.market-title { margin: 0; color: #172b4d; font-size: 20px; font-weight: 600; line-height: 28px; letter-spacing: -0.2px; }
+.market-subtitle { margin: 4px 0 0; color: #8a93a6; font-size: 13px; line-height: 20px; }
+.market-header-side { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 12px; min-width: 0; }
+.market-filter { flex: none; width: 100%; margin: 16px 0 0; padding: 0 6px; box-sizing: border-box; display: flex; flex-wrap: wrap; gap: 8px; }
+.filter-option { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px 0 14px; border: 1px solid #e3e8f2; border-radius: 999px; background: #fff; color: #526482; font: inherit; font-size: 13px; cursor: pointer; transition: border-color 0.2s, color 0.2s, background-color 0.2s; }
+.filter-option:hover { border-color: #b5c8ff; color: #2454d6; }
+.filter-option:focus-visible { outline: 2px solid #2454d6; outline-offset: 2px; }
+.filter-option.active { border-color: #2454d6; background: #2454d6; color: #fff; }
+.filter-count { min-width: 18px; padding: 0 6px; box-sizing: border-box; border-radius: 999px; background: #f0f3f9; color: #526482; font-size: 12px; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.filter-option.active .filter-count { background: rgba(255, 255, 255, 0.22); color: #fff; }
+.market-error { margin: 0 0 16px; }
+/* Fill the width: cards stay 360px+ so metric values never truncate; columns grow with the screen. */
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 16px; align-items: stretch; }
+.compute-card { position: relative; display: flex; flex-direction: column; min-width: 0; border: 1px solid #e6ebf5; border-radius: 12px; background: #fff; overflow: hidden; box-shadow: 0 1px 2px rgba(23, 34, 64, 0.04); transition: border-color 0.2s, box-shadow 0.2s; }
+.compute-card:hover { border-color: #c9d7fb; box-shadow: 0 10px 24px -16px rgba(36, 84, 214, 0.35); }
+.compute-card.selected { border-color: var(--el-color-primary); box-shadow: 0 0 0 1px var(--el-color-primary); }
+@media (prefers-reduced-motion: reduce) { .compute-card, .filter-option { transition: none; } }
+.card-hero { position: relative; overflow: hidden; padding: 16px 20px 14px; background: #f3f6ff; border-bottom: 1px solid #e9eef8; }
+.tone-free .card-hero { background: #f1f9f4; border-bottom-color: #e3f1e8; }
+.hero-top { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.machine-meta { min-width: 0; overflow: hidden; color: #8a93a6; font-size: 12px; line-height: 18px; white-space: nowrap; text-overflow: ellipsis; }
+.status-pill { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border-radius: 999px; background: rgba(255, 255, 255, 0.85); color: #526482; font-size: 12px; font-weight: 500; }
+.status-dot { width: 7px; height: 7px; border-radius: 50%; background: #98a2b3; }
+.status-idle { color: #1f7a4d; } .status-idle .status-dot { background: #22a06b; box-shadow: 0 0 0 3px rgba(34, 160, 107, 0.16); }
+.status-busy { color: #a55d07; } .status-busy .status-dot { background: #e8890c; }
+.status-mine { color: #2454d6; } .status-mine .status-dot { background: #2454d6; }
+.status-queue { color: #4f5d7a; } .status-queue .status-dot { background: #6b7a99; }
+.gpu-model { position: relative; z-index: 1; margin: 8px 0 0; color: #172b4d; font-size: 18px; font-weight: 600; line-height: 24px; letter-spacing: -0.2px; overflow-wrap: anywhere; }
+.gpu-memory { position: relative; z-index: 1; display: flex; align-items: baseline; gap: 4px; margin: 4px 0 0; }
+.gpu-memory strong { color: #172b4d; font-size: 30px; font-weight: 700; line-height: 36px; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; }
+.gpu-memory span { color: #526482; font-size: 14px; font-weight: 600; }
+.gpu-memory em { margin-left: 6px; color: #8a93a6; font-size: 12px; font-style: normal; }
+.hero-mark { position: absolute; right: -8px; bottom: -14px; color: #2454d6; font-size: 92px; opacity: 0.07; pointer-events: none; }
+.tone-free .hero-mark { color: #1f8a4c; }
+.resource-specs { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 16px 20px; }
+.metric-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.metric { min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 8px; background: #f7f9fc; }
+.metric-label { color: #8a93a6; font-size: 12px; line-height: 18px; }
+.metric-value { overflow: hidden; color: #172b4d; font-size: 15px; font-weight: 600; line-height: 22px; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.metric-detail { min-height: 18px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: #8a93a6; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.spec-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.spec-chip { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border: 1px solid #e6ebf5; border-radius: 6px; background: #fff; color: #526482; font-size: 12px; font-variant-numeric: tabular-nums; }
+.spec-unverified { margin: 0; color: #999; font-size: 14px; line-height: 24px; }
+.resource-price { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; min-height: 76px; box-sizing: border-box; padding: 14px 20px; border-top: 1px solid #eef1f6; background: #fafbfd; }
+.price-block { min-width: 0; }
+.price-line { display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; min-height: 28px; }
+.price-line strong { color: #e5484d; letter-spacing: -0.3px; font-size: 22px; line-height: 28px; font-weight: 700; overflow-wrap: anywhere; }
+.resource-price.free .price-line strong { color: #1f8a4c; }
+.price-line small { font-size: 13px; color: #526482; }
+.price-pending .price-line strong { font-size: 15px; color: #526482; font-weight: 600; }
+.price-note { margin: 2px 0 0; color: #8a93a6; font-size: 12px; line-height: 18px; }
+.price-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-left: auto; }
+.price-actions .el-button { margin: 0; height: 32px; min-width: 88px; padding: 0 18px; border-radius: 8px; font-size: 14px; }
+.price-actions .price-note { flex-basis: 100%; text-align: right; margin: 0; }
+.price-actions .el-button.is-disabled { --el-button-disabled-bg-color: var(--el-color-primary-light-5); --el-button-disabled-border-color: var(--el-color-primary-light-5); }
+.status-note { margin: 0; padding: 8px 20px; background: #fff8eb; color: #a46513; font-size: 12px; }
+.detail-actions, .card-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; padding: 10px 20px; border-top: 1px solid #eef1f6; }
+.detail-actions:empty { display: none; }
 .card-actions .el-button { margin: 0; }
-.market-pagination { justify-content: flex-end; max-width: 1200px; margin: 16px auto; }
-@media (max-width: 1400px) {
-  .resource-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px 16px; }
-  .spec-unverified { grid-column: 1; }
-  .resource-price { grid-column: 2; }
-}
+.market-pagination { flex-wrap: wrap; justify-content: flex-end; gap: 4px; margin-top: 20px; }
 @media (max-width: 760px) {
-  .compute-market { padding: 16px; }
-  .card-heading { padding: 10px 16px; }
-  .resource-title h3 { font-size: 1rem; font-weight: 300; line-height: 1.375rem; }
-  .billing-tag { padding-top: 0; max-width: 90px; text-align: right; }
-  .resource-body { padding: 12px 16px 8px; gap: 14px 12px; }
-  .spec-column { font-size: 13px; padding: 0; }
-  .spec-column h4 { font-size: 13px; }
-  .price-line strong { font-size: 23px; }
-  .price-pending strong { font-size: 18px; }
-  .detail-actions:not(:empty), .card-actions { padding: 0 16px 12px; }
+  .compute-market { padding: 0 12px; }
+  .market-header { padding-top: 16px; }
+  .cards { grid-template-columns: 1fr; }
+  .card-hero, .resource-specs, .resource-price { padding-left: 16px; padding-right: 16px; }
 }
 @media (max-width: 640px) {
   /* Keep the market usable inside the console's fixed-width navigation shell. */

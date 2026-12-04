@@ -774,6 +774,7 @@ public class RemoteTrainingService {
 		private Long taskId;
 		private String executionId;
 		private String executionState;
+		private String omConversionPhase;
 		private Boolean cancelRequested;
 		private Integer currentEpoch;
 		private Integer totalEpochs;

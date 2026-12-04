@@ -68,6 +68,24 @@ export function getMarketSpecifications(resource) {
   return null
 }
 
+// Presentation only: split "Tesla P100 / 16 GB" into model and VRAM for the card hero.
+export function splitMarketGpuLabel(label) {
+  const text = typeof label === 'string' ? label.trim() : ''
+  const match = text.match(/^(.*?)\s*\/\s*(\d+(?:\.\d+)?)\s*(GB|GiB)$/i)
+  return match && match[1]
+    ? { model: match[1], memory: match[2], unit: match[3] }
+    : { model: text, memory: null, unit: null }
+}
+
+// Presentation only: CPU count for the metric tile, CPU model as its secondary line.
+export function marketCpuParts(specification, translate = value => value) {
+  if (typeof specification?.cpu === 'string' && specification.cpu.trim()) return { value: specification.cpu.trim(), detail: '' }
+  if (specification?.cpuCount && specification?.cpuModel) {
+    return { value: `${specification.cpuCount} ${specification.cpuUnit === 'CORE' ? translate('核') : 'vCPU'}`, detail: specification.cpuModel }
+  }
+  return { value: specification?.cpuModel || '', detail: '' }
+}
+
 export function formatMarketCpu(specification, translate = value => value) {
   if (typeof specification?.cpu === 'string' && specification.cpu.trim()) return specification.cpu.trim()
   if (specification && (!specification.cpuCount || !specification.cpuModel)) return specification.cpu || specification.cpuModel || ''

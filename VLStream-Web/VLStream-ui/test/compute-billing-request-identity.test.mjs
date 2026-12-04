@@ -189,3 +189,18 @@ test('invalid source IDs cannot redirect the recovery request outside the origin
   }
   assert.equal(h.sent.length, 0)
 })
+
+test('download diagnostics keep the HTTP status without exposing the Axios response or identity',async()=>{
+  const h=harness()
+  h.request.interceptors.response.use(()=>{throw Object.assign(new Error('fixture'),{response:{status:500,config:{headers:{Authorization:'fixture-secret'}}}})})
+  const {artifactReadFailure}=await import('../src/utils/modelArtifactIntegrity.mjs')
+  await assert.rejects(h.api.listComputePaidRuns(),error=>{
+    assert.equal(error.httpStatus,500)
+    assert.equal(error.response,undefined)
+    assert.doesNotMatch(JSON.stringify(error),/fixture-secret/)
+    assert.match(artifactReadFailure(error,'fallback'),/HTTP 500.*无需重新提交训练/)
+    return true
+  })
+  assert.match(artifactReadFailure({httpStatus:502},'fallback'),/HTTP 502.*原归档存储.*无需重新提交训练/)
+  assert.match(artifactReadFailure({code:'ETIMEDOUT'},'fallback'),/超时/)
+})

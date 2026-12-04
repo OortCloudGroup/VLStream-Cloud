@@ -24,6 +24,7 @@ export const cloudAi = {
     get: (type, id) => guarded(request, { url: `/cloud-ai/${part(type)}/${part(id)}` }),
     save: (type, id, data) => guarded(request, { url: `/cloud-ai/${part(type)}${id ? '/' + part(id) : ''}`, method: id ? 'put' : 'post', data }),
     remove: (type, id) => guarded(request, { url: `/cloud-ai/${part(type)}/${part(id)}`, method: 'delete' }),
+    setPlanEnabled: (id, enabled, revision) => guarded(request, { url: `/cloud-ai/tasks/${part(id)}/enabled/${part(revision)}`, method: 'put', data: { enabled } }),
     enabled: (type, id, enabled) => guarded(request, { url: `/cloud-ai/${part(type)}/${part(id)}/enabled`, method: 'put', data: { enabled } }),
     stop: id => guarded(request, { url: `/cloud-ai/runs/${part(id)}/stop`, method: 'post' }),
     devices: (protocol, params) => guarded(wvpRequest, { url: `/video/cloud-ai/devices/${part(protocol)}`, params }),

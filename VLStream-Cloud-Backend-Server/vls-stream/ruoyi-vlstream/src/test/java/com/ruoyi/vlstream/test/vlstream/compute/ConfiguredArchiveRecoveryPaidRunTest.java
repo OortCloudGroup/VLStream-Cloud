@@ -72,6 +72,7 @@ class ConfiguredArchiveRecoveryPaidRunTest {
     @Test void pendingArchiveKeepsClaimAndBlocksOrdinaryStartWhileRecoveryQuoteIsExplicitAndRepeatable() {
         ComputePaidRunService.View original=f.runs.get(source,f.payer);
         assertTrue(original.isArchiveRecoveryAvailable());assertFalse(original.isArchiveRecovery());
+        assertEquals(Collections.singletonList(jobId),original.getRecoverableJobIds());
         assertEquals("OCCUPIED",official.nodes.publicInventory().read(official.node(),false).getPublicState());
         assertThrows(RuntimeException.class,()->official.nodes.publicInventory().release(official.node()));
         assertThrows(RuntimeException.class,()->f.runs.quote(-6000L,f.payer,f.config));
