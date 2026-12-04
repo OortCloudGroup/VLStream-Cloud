@@ -142,6 +142,8 @@ const checkAccount = () => execute('account', async (proof, valid) => {
   if (!valid()) return
   const response = await checkComputeBillingAccount()
   if (valid()) account.value = response.data
+}, message => {
+  error.value = message === 'Billing configuration unavailable' ? '平台计费配置不可用' : message
 })
 const start = item => execute(String(item.id), async (proof, valid) => {
   if (!capabilities.value.paidAdmissionEnabled || !item.paidAdmissionEnabled) throw new Error(item.paidUnavailableReason || capabilities.value.unavailableReason || '当前实例计费配置尚未确认，请刷新后重试')
