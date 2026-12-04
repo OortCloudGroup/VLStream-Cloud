@@ -171,6 +171,7 @@ test('thumbnail strip only starts visible, supported previews and releases them 
       selectedId: 'a', autoPreview: true,
     },
     { useHoverScroll: () => ({ start() {}, stop() {} }), useVideoMarquee: () => ({ syncOffset() {} }),
+      lowPerformanceMode: { value: false },
       canPreviewVideoSource: source => source.protocol === 'RTSP',
       ResizeObserver: class { observe() {} disconnect() {} }, IntersectionObserver,
       VideoSquareDevicePlayer: {}, document: documentStub })

@@ -18,6 +18,14 @@ export const getMqttDevicePage = params => request({
   }
 })
 
+// Count-only read of the same list (one row per page) for the online/offline stat tiles.
+export const getMqttDeviceOnlineCount = params => request({
+  url: '/vlstream/device/list',
+  method: 'get',
+  silentError: true,
+  params: { ...params, pageNum: 1, pageSize: 1 }
+})
+
 export const getMqttDeviceStreams = (deviceRowId, { silentError = false } = {}) => request({
   url: `/vlstream/device/${deviceRowId}/streams`,
   method: 'get',

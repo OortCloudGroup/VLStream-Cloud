@@ -204,6 +204,7 @@ import VideoSquareDevicePlayer from '@/views/VideoAggregation/components/VideoSq
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { useHoverScroll } from '@/composables/useHoverScroll'
 import { useVideoMarquee, videoStripLoopWidth, videoStripWrappedCount } from '@/composables/useVideoMarquee.mjs'
+import { lowPerformanceMode } from '@/composables/useLowPerformanceMode.mjs'
 import VideoSquareFloatingPtz from '@/views/VideoAggregation/components/VideoSquareFloatingPtz.vue'
 import VideoSquareThumbnailStrip from '@/views/VideoAggregation/components/VideoSquareThumbnailStrip.vue'
 import VideoSquarePlaybackControls from '@/views/VideoAggregation/components/VideoSquarePlaybackControls.vue'
@@ -360,7 +361,7 @@ const carouselSize = computed(() => windowSize())
 const dockedWindowOffset = index => carouselSize.value.width * index
 const carouselLoopWidth = computed(() => props.presentationMode === 'bottom' && props.active && !props.dialog.minimized
   ? videoStripLoopWidth(props.dialog.layoutCount, carouselSize.value.width, workspaceSize.value.width) : 0)
-const carouselMarquee = useVideoMarquee(carouselElement, carouselLoopWidth)
+const carouselMarquee = useVideoMarquee(carouselElement, carouselLoopWidth, { still: lowPerformanceMode })
 const carouselOffset = carouselMarquee.offset
 const carouselWidth = computed(() => carouselMarquee.period.value
   ? carouselMarquee.period.value + workspaceSize.value.width : dockedWindowOffset(props.dialog.layoutCount))

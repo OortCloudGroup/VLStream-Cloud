@@ -475,6 +475,9 @@ function checkIdentity() {
     phase.value = 'loading'
     return true
 }
+function reloadRestoredScene(event) {
+    if (props.active && props.mode === event.detail) load()
+}
 function refreshIdentity() {
     visible.value = document.visibilityState !== 'hidden'
     if (checkIdentity() && props.active) {
@@ -502,6 +505,7 @@ onMounted(() => {
     refreshIdentity()
     document.addEventListener('visibilitychange', refreshIdentity)
     document.addEventListener('fullscreenchange', syncFullscreen)
+    window.addEventListener('vls-personal-scene-restored', reloadRestoredScene)
     window.addEventListener('storage', refreshIdentity)
     window.addEventListener('focus', refreshIdentity)
 })
@@ -512,6 +516,7 @@ onBeforeUnmount(() => {
     clearTimeout(toastTimer)
     document.removeEventListener('visibilitychange', refreshIdentity)
     document.removeEventListener('fullscreenchange', syncFullscreen)
+    window.removeEventListener('vls-personal-scene-restored', reloadRestoredScene)
     window.removeEventListener('storage', refreshIdentity)
     window.removeEventListener('focus', refreshIdentity)
 })

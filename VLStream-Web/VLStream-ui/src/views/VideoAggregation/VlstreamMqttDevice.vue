@@ -16,70 +16,91 @@
       <LlmReviewScopeButton :key="type + category.id" :type="type" :target-id="category.id" :label="category.categoryName" />
     </template>
     <div class="protocol-page">
-      <el-card shadow="never">
-        <template #header>
-          <div class="header">
-            <div class="header-title">
-              <span class="title">{{ $tp('VLStream 设备') }}</span>
-              <el-tag :type="mediaTagType" size="small" :title="mediaError">
-                WVP ZLM {{ $tp(mediaLabel) }}
-              </el-tag>
-            </div>
-            <div class="filters">
-              <el-input v-model="query.keyword" clearable :placeholder="$tp('设备名称 / ID / 序列号')" @keyup.enter="search" />
-              <el-select v-model="query.online" clearable :placeholder="$tp('全部状态')">
-                <el-option :label="$tp('在线')" :value="true" />
-                <el-option :label="$tp('离线')" :value="false" />
-              </el-select>
-              <el-button type="primary" @click="search">{{ $tp('搜索') }}</el-button>
-              <el-button @click="reset">{{ $tp('重置') }}</el-button>
-            </div>
+      <section class="device-panel">
+        <header class="device-header">
+          <div class="device-heading">
+            <h2 class="title">{{ $tp('VLStream 设备') }}</h2>
+            <span class="media-chip" :class="'is-' + mediaTagType" :title="mediaError"><i class="media-dot" aria-hidden="true"></i>WVP ZLM {{ $tp(mediaLabel) }}</span>
           </div>
-        </template>
+          <div class="filters">
+            <el-input v-model="query.keyword" clearable :prefix-icon="Search" :placeholder="$tp('设备名称 / ID / 序列号')" @keyup.enter="search" />
+            <el-button type="primary" @click="search">{{ $tp('搜索') }}</el-button>
+            <el-button @click="reset">{{ $tp('重置') }}</el-button>
+          </div>
+        </header>
+
+        <div class="device-stats" role="group" :aria-label="$tp('在线状态')">
+          <button v-for="option in onlineOptions" :key="option.key" type="button" class="stat-tile"
+            :class="['stat-' + option.key, { active: query.online === option.value }]" :aria-pressed="query.online === option.value"
+            @click="filterOnline(option.value)">
+            <span class="stat-label"><i class="stat-dot" aria-hidden="true"></i>{{ $tp(option.label) }}</span>
+            <strong class="stat-value">{{ deviceStats[option.key] ?? '–' }}</strong>
+          </button>
+        </div>
 
         <el-alert v-if="serviceError" :title="serviceError" type="error" :closable="false" show-icon class="service-alert" />
 
-        <el-table v-loading="loading" :data="devices" stripe scrollbar-always-on @selection-change="handleSelectionChange">
-          <el-table-column type="selection" width="42" fixed="left" />
-          <el-table-column type="index" :label="$tp('序号')" width="56" fixed="left" />
-          <el-table-column :label="$tp('在线状态')" width="100" fixed="left" align="center">
-            <template #default="{ row }">
-              <el-tag :type="row.online ? 'success' : 'info'" effect="light" class="online-status">
-                <span class="status-dot" aria-hidden="true" />{{ row.online ? $tp('在线') : $tp('离线') }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column prop="deviceName" :label="$tp('设备名称')" min-width="150" show-overflow-tooltip />
-          <!-- 按现有最长值实测（14px 字体：设备 ID 232px、设备型号 169px）加单元格内边距与余量，避免省略号截断 -->
-          <el-table-column prop="deviceId" :label="$tp('设备 ID')" min-width="270" />
-          <el-table-column prop="deviceModel" :label="$tp('设备型号')" min-width="210" />
-          <el-table-column v-if="hasDeviceSerial" prop="deviceSerial" :label="$tp('序列号')" min-width="140" show-overflow-tooltip />
-          <el-table-column prop="ipAddr" label="IP" min-width="120" />
-          <el-table-column prop="firmwareVersion" :label="$tp('RootFS 版本')" min-width="110" />
-          <el-table-column :label="$tp('设备能力')" min-width="180" show-overflow-tooltip>
-            <template #default="{ row }">{{ capabilityText(row.capabilitiesJson) }}</template>
-          </el-table-column>
-          <el-table-column :label="$tp('最近上线')" min-width="180">
-            <template #default="{ row }">{{ formatDeviceTime(row.lastOnlineTime) }}</template>
-          </el-table-column>
-          <el-table-column :label="$tp('最后心跳')" min-width="180">
-            <template #default="{ row }">{{ formatDeviceTime(row.lastHeartbeatTime) }}</template>
-          </el-table-column>
-          <el-table-column :label="$tp('操作')" width="335" fixed="right">
-            <template #default="{ row }">
-              <el-button link type="primary" @click="openDetail(row)">{{ $tp('详情') }}</el-button>
-              <el-button link type="primary" :disabled="row.online !== true" @click="openPreview(row)">{{ $tp('播放') }}</el-button>
-              <LlmReviewScopeButton type="DEVICE" :target-id="row.deviceId" :label="row.deviceName || row.deviceId" />
-              <PlatformRecordingActions protocol="VLSTREAM" :row-id="row.id" :online="row.online === true" />
-            </template>
-          </el-table-column>
-        </el-table>
+        <div class="device-table-wrap">
+          <el-table v-loading="loading" :data="devices" height="100%" scrollbar-always-on class="device-table" @selection-change="handleSelectionChange">
+            <el-table-column type="selection" width="44" fixed="left" />
+            <el-table-column :label="$tp('设备')" min-width="260">
+              <template #default="{ row }">
+                <div class="device-cell">
+                  <div class="device-name-row">
+                    <span class="device-name" :title="row.deviceName">{{ row.deviceName || row.deviceId }}</span>
+                    <span class="online-status" :class="row.online ? 'is-online' : 'is-offline'">
+                      <span class="status-dot" aria-hidden="true" />{{ row.online ? $tp('在线') : $tp('离线') }}
+                    </span>
+                  </div>
+                  <span class="device-id">{{ row.deviceId }}</span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column :label="$tp('设备型号')" min-width="170">
+              <template #default="{ row }">
+                <div class="stack-cell">
+                  <span>{{ row.deviceModel || '–' }}</span>
+                  <span v-if="hasDeviceSerial && row.deviceSerial" class="sub-text">{{ $tp('序列号') }} {{ row.deviceSerial }}</span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="IP / RootFS" min-width="150">
+              <template #default="{ row }">
+                <div class="stack-cell">
+                  <span class="mono">{{ row.ipAddr || '–' }}</span>
+                  <span v-if="row.firmwareVersion" class="sub-text">RootFS {{ row.firmwareVersion }}</span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column :label="$tp('设备能力')" min-width="180">
+              <template #default="{ row }"><span class="clamp-text" :title="capabilityText(row.capabilitiesJson)">{{ capabilityText(row.capabilitiesJson) }}</span></template>
+            </el-table-column>
+            <el-table-column :label="$tp('最后心跳')" min-width="220">
+              <template #default="{ row }">
+                <div class="stack-cell nowrap-cell">
+                  <span>{{ formatDeviceTime(row.lastHeartbeatTime) }}</span>
+                  <span class="sub-text">{{ $tp('最近上线') }} {{ formatDeviceTime(row.lastOnlineTime) }}</span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column :label="$tp('操作')" width="290" fixed="right">
+              <template #default="{ row }">
+                <div class="device-actions">
+                  <el-button link type="primary" @click="openDetail(row)">{{ $tp('详情') }}</el-button>
+                  <el-button link type="primary" :disabled="row.online !== true" @click="openPreview(row)">{{ $tp('播放') }}</el-button>
+                  <LlmReviewScopeButton type="DEVICE" :target-id="row.deviceId" :label="row.deviceName || row.deviceId" />
+                  <PlatformRecordingActions protocol="VLSTREAM" :row-id="row.id" :online="row.online === true" />
+                </div>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
 
         <div class="pagination">
           <el-pagination v-model:current-page="query.pageNum" v-model:page-size="query.pageSize" background
-            layout="total, prev, pager, next, sizes" :total="total" @change="loadDevices" />
+            layout="total, sizes, prev, pager, next" :total="total" @change="loadDevices" />
         </div>
-      </el-card>
+      </section>
 
       <el-dialog v-model="previewVisible" class="locale-dialog locale-dialog--wide" :title="previewDialogTitle"
         destroy-on-close @closed="releasePreview">
@@ -254,6 +275,7 @@ import { useWvpMediaStatus } from '@/utils/useWvpMediaStatus'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { monitorDevicePreview } from '@/utils/devicePreviewGuard'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Search } from '@element-plus/icons-vue'
 import CameraRtcPlayer from '@/components/CameraRtcPlayer.vue'
 import DeviceClassificationLayout from '@/components/DeviceClassificationLayout/index.vue'
 import PlatformRecordingActions from '@/components/PlatformRecordingActions.vue'
@@ -278,6 +300,7 @@ import {
   deployMqttDeviceFirmware,
   getMqttDeviceDetail,
   getMqttDeviceMediaStatus,
+  getMqttDeviceOnlineCount,
   getMqttDevicePage,
   getMqttDeviceStreams
 } from '@/api/vlstreamMqttDevice'
@@ -482,6 +505,7 @@ function modelErrorMessage(error, fallback) {
 }
 
 async function loadDevices() {
+  loadDeviceStats()
   loading.value = true
   serviceError.value = ''
   try {
@@ -496,6 +520,28 @@ async function loadDevices() {
 }
 
 function search() { query.pageNum = 1; loadDevices() }
+// Presentation only: online/offline totals for the stat tiles, scoped to the current
+// keyword and classification filters. Failures leave the tiles blank, never the table.
+const onlineOptions = [
+  { key: 'all', value: undefined, label: '全部' },
+  { key: 'online', value: true, label: '在线' },
+  { key: 'offline', value: false, label: '离线' }
+]
+const deviceStats = reactive({ all: null, online: null, offline: null })
+let statsRequest = 0
+async function loadDeviceStats() {
+  const current = ++statsRequest
+  const [online, offline] = await Promise.allSettled([
+    getMqttDeviceOnlineCount({ ...query, online: true }),
+    getMqttDeviceOnlineCount({ ...query, online: false })
+  ])
+  if (current !== statsRequest) return
+  const count = result => result.status === 'fulfilled' ? Number(result.value?.total ?? 0) : null
+  deviceStats.online = count(online)
+  deviceStats.offline = count(offline)
+  deviceStats.all = deviceStats.online === null || deviceStats.offline === null ? null : deviceStats.online + deviceStats.offline
+}
+function filterOnline(value) { query.online = value; search() }
 function reset() {
   Object.assign(query, { pageNum: 1, pageSize: 10, keyword: '', online: undefined, categoryType: undefined, categoryId: undefined, unclassified: undefined })
   loadDevices()
@@ -745,18 +791,61 @@ onBeforeUnmount(() => { modelSession++; clearInterval(modelPollTimer) })
 </script>
 
 <style scoped>
-.protocol-page { padding: 20px; }
-.header, .filters, .stream-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.header-title { display: flex; align-items: center; white-space: nowrap; }
-.title { margin-right: 12px; font-size: 18px; font-weight: 600; }
-.filters .el-input { width: 240px; }
-.filters .el-select { width: 120px; }
-.service-alert { margin-bottom: 14px; }
-.online-status { font-weight: 600; }
+.protocol-page { height: 100%; min-height: 0; box-sizing: border-box; display: flex; flex-direction: column; padding: 12px 8px 12px 16px; }
+.device-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 16px; }
+.device-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 16px; }
+.device-heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.title { margin: 0; color: #172b4d; font-size: 18px; font-weight: 600; line-height: 26px; white-space: nowrap; }
+.media-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; background: #f2f4f8; color: #64748b; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.media-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.media-chip.is-success { background: #eaf7f0; color: #1f7a4d; }
+.media-chip.is-danger { background: #fdeeee; color: #c93b3b; }
+.filters { display: flex; align-items: center; gap: 8px; }
+.filters .el-input { width: 280px; }
+.filters .el-button { margin: 0; }
+.device-stats { display: flex; flex-wrap: wrap; gap: 8px; }
+.stat-tile { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px 0 12px; border: 1px solid #e3e8f2; border-radius: 999px; background: #fff; color: #526482; font: inherit; cursor: pointer; transition: border-color 0.2s, background-color 0.2s, color 0.2s; }
+.stat-tile:hover { border-color: #b5c8ff; color: var(--el-color-primary); }
+.stat-tile:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
+.stat-tile.active { border-color: var(--el-color-primary); background: var(--el-color-primary); color: #fff; }
+.stat-label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 20px; }
+.stat-dot { width: 7px; height: 7px; border-radius: 50%; background: #2454d6; }
+.stat-online .stat-dot { background: #22a06b; }
+.stat-offline .stat-dot { background: #98a2b3; }
+.stat-tile.active .stat-dot { box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85); }
+.stat-all.active .stat-dot { background: #fff; box-shadow: none; }
+.stat-value { min-width: 20px; padding: 0 7px; box-sizing: border-box; border-radius: 999px; background: #f0f3f9; color: #526482; font-size: 12px; font-weight: 600; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
+.stat-tile.active .stat-value { background: rgba(255, 255, 255, 0.22); color: #fff; }
+@media (prefers-reduced-motion: reduce) { .stat-tile { transition: none; } }
+.service-alert { flex: none; }
+.device-table-wrap { flex: 1; min-height: 240px; }
+.device-table { --el-table-header-bg-color: #f7f8fb; }
+.device-table :deep(.el-table__cell) { padding: 10px 0; }
+.device-table :deep(th.el-table__cell) { color: #64748b; font-size: 13px; font-weight: 500; }
+.device-cell, .stack-cell { display: flex; flex-direction: column; min-width: 0; line-height: 20px; }
+.device-name-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.device-name { min-width: 0; overflow: hidden; color: #172b4d; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.device-id { margin-top: 2px; color: #8a93a6; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.sub-text { color: #8a93a6; font-size: 12px; line-height: 18px; }
+.nowrap-cell > span { white-space: nowrap; }
+.clamp-text { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 20px; }
+.mono { font-variant-numeric: tabular-nums; }
+.online-status { flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 500; line-height: 20px; white-space: nowrap; }
+.online-status.is-online { background: #eaf7f0; color: #1f7a4d; }
+.online-status.is-offline { background: #f2f4f8; color: #7a8399; }
 .status-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: currentColor; }
+.online-status.is-online .status-dot { background: #22a06b; box-shadow: 0 0 0 3px rgba(34, 160, 107, 0.16); }
+/* One action style for all five entries (local links and shared components alike):
+   same size, same padding, same soft hover chip, no button chrome. */
+.device-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; }
+.device-actions :deep(.recording-actions) { display: inline-flex; gap: 2px; }
+.device-actions :deep(.el-button.el-button) { height: 26px; margin: 0; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; box-shadow: none; color: var(--el-color-primary); font-size: 14px; font-weight: 500; transform: none; }
+.device-actions :deep(.el-button.el-button:not(.is-disabled):hover),
+.device-actions :deep(.el-button.el-button:not(.is-disabled):focus-visible) { background: #eef3ff; color: var(--el-color-primary); }
+.device-actions :deep(.el-button.el-button.is-disabled) { background: transparent; color: var(--el-text-color-placeholder); }
 .firmware-alert { margin-top: 14px; }
-.pagination { display: flex; justify-content: center; padding-top: 20px; }
-.stream-bar { justify-content: flex-start; margin-bottom: 12px; }
+.pagination { flex: none; display: flex; justify-content: flex-end; padding-top: 4px; }
+.stream-bar { display: flex; align-items: center; justify-content: flex-start; gap: 12px; margin-bottom: 12px; }
 .stream-bar .el-select { width: 360px; }
 .player { min-height: 480px; background: #000; display: flex; align-items: center; justify-content: center; }
 .player :deep(#webRtcPlayerBox), .player :deep(#rtcPlayer) { width: 100%; max-height: 520px; }
@@ -783,5 +872,5 @@ onBeforeUnmount(() => { modelSession++; clearInterval(modelPollTimer) })
 .enrollment-details { margin-top: 16px; }
 .snapshot-note { color: #909399; font-size: 12px; }
 h4 { margin: 18px 0 10px; }
-@media (max-width: 1200px) { .header { align-items: flex-start; flex-direction: column; } }
+@media (max-width: 1200px) { .filters { width: 100%; } .filters .el-input { flex: 1; width: auto; } }
 </style>

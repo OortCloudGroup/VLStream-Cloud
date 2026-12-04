@@ -6,7 +6,8 @@
     <el-alert v-if="error || leaseState.error" :title="error || leaseState.error" type="error" :closable="false" />
     <el-button v-if="error || leaseState.error" :disabled="!streamId || loading" @click="start">{{ $tp('重新连接') }}</el-button>
     <p v-if="mediaStatus && !error && !leaseState.error" role="status">{{ $tp(mediaStatus) }}</p>
-    <video v-if="leaseState.status === 'active'" ref="video" controls autoplay playsinline :aria-label="$tp('共享视频播放')" />
+    <p v-if="leaseState.status === 'active' && !error && !leaseState.error && !mediaStatus" role="status">{{ $tp(framesAdvancing ? '共享视频画面正在播放' : '正在等待共享视频画面') }}</p>
+    <video @timeupdate="observeFrame" @playing="resetFrames" @waiting="resetFrames" @pause="resetFrames" @seeking="resetFrames" v-if="leaseState.status === 'active'" ref="video" controls autoplay playsinline :aria-label="$tp('共享视频播放')" />
     <el-empty v-else-if="!loading && !error && !leaseState.error && !streams.length" :description="$tp('暂无可用视频流')" />
     <p>{{ $tp('仅可查看视频，无设备控制权限') }}</p>
   </section>
@@ -25,8 +26,20 @@ const streams = ref([]), streamId = ref(''), loading = ref(false), error = ref('
 const leaseState = ref({ status: 'idle', error: '', lease: null })
 const mediaStatus = ref('')
 const session = createSharedVideoLease({ api: props.api, allowCameraRtc: import.meta.env.VITE_SHARED_CAMERA_RTC_READY === 'true', onChange: value => { leaseState.value = value } })
+const framesAdvancing = ref(false)
+let previousClock = null
+function resetFrames() { previousClock = null; framesAdvancing.value = false }
+function observeFrame(event) {
+  const player = event.currentTarget
+  if (player !== video.value || player.paused || player.ended || player.seeking || player.readyState < 2 || !player.videoWidth || !player.videoHeight) {
+    resetFrames()
+    return
+  }
+  framesAdvancing.value = previousClock !== null && player.currentTime > previousClock
+  previousClock = player.currentTime
+}
 let generation = 0, endpoint = null, cameraSession = null
-const stopMedia = () => { cameraSession?.stop(); cameraSession=null; endpoint?.close(); endpoint = null; mediaStatus.value=''; if(video.value){video.value.pause();video.value.srcObject=null} }
+const stopMedia = () => { resetFrames(); cameraSession?.stop(); cameraSession=null; endpoint?.close(); endpoint = null; mediaStatus.value=''; if(video.value){video.value.pause();video.value.srcObject=null} }
 watch(leaseState, async state => {
   stopMedia()
   if (state.status !== 'active') return

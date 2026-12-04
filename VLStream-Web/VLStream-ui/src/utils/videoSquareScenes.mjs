@@ -1,3 +1,25 @@
+// Only hand off explicit edits to the visible scene. The editor still owns generation and saving.
+export function isCurrentSceneEdit(question, mode) {
+    if (!['bim', 'topology'].includes(mode)) return false
+    const text = String(question || '').trim().replace(/^(?:麻烦|请)?(?:帮我)?/, '')
+    if (/[?？]|是否|能否|怎么|如何|不要|别改|先别|如果|查询|告诉我|有多少|然后|顺便|同时/.test(text)) return false
+    if ((mode === 'topology' && /BIM/i.test(text)) || (mode === 'bim' && /时序图|拓扑/.test(text))) return false
+    if (/^(?:修改|编辑|调整)(?:当前|这个|本)\s*(?:BIM\s*(?:视图|页面|场景)|拓扑图|时序图|场景|画面|页面|视图)\s*[，,:：]\s*.+/i.test(text)) return true
+    // Users often put spaces around the English view name. Keep the original prompt for the editor.
+    const target = text.replace(/^(把|将|在)(当前|这个|本)\s*BIM\s*(?=场景|视图|画面|页面)/i, '$1$2')
+    return /^(?:把|将)(?:当前|这个|本)(?:场景|视图|画面|页面|拓扑图|时序图)(?:的.{1,24}?)?(?:改成|改为|修改为|切换到|切换为|调整为|设为).+/.test(target) ||
+        /^在(?:当前|这个|本)(?:场景|视图|画面|页面|拓扑图|时序图)(?:中|里|上)?(?:添加|增加|新增|标出|高亮|展示|显示|绘制).+/.test(target)
+}
+
+export function sceneNeedsDeviceSelection(question) {
+    const text = String(question || '')
+        // Quoted labels in a text replacement do not identify a device to add.
+        .replace(/[「“"][^」”"\n]+[」”"]\s*(?:[一二三四五六七八九十几\d]+个字|字样|文字)?\s*(?:改为|改成|替换为|修改为)\s*[「“"][^」”"\n]+[」”"]/g, '')
+        // Preserve instructions can coexist with a separate request to bind a new device.
+        .replace(/(?:保留|保持|沿用)(?:(?:原有|已有|现有|当前|原来的|全部|所有|的|和|与|、|楼层|按钮|设备|摄像头|点位|绑定|不变)\s*)+/g, '')
+    return /设备|摄像|相机|镜头|点位|这些|它们|那几台|camera|device|those|these|them/i.test(text)
+}
+
 function interruptedSceneStream() {
     return Object.assign(new Error('生成连接已中断，请重新载入查看已保存的视图'), { code: 'SCENE_STREAM_INTERRUPTED' })
 }

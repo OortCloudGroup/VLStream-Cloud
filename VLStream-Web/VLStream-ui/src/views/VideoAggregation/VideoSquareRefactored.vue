@@ -13,7 +13,7 @@
       <div class="fullscreen-toolbar-trigger" aria-hidden="true"></div>
       <div ref="bottomWorkspace" class="square-bottom-workspace" :class="{ 'is-bottom': presentationMode === 'bottom' }"
         :style="{ '--toolbar-inset': toolbarInset + 'px' }"></div>
-      <div id="square-scene-overlay" :style="assistantAnchor"></div>
+      <div id="square-scene-overlay"></div>
       <!-- info -->
       <div v-if="showDebugInfo" class="debug-panel">
         <div class="debug-header">
@@ -59,9 +59,6 @@
                   :title="$tp(view.label)" :aria-label="$tp(view.label)" :aria-pressed="viewMode === view.value" @click="setSquareView(view.value)">
                   <span class="square-view-icon" :style="{ maskImage: `url(${view.icon})`, WebkitMaskImage: `url(${view.icon})` }" aria-hidden="true"></span>
                 </button>
-                <button v-if="businessAssistant" ref="assistantTrigger" type="button" :class="{ active: businessAssistant.visible.value || assistantOpen }"
-                  :title="$tp('VLS 业务助手')" :aria-label="$tp('VLS 业务助手')" :aria-expanded="businessAssistant.visible.value"
-                  aria-haspopup="dialog" aria-controls="vls-business-assistant" @click="businessAssistant.toggle"><strong aria-hidden="true">AI</strong></button>
               </nav>
             </div>
             <VideoLayoutControls
@@ -87,7 +84,7 @@
           <!-- MasterGo 257:28891 / 309:30754 — 画面层在三种视图下都常驻：地图/列表只是把背景换成地图/表格，
                工具栏、缩略图行、播放窗口的位置与尺寸与视频展示完全一致，窗口仍可点选 -->
           <template v-for="mode in sceneModes" :key="mode">
-            <VideoSquareSceneWorkspace v-if="visitedScenes[mode]" v-show="viewMode === mode" :active="viewMode === mode"
+            <VideoSquareSceneWorkspace v-if="visitedScenes[mode]" :key="sceneScope + mode" v-show="viewMode === mode" :active="viewMode === mode"
               :ref="bindSceneWorkspace(mode)"
               :mode="mode" :panel-open="viewMode === mode && assistantOpen" @close-panel="closeAssistant" @play="openDeviceInSingleWindow"
               :toolbar-inset="toolbarInset" :devices="visibleDevices" :catalog-error="catalogError" />
@@ -311,7 +308,7 @@
 import { translatePhrase as uiText } from '@/i18n'
 
 import {computed, defineAsyncComponent, inject, nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { assistantKey } from '@/utils/assistantConversation.mjs'
 import { authManager as assistantAuth } from '@/utils/auth'
 import vFloatingDrag from '@/utils/floatingDrag'
@@ -324,6 +321,8 @@ import topologyViewIcon from '@/assets/mastergo/video-square/design-view-topolog
 import bimViewIcon from '@/assets/mastergo/video-square/design-view-bim.svg'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
+import './video-square-loading.css'
+import { useLowPerformanceMode } from '@/composables/useLowPerformanceMode.mjs'
 
 // Import controlcomponent
 import VideoLayoutControls from '@/components/VideoLayoutControls.vue'
@@ -380,17 +379,18 @@ const sceneModes = ['topology', 'bim']
 const isSceneView = computed(() => sceneModes.includes(viewMode.value))
 const visitedScenes = ref({})
 const assistantOpen = ref(false)
-const assistantTrigger = ref(null)
-const assistantAnchor = ref({})
 const businessAssistant = inject(assistantKey, null)
+const sceneScope = businessAssistant?.sceneScope || ref(0)
+const sceneAllowed = () => !businessAssistant || businessAssistant.sceneAllowed()
+const sceneDraftCurrent = draft => draft.scope === sceneScope.value && sceneAllowed() && assistantAuth.isIdentityCurrent(draft.identity)
 const sceneWorkspaces = {}
 let pendingScenePrompt
 function applyScenePrompt(mode) {
   const draft = pendingScenePrompt
   const workspace = sceneWorkspaces[mode]
-  if (!workspace || !draft || mode !== viewMode.value || !assistantOpen.value) return
+  if (!workspace || !draft || draft.mode !== mode || mode !== viewMode.value || !assistantOpen.value) return
   pendingScenePrompt = null
-  if (assistantAuth.isIdentityCurrent(draft.identity)) workspace.prefillPrompt(draft.text, draft.selectDevices)
+  if (sceneDraftCurrent(draft)) workspace.prefillPrompt(draft.text, draft.selectDevices)
 }
 function bindSceneWorkspace(mode) {
   return component => {
@@ -399,36 +399,42 @@ function bindSceneWorkspace(mode) {
   }
 }
 function openSceneEditor(text, selectDevices = false) {
-  if (!isSceneView.value) return
-  if (assistantTrigger.value) {
-    const button = assistantTrigger.value.getBoundingClientRect()
-    const workspace = assistantTrigger.value.closest('.main-content').getBoundingClientRect()
-    assistantAnchor.value = {
-      '--assistant-x': (button.left + button.width / 2 - workspace.left) + 'px',
-      '--assistant-y': (button.bottom - workspace.top + 16) + 'px',
-    }
-  }
+  if (!isSceneView.value || !sceneAllowed()) return
   assistantOpen.value = true
-  pendingScenePrompt = text ? { text, selectDevices, identity: assistantAuth.getIdentitySnapshot() } : null
+  pendingScenePrompt = text ? { text, mode:viewMode.value, selectDevices, scope: sceneScope.value, identity: assistantAuth.getIdentitySnapshot() } : null
   nextTick(() => applyScenePrompt(viewMode.value))
 }
 if (businessAssistant) {
-  watch(isSceneView, enabled => { businessAssistant.sceneEditor.value = enabled ? openSceneEditor : null }, { immediate: true })
+  watch(sceneScope, () => {
+    pendingScenePrompt = null
+    assistantOpen.value = false
+    visitedScenes.value = isSceneView.value && sceneAllowed() ? { [viewMode.value]: true } : {}
+  }, { flush: 'sync' })
+  watch(assistantOpen, open => { businessAssistant.scenePanelOpen.value = open }, { flush: 'sync' })
+  watch(viewMode, mode => {
+    if (pendingScenePrompt?.mode !== mode) pendingScenePrompt = null
+    businessAssistant.sceneEditor.value = isSceneView.value ? openSceneEditor : null
+    businessAssistant.sceneMode.value = isSceneView.value ? mode : null
+  }, { immediate: true, flush: 'sync' })
   watch(businessAssistant.visible, open => { if (open) assistantOpen.value = false })
   onMounted(() => watch(businessAssistant.sceneDraft, async draft => {
     if (!draft) return
     businessAssistant.sceneDraft.value = null
-    if (!assistantAuth.isIdentityCurrent(draft.identity)) return
+    if (!sceneDraftCurrent(draft)) return
     if (sceneModes.includes(draft.mode) && viewMode.value !== draft.mode) await setSquareView(draft.mode)
-    if (assistantAuth.isIdentityCurrent(draft.identity)) openSceneEditor(draft.text, draft.selectDevices)
+    if (sceneDraftCurrent(draft)) openSceneEditor(draft.text, draft.selectDevices)
   }, { immediate: true }))
   onUnmounted(() => {
-    if (businessAssistant.sceneEditor.value === openSceneEditor) businessAssistant.sceneEditor.value = null
+    if (businessAssistant.sceneEditor.value === openSceneEditor) {
+      businessAssistant.scenePanelOpen.value = false
+      businessAssistant.sceneEditor.value = null
+      businessAssistant.sceneMode.value = null
+    }
   })
 }
 function closeAssistant() {
   assistantOpen.value = false
-  nextTick(() => assistantTrigger.value?.focus({ preventScroll: true }))
+  businessAssistant?.restoreFocus()
 }
 const showSharing = ref(false)
 const sharingOwnerId = ref('')
@@ -460,6 +466,8 @@ const setSquareView = async value => {
   mapInstance?.invalidateSize()
 }
 const bottomWorkspace = ref(null)
+// Slow PCs get static loading labels and still strips (see useLowPerformanceMode).
+useLowPerformanceMode()
 const floatingTools = ref(null)
 const toolbarInset = ref(82)
 const devicePanelCollapsed = ref(true)
@@ -536,6 +544,7 @@ const openDeviceInSingleWindow = device => {
   dialog.cameras[0] = catalogVideoCamera(device)
   dialog.activeWindowIndex = 0
   layoutClosed.value = false
+  return dialog
 }
 const showDevicePicker = ref(false)
 const presentationMode = ref('default')
@@ -808,16 +817,43 @@ const getDeviceCoordinates = videoDeviceCoordinates
 const isDeviceOnline = status => status === 'ONLINE'
 const currentDevices = computed(() => deviceList.value.map(device => normalizeVideoDevice(device, statusClock.value)))
 const squareRoute = useRoute()
+const squareRouter = useRouter()
+let previewRouteReady = false
+let handledPreview = null
 function openRequestedPreview() {
   const id = squareRoute.query.assistantPreview
-  if (typeof id !== 'string' || !id) return
+  if (typeof id !== 'string' || !id) { handledPreview = null; return }
+  if (!previewRouteReady || loading.value || !isComponentMounted) return
+  const request = squareRoute.query.assistantPreviewRequest
+  if (handledPreview?.id === id && handledPreview.request === request) return
+  handledPreview = {id, request}
   const device = currentDevices.value.find(item => String(item.id) === id)
-  if (device) openDeviceInSingleWindow(device)
+  if (device) {
+    const dialog = openDeviceInSingleWindow(device)
+    Object.assign(handledPreview, { dialogId: dialog.id, windowId: dialog.windowIds[0], camera: dialog.cameras[0] })
+  }
   else ElMessage.warning(uiText('未找到当前账号可见的设备。'))
 }
-watch(() => squareRoute.query.assistantPreview, () => {
-  if (isComponentMounted && !loading.value) openRequestedPreview()
+async function closeAssistantPreview({id, request}) {
+  const opened = handledPreview
+  if (!request || squareRoute.query.assistantPreview !== id || squareRoute.query.assistantPreviewRequest !== request ||
+      opened?.request !== request || opened.id !== id || !opened.windowId) return false
+  const dialog = layoutDialogs.value.find(item => item.id === opened.dialogId)
+  const i = dialog?.windowIds.indexOf(opened.windowId) ?? -1
+  if (i < 0 || dialog.cameras[i] !== opened.camera || String(opened.camera.id) !== id) return false
+  removeDeviceFromWindow(dialog.id, i, opened.windowId)
+  if (dialog.windowIds.includes(opened.windowId)) return false
+  const query = { ...squareRoute.query }
+  delete query.assistantPreview
+  delete query.assistantPreviewRequest
+  await squareRouter.replace({path:squareRoute.path,query,hash:squareRoute.hash})
+  return true
+}
+onMounted(() => { if (businessAssistant) businessAssistant.closeSquarePreview.value = closeAssistantPreview })
+onUnmounted(() => {
+  if (businessAssistant?.closeSquarePreview.value === closeAssistantPreview) businessAssistant.closeSquarePreview.value = null
 })
+watch([() => squareRoute.query.assistantPreview, () => squareRoute.query.assistantPreviewRequest, loading], openRequestedPreview)
 const classificationDeviceIds = ref(null)
 const classificationCandidates = computed(() => !displaySettings.value.deviceTypes.length ? [] : currentDevices.value.map(device =>
   videoDeviceForProtocols(device, displaySettings.value.deviceTypes, statusClock.value)).filter(Boolean))
@@ -2458,6 +2494,7 @@ onMounted(async () => {
     if (!isComponentMounted) return
     // Enter the square ready to watch, after the authorized device catalog has arrived.
     selectPresentation('default')
+    previewRouteReady = true
     openRequestedPreview()
     window.addEventListener('resize', resizeVideoDialogs)
     document.addEventListener('visibilitychange', onCatalogVisibilityChange)

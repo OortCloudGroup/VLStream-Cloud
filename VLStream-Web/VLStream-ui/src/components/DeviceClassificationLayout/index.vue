@@ -53,7 +53,7 @@
                       :class="{ activeDept: selectedCategory && selectedCategory.id === data.id }"
                       @dblclick.stop="handleEditNode(data)"
                     >
-                      {{ data.categoryName }} ({{ data.deviceCount || 0 }})
+                      <span class="tree-name">{{ data.categoryName }}</span><span class="tree-count">{{ data.deviceCount || 0 }}</span>
                     </div>
                   </el-tooltip>
                 </div>
@@ -362,56 +362,70 @@ onMounted(async () => {
   padding-inline-end: clamp(12px, 1.2vw, 20px);
   flex-shrink: 0;
   height: 100%;
+  box-sizing: border-box;
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  border-inline-end: 1px solid #eef1f6;
 
   .treeTitle {
-    color: var(--el-color-primary);
-    padding-bottom: 20px;
+    color: #8a93a6;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 18px;
+    padding: 4px 4px 8px;
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding-top: 4px;
+    gap: 8px;
     flex-shrink: 0;
 
     &::before {
       content: '';
       width: 3px;
-      height: 18px;
+      height: 12px;
+      border-radius: 2px;
       background-color: var(--el-color-primary);
     }
   }
 
   .tree_search_content {
     justify-content: center;
-    padding-bottom: 10px;
+    padding-bottom: 8px;
     flex-shrink: 0;
 
     :deep(.el-input__wrapper) {
-      background: #fff;
+      background: #f7f8fb;
       box-shadow: none;
-      border: 1px solid #dcdfe6;
-      border-radius: 4px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      transition: border-color 0.2s, background-color 0.2s;
+    }
+
+    :deep(.el-input__wrapper.is-focus) {
+      background: #fff;
+      border-color: var(--el-color-primary);
     }
   }
 
   :deep(.el-tree-node__content) {
-    --el-tree-node-hover-bg-color: var(--el-menu-hover-bg-color);
-    height: 38px;
+    --el-tree-node-hover-bg-color: #f5f7fb;
+    height: 36px;
+    margin: 1px 0;
+    border-radius: 8px;
     font-size: 14px;
-    color: #333;
+    color: #344054;
 
     .custom-tree-node {
       width: 100%;
       justify-content: space-between;
-      padding-inline-end: 4px;
+      padding-inline-end: 6px;
     }
   }
 
   :deep(.el-tree-node) {
-    .el-tree-node.is-current.is-focusable > .el-tree-node__content {
-      background-color: var(--el-color-primary-hb);
+    .el-tree-node.is-current.is-focusable > .el-tree-node__content,
+    &.is-current > .el-tree-node__content {
+      background-color: #eef3ff;
       color: var(--el-color-primary);
     }
   }
@@ -435,10 +449,14 @@ onMounted(async () => {
 
   :deep(.el-tabs__header) {
     margin: 0;
-    border-bottom: 1px solid #e4e7ed;
+    padding: 3px;
+    border-bottom: 0;
+    border-radius: 10px;
+    background: #f2f4f8;
   }
 
-  :deep(.el-tabs__nav-wrap::after) {
+  :deep(.el-tabs__nav-wrap::after),
+  :deep(.el-tabs__active-bar) {
     display: none;
   }
 
@@ -451,8 +469,19 @@ onMounted(async () => {
     flex: 1;
     text-align: center;
     padding: 0;
-    height: 40px;
-    line-height: 40px;
+    height: 32px;
+    line-height: 32px;
+    border-radius: 8px;
+    color: #64748b;
+    font-size: 13px;
+    transition: background-color 0.2s, color 0.2s;
+  }
+
+  :deep(.el-tabs__item.is-active) {
+    background: #fff;
+    color: var(--el-color-primary);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(23, 34, 64, 0.08);
   }
 }
 
@@ -464,16 +493,46 @@ onMounted(async () => {
   .tree-node-main {
     flex: 1;
     min-width: 0;
-    gap: 4px;
+    gap: 6px;
     overflow: hidden;
   }
 
   .tree-node-label {
     flex: 1;
     min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .tree-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tree-count {
+    flex: none;
+    min-width: 20px;
+    padding: 0 6px;
+    box-sizing: border-box;
+    border-radius: 999px;
+    background: #f0f3f9;
+    color: #64748b;
+    font-size: 12px;
+    line-height: 18px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .activeDept .tree-count {
+    background: #dde7ff;
+    color: var(--el-color-primary);
   }
 
   .tree-node-actions {
@@ -488,28 +547,37 @@ onMounted(async () => {
 
   .tree-icon {
     flex-shrink: 0;
-    font-size: 14px;
-    color: var(--el-color-primary);
+    font-size: 15px;
+    color: #8aa4e8;
   }
 
   .activeDept {
     color: var(--el-color-primary);
+    font-weight: 500;
   }
 }
 
 .assign-button {
   width: 100%;
-  margin-top: 8px;
+  margin-top: 12px;
   flex-shrink: 0;
+  border-radius: 8px;
 }
 
 .selection-hint {
-  color: #909399;
+  color: #98a2b3;
   font-size: 12px;
   line-height: 18px;
   text-align: center;
-  margin-top: 8px;
+  margin-top: 6px;
   flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .left-tabs :deep(.el-tabs__item),
+  .tree_search_content :deep(.el-input__wrapper) {
+    transition: none;
+  }
 }
 
 .tree-empty {

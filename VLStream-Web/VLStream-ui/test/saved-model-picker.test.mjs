@@ -20,10 +20,11 @@ function fixture(overrides = {}, single = false) {
     getSavedModelAttempt: async () => ({ code: 200, data: { requestId: 'request', state: 'SUCCESS' } }), ...overrides
   }
   const dependencies = {
-    ref: value => ({ value }), computed: fn => ({ get value() { return fn() } }),
+    ref: value => ({ value }), computed: fn => ({ get value() { return fn() } }), nextTick: () => Promise.resolve(),
     onMounted: fn => fn(), onBeforeUnmount: fn => { unmount = fn }, watch: (get, callback) => watchers.push({ get, callback }),
     defineProps: () => props, defineEmits: () => (...args) => events.push(args),
     ElMessage: { success() {} }, uiText: text => text, window: { addEventListener() {}, removeEventListener() {} },
+    ResizeObserver: class { observe() {} disconnect() {} },
     crypto: { randomUUID: () => `fixture-uuid-${++serial}` },
     captureComputeIdentity: () => { const original = revision; return { assertCurrent() { if (original !== revision) throw new Error('changed') } } },
     setTimeout: fn => { timers.set(++serial, fn); return serial }, clearTimeout: id => timers.delete(id),

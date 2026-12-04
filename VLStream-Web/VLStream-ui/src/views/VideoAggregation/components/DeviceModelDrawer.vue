@@ -27,7 +27,7 @@
         <button v-for="item in categories" :key="item.value" role="tab" :aria-selected="category === item.value"
           :class="{ active: category === item.value }" :disabled="submitting" @click="selectCategory(item.value)">{{ item.label }}</button>
       </div>
-      <div class="picker-columns">
+      <div ref="pickerColumns" class="picker-columns">
         <section class="model-catalog" :aria-label="$tp('自主训练模型列表')">
           <div v-if="loadError" class="catalog-error">
             <el-alert :title="loadError" type="error" :closable="false" show-icon />
@@ -36,49 +36,76 @@
           <div v-loading="loading" class="catalog-content">
             <el-empty v-if="!loading && !loadError && !models.length" :description="keyword || category ? $tp('没有匹配的模型') : $tp('暂无自主训练模型，请先完成训练并保存到算法模型')" />
             <div v-else class="model-grid">
-              <button v-for="model in models" :key="model.id" type="button" class="model-card"
-                :class="{ selected: isSelected(model.id), unavailable: !model.deployable }"
-                :aria-label="$tp('{value0}，版本 {value1}{value2}', { value0: model.modelName, value1: model.version ?? '-', value2: model.deployable ? '' : $tp('，暂无可用 OM') })"
-                :aria-pressed="isSelected(model.id)" :disabled="submitting || !model.deployable || modelHasResults(model.id)"
-                @click="toggleModel(model)">
+              <div v-for="model in models" :key="model.id" class="model-card"
+                :class="{ selected: isSelected(model.id), unavailable: !model.deployable, locked: submitting || modelHasResults(model.id) }">
+                <!-- The pick button spans the whole card; only the details link sits above it. -->
+                <button type="button" class="model-pick" :title="model.modelName"
+                  :aria-label="$tp('{value0}，版本 {value1}{value2}', { value0: model.modelName, value1: model.version ?? '-', value2: model.deployable ? '' : $tp('，暂无可用 OM') })"
+                  :aria-pressed="isSelected(model.id)" :disabled="submitting || !model.deployable || modelHasResults(model.id)"
+                  @click="toggleModel(model)" />
                 <div class="model-cover">
                   <el-image v-if="model.imageUrl" :src="model.imageUrl" fit="cover" loading="lazy">
-                    <template #error><div class="cover-placeholder"><el-icon><Picture /></el-icon><span>{{ categoryLabel(model.category) }}</span></div></template>
+                    <template #error><div class="cover-placeholder"><el-icon><Picture /></el-icon></div></template>
                   </el-image>
-                  <div v-else class="cover-placeholder"><el-icon><Picture /></el-icon><span>{{ categoryLabel(model.category) }}</span></div>
+                  <div v-else class="cover-placeholder"><el-icon><Picture /></el-icon></div>
                   <span class="selection-dot"><el-icon v-if="isSelected(model.id)"><Check /></el-icon></span>
                   <span class="version-label">{{ model.version == null ? $tp('未标版本') : `V${model.version}` }}</span>
                 </div>
                 <div class="model-card-body">
-                  <h3 :title="model.modelName">{{ model.modelName || $tp('未命名模型') }}</h3>
+                  <h3>{{ model.modelName || $tp('未命名模型') }}</h3>
                   <p class="model-category">{{ categoryLabel(model.category) }}<span v-if="model.algorithmName"> · {{ model.algorithmName }}</span></p>
-                  <p class="model-description" :title="model.description">{{ model.description || $tp('暂无模型描述') }}</p>
-                  <span class="model-availability" :class="{ warning: !model.deployable }">{{ model.deployable ? $tp('OM 模型') : $tp('暂无可用 OM 产物') }}</span>
+                  <p class="model-description">{{ model.description || $tp('暂无模型描述') }}</p>
+                  <div class="model-foot">
+                    <span class="model-availability" :class="{ warning: !model.deployable }">{{ model.deployable ? $tp('OM 模型') : $tp('暂无可用 OM 产物') }}</span>
+                    <el-button class="description-toggle" link type="primary" :disabled="submitting" @click="detailModel = model; detailVisible = true">{{ $tp('查看详情') }}</el-button>
+                  </div>
                 </div>
-              </button>
+              </div>
             </div>
           </div>
         </section>
-        <aside class="selection-panel" :aria-label="$tp('已选取模型')">
-          <div class="selection-heading"><h3>{{ $tp('已选取模型') }} <span>{{ selected.length }}</span></h3>
-            <el-button v-if="selected.length && !hasResults" link :disabled="submitting" @click="selected = []">{{ $tp('清空') }}</el-button>
-          </div>
-          <p v-if="!selected.length" class="selection-empty">{{ $tp('点击左侧模型卡片进行选择') }}</p>
-          <div v-for="model in selected" :key="model.id" class="selected-model">
+        <aside v-if="selected.length" class="selection-panel" :aria-label="$tp('已选取模型')">
+          <div class="selection-heading"><h3>{{ $tp('已选取模型') }} <span>{{ selected.length }}</span></h3></div>
+          <div v-for="model in selected" :key="model.id" class="selected-model" :class="{ 'has-results': modelHasResults(model.id) }">
             <div class="selected-title"><strong>{{ model.modelName }}</strong>
+              <span class="selected-version">{{ model.version == null ? $tp('未标版本') : `V${model.version}` }} · OM</span>
               <el-button v-if="!modelHasResults(model.id)" link :icon="Close" :disabled="submitting" :aria-label="$tp('移除 {value0}', { value0: model.modelName })" @click="toggleModel(model)" />
             </div>
-            <span class="selected-version">{{ model.version == null ? $tp('未标版本') : `V${model.version}` }} · OM</span>
             <p v-for="item in modelResults(model.id)" :key="item.deviceId" class="submission-result" :class="item.state">
               <span v-if="targetDevices.length > 1" class="result-device">{{ item.deviceName }} · {{ item.deviceId }}<br /></span>{{ $tp(item.message) }}
             </p>
           </div>
-          <p v-if="hasResults" class="result-note">{{ $tp('任务提交后由设备下载并部署，最终结果以设备回执为准。结果未确认的项目请先核实下发任务，避免重复提交。') }}</p>
-          <el-button v-if="retryablePairs.length" link type="primary" :disabled="submitting" @click="retryFailed">{{ $tp('重试失败项') }} ({{ retryablePairs.length }})</el-button>
-          <el-button v-if="uncertainPairs.length" link type="primary" :disabled="submitting" @click="recoverUncertain">{{ $tp('核实提交结果') }} ({{ uncertainPairs.length }})</el-button>
+          <el-button v-if="selected.length && !hasResults" class="selection-clear" link :disabled="submitting" @click="selected = []">{{ $tp('清空') }}</el-button>
+          <div v-if="hasResults" class="selection-foot">
+            <p class="result-note">{{ $tp('任务提交后由设备下载并部署，最终结果以设备回执为准。结果未确认的项目请先核实下发任务，避免重复提交。') }}</p>
+            <el-button v-if="retryablePairs.length" link type="primary" :disabled="submitting" @click="retryFailed">{{ $tp('重试失败项') }} ({{ retryablePairs.length }})</el-button>
+            <el-button v-if="uncertainPairs.length" link type="primary" :disabled="submitting" @click="recoverUncertain">{{ $tp('核实提交结果') }} ({{ uncertainPairs.length }})</el-button>
+          </div>
         </aside>
       </div>
       </template>
+      <!-- Keep the model until the close animation ends so the dialog does not flash an empty state. -->
+      <el-dialog v-model="detailVisible" class="model-description-dialog" :title="detailModel?.modelName || $tp('未命名模型')" width="min(560px, 92vw)" append-to-body @closed="detailModel = null">
+        <div v-if="detailModel" class="model-detail">
+          <div class="model-detail-head">
+            <el-image v-if="detailModel.imageUrl" class="model-detail-cover" :src="detailModel.imageUrl" fit="cover">
+              <template #error><div class="cover-placeholder"><el-icon><Picture /></el-icon></div></template>
+            </el-image>
+            <div v-else class="cover-placeholder model-detail-cover"><el-icon><Picture /></el-icon></div>
+            <div class="model-detail-summary">
+              <dl class="model-detail-meta">
+                <div><dt>{{ $tp('模型版本') }}</dt><dd>{{ detailModel.version == null ? $tp('未标版本') : `V${detailModel.version}` }}</dd></div>
+                <div><dt>{{ $tp('模型分类') }}</dt><dd>{{ categoryLabel(detailModel.category) }}</dd></div>
+                <div><dt>{{ $tp('所属算法') }}</dt><dd>{{ detailModel.algorithmName || '-' }}</dd></div>
+              </dl>
+              <el-tag :type="detailModel.deployable ? 'success' : 'warning'" size="small" effect="light">{{ detailModel.deployable ? $tp('OM 模型') : $tp('暂无可用 OM 产物') }}</el-tag>
+            </div>
+          </div>
+          <h4 class="model-detail-caption">{{ $tp('模型描述') }}</h4>
+          <p class="model-detail-description">{{ detailModel.description || $tp('暂无模型描述') }}</p>
+        </div>
+        <template #footer><el-button @click="detailVisible = false">{{ $tp('关闭') }}</el-button></template>
+      </el-dialog>
     </div>
     <template v-if="source === 'local'" #footer>
       <div class="picker-footer">
@@ -101,12 +128,13 @@
 <script setup>
 import { translatePhrase as uiText } from '@/i18n'
 
-import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Check, Close, Picture, Search } from '@element-plus/icons-vue'
 import { getDeviceModelCandidates, submitSavedModelAttempt, getSavedModelAttempt } from '@/api/deviceModelCatalog'
 import { pairKey, attemptResult } from '@/utils/savedModelDispatch.mjs'
 import { captureComputeIdentity } from '@/utils/computeIdentityRequest'
+import { fitGridPageSize } from '@/utils/gridPageSize.mjs'
 import ModelHubCatalog from './ModelHubCatalog.vue'
 
 const props = defineProps({ modelValue: Boolean, device: { type: Object, default: null }, devices: { type: Array, default: null } })
@@ -123,7 +151,10 @@ const categoryLabel = value => categories.find(item => item.value === value && v
 const keyword = ref('')
 const category = ref('')
 const page = ref(1)
-const pageSize = 12
+const pageSize = ref(12)
+const pickerColumns = ref(null)
+const detailModel = ref(null)
+const detailVisible = ref(false)
 const models = ref([])
 const total = ref(0)
 const sourceTotal = ref(null)
@@ -147,24 +178,50 @@ let searchTimer
 let requestSequence = 0
 let session = 0
 let identityTimer, drawerIdentity, resultTimer, polling = false, activeTargets = ''
+let cardRow = 0, fitTimer
+// Refit after the resize settles and keep the current cards on screen while the fitted page loads.
+const pageSizeObserver = new ResizeObserver(() => {
+  clearTimeout(fitTimer)
+  fitTimer = setTimeout(() => { if (fitPageSize()) loadModels({ keep: true }) }, 250)
+})
 
 function toggleModel(model) {
   if (submitting.value || !model.deployable || modelHasResults(model.id)) return
   selected.value = isSelected(model.id) ? selected.value.filter(item => item.id !== model.id) : [...selected.value, model]
 }
 
-async function loadModels() {
+// Size each page to the visible catalog so a short page leaves no large blank region under the cards.
+function fitPageSize() {
+  const host = pickerColumns.value
+  if (!host || submitting.value) return false
+  const tray = host.querySelector('.selection-panel')
+  const next = fitGridPageSize(host.querySelector('.model-grid'), { area: host, card: host.querySelector('.model-card'), row: cardRow || 121, reserved: tray ? tray.offsetHeight + 12 : 0 })
+  if (!next || next === pageSize.value) return false
+  pageSize.value = next
+  page.value = Math.min(page.value, Math.max(1, Math.ceil(total.value / next)))
+  return true
+}
+
+async function loadModels({ keep = false } = {}) {
   const sequence = ++requestSequence
   loading.value = true
   loadError.value = ''
-  models.value = []
+  fitPageSize()
+  if (!keep) models.value = []
   try {
-    const response = await getDeviceModelCandidates({ current: page.value, size: pageSize, keyword: keyword.value.trim(), category: category.value })
+    const response = await getDeviceModelCandidates({ current: page.value, size: pageSize.value, keyword: keyword.value.trim(), category: category.value })
     if (sequence !== requestSequence || !props.modelValue) return
     if (!Array.isArray(response?.data?.records)) throw new Error('模型列表响应格式不正确')
     models.value = response.data.records.map(model => ({ ...model, id: String(model.id) }))
     total.value = Number(response.data.total || 0)
     if (!keyword.value.trim() && !category.value) sourceTotal.value = total.value
+    // The first page estimates the card height; re-fit once a rendered card can be measured.
+    await nextTick()
+    if (sequence !== requestSequence) return
+    const card = pickerColumns.value?.querySelector('.model-card')
+    if (!card) return
+    cardRow = card.getBoundingClientRect().height + 10
+    if (fitPageSize()) loadModels({ keep: true })
   } catch (error) {
     if (sequence === requestSequence && props.modelValue) {
       total.value = 0
@@ -282,11 +339,13 @@ function onDeviceModelIdentityChanged() {
 
 watch([() => props.modelValue, () => (props.devices || [props.device]).map(item => item?.deviceId).join('|')], async ([visible, targetKey]) => {
   session++
+  const currentSession = session
   requestSequence++
   clearTimeout(searchTimer)
   clearInterval(identityTimer)
   clearInterval(resultTimer)
   submitting.value = false; polling = false; emit('busy', false)
+  detailVisible.value = false; detailModel.value = null
   if (visible) {
     try { drawerIdentity?.assertCurrent() } catch { onDeviceModelIdentityChanged(); return }
     if (activeTargets !== targetKey || !hasResults.value) {
@@ -297,13 +356,18 @@ watch([() => props.modelValue, () => (props.devices || [props.device]).map(item 
     drawerIdentity = captureComputeIdentity()
     identityTimer = setInterval(() => { try { drawerIdentity.assertCurrent() } catch { clearInterval(identityTimer); onDeviceModelIdentityChanged() } }, 500)
     resultTimer = setInterval(refreshResults, 5000)
+    // The drawer body has to be laid out before the catalog height can size the page.
+    await nextTick()
+    if (currentSession !== session) return
     loadModels()
     await refreshResults()
   }
 })
+watch(pickerColumns, el => { pageSizeObserver.disconnect(); if (el) pageSizeObserver.observe(el) })
 onMounted(() => { window.addEventListener('modelHubAuthChanged', onDeviceModelIdentityChanged) })
 onBeforeUnmount(() => {
-  session++; requestSequence++; clearTimeout(searchTimer); clearInterval(identityTimer); clearInterval(resultTimer)
+  session++; requestSequence++; clearTimeout(searchTimer); clearTimeout(fitTimer); clearInterval(identityTimer); clearInterval(resultTimer)
+  pageSizeObserver.disconnect()
   window.removeEventListener('modelHubAuthChanged', onDeviceModelIdentityChanged)
 })
 </script>
@@ -312,57 +376,67 @@ onBeforeUnmount(() => {
 .picker-shell { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .source-tabs { flex: none; }
 .source-tabs :deep(.el-tabs__item) { height: 42px; font-size: 14px; padding: 0 22px; }
-.source-tabs :deep(.el-tabs__nav-wrap::after) { height: 1px; background: #e4eaf2; }
+.source-tabs :deep(.el-tabs__nav-wrap::after) { display: none; }
 .source-tabs :deep(.el-tabs__active-bar) { height: 3px; border-radius: 3px; }
-.picker-header { display: flex; align-items: center; justify-content: space-between; gap: 32px; flex: none; padding-bottom: 16px; border-bottom: 1px solid #e5eaf2; }
+.picker-header { display: flex; align-items: center; justify-content: space-between; gap: 32px; flex: none; padding-bottom: 10px; }
 .picker-header :deep(.el-tabs__header) { margin-bottom: 0; }
 .picker-toolbar { display: flex; justify-content: flex-end; align-items: center; gap: 12px; flex: 1; min-width: 0; }
 .picker-toolbar .el-input { width: 340px; min-width: 0; flex: 1; max-width: 340px; }
 .picker-toolbar :deep(.el-input__wrapper) { min-height: 38px; border-radius: 8px; background: #fff; box-shadow: 0 0 0 1px #dfe5ee inset; }
 .picker-toolbar :deep(.el-input__wrapper.is-focus) { box-shadow: 0 0 0 1px #307bff inset; }
 .target-device { display: block; height: 38px; line-height: 38px; padding: 0 12px; font-size: 12px; color: #7b8799; background: #fff; border-radius: 8px; box-shadow: 0 0 0 1px #dfe5ee inset; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.category-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0 20px; }
+.category-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 10px; }
 .category-tabs button { border: 1px solid transparent; border-radius: 7px; background: transparent; padding: 7px 10px; cursor: pointer; color: #7b8799; font-size: 13px; }
-.category-tabs button.active { color: #307bff; font-weight: 500; background: #e9f1ff; border-color: #d6e5ff; }
+.category-tabs button.active { color: #307bff; font-weight: 500; background: #e9f1ff; }
 .category-tabs button:focus-visible { outline: 2px solid #307bff; outline-offset: 2px; }
-.picker-columns { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 26px; flex: 1; min-height: 0; }
-.model-catalog { min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+/* The selection summary docks below the catalog instead of beside it, so picking a model never reflows the card grid. */
+.picker-columns { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; }
+.model-catalog { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 .catalog-content { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 2px 10px 20px 2px; }
-.model-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
-.model-card { padding: 0; min-width: 0; border: 1px solid #e2e8f1; border-radius: 12px; background: #fff; text-align: left; cursor: pointer; overflow: hidden; color: #303846; transition: border-color .15s, box-shadow .15s; font: inherit; }
-.model-card:hover:not(:disabled), .model-card.selected { border-color: #307bff; box-shadow: 0 2px 10px #307bff15; }
-.model-card:focus-visible { outline: 2px solid #307bff; outline-offset: 2px; }
-.model-card.unavailable { opacity: .62; cursor: not-allowed; }
-.model-cover { height: auto; aspect-ratio: 2.4; position: relative; background: #edf3fc; }
+.model-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 10px; }
+.model-card { position: relative; display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 12px; align-items: center; padding: 12px; min-width: 0; border-radius: 12px; background: #fff; overflow: hidden; color: #303846; transition: background-color .15s, box-shadow .15s; }
+.model-pick { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; border-radius: inherit; background: transparent; cursor: pointer; }
+.model-pick:disabled { cursor: not-allowed; }
+.model-pick:focus-visible { outline: 2px solid #307bff; outline-offset: -2px; }
+.model-card:not(.unavailable):not(.locked):hover, .model-card.selected { box-shadow: 0 2px 10px #307bff15; }
+.model-card.selected { background: #e9f1ff; }
+.model-card.unavailable { background: #f8fafc; }
+.model-cover { height: 66px; overflow: hidden; border-radius: 6px; position: relative; background: #edf3fc; }
 .model-cover .el-image { width: 100%; height: 100%; }
 .cover-placeholder { height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 10px; color: #7b9cc4; background: linear-gradient(135deg, #e5effb, #f3f6fc); font-size: 13px; }
 .cover-placeholder .el-icon { font-size: 32px; }
-.selection-dot { position: absolute; top: 12px; left: 12px; width: 18px; height: 18px; border: 1px solid #aebed2; border-radius: 50%; background: #ffffffd9; display: flex; align-items: center; justify-content: center; }
+.selection-dot { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border: 1px solid #aebed2; border-radius: 50%; background: #ffffffd9; display: flex; align-items: center; justify-content: center; }
 .selected .selection-dot { background: #307bff; color: white; border-color: #307bff; }
-.version-label { position: absolute; bottom: 8px; right: 8px; background: #ffffffed; color: #65738b; font-size: 11px; padding: 3px 7px; border-radius: 4px; }
-.model-card-body { padding: 16px; }
-.model-card h3 { font-size: 14px; font-weight: 500; margin: 0 0 8px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.model-category { font-size: 11px; color: #9098a5; margin: 0 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.model-description { font-size: 12px; color: #7c8594; line-height: 1.7; margin: 0 0 10px; height: 40px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.model-availability { color: #5f82b0; font-size: 11px; }
+.version-label { position: absolute; bottom: 2px; right: 2px; background: #ffffffed; color: #65738b; font-size: 11px; padding: 3px 7px; border-radius: 4px; }
+.model-card-body { min-width: 0; }
+.model-card h3 { font-size: 14px; line-height: 20px; font-weight: 600; margin: 0 0 4px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.model-category { font-size: 11px; line-height: 16px; color: #9098a5; margin: 0 0 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-description { font-size: 12px; color: #7c8594; line-height: 20px; margin: 0 0 4px; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.model-foot { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px; line-height: 20px; }
+.model-availability { color: #5f82b0; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .model-availability.warning { color: #b58342; }
-.selection-panel { overflow-y: auto; padding: 18px; background: #edf2f9; border: 1px solid #e3eaf4; border-radius: 12px; }
-.selection-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
-.selection-heading h3 { font-size: 14px; font-weight: 500; margin: 0; }
+.model-foot .description-toggle { flex: none; height: 20px; min-height: 0; padding: 0; font-size: 12px; }
+.selection-panel { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; max-height: 42%; box-sizing: border-box; overflow-y: auto; padding: 12px 16px; background: #e9eff8; border-radius: 12px; }
+.selection-heading { display: flex; align-items: center; flex: none; }
+.selection-heading h3 { font-size: 14px; font-weight: 500; margin: 0; white-space: nowrap; }
 .selection-heading h3 span { color: #9098a5; font-size: 12px; margin-left: 5px; }
-.selection-empty { color: #a2a9b3; font-size: 13px; padding-top: 25px; text-align: center; }
-.selected-model { background: white; padding: 12px 15px; margin-bottom: 10px; border-radius: 4px; border: 1px solid #edf0f5; }
-.selected-title { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
-.selected-title strong { font-weight: 400; font-size: 13px; overflow-wrap: anywhere; }
-.selected-version { font-size: 11px; color: #9098a5; }
-.submission-result { font-size: 12px; line-height: 1.5; margin: 8px 0 0; overflow-wrap: anywhere; }
+.selection-clear { flex: none; margin: 0 0 0 auto; }
+.selected-model { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; flex: 0 1 auto; min-width: 0; max-width: 100%; background: white; padding: 6px 8px 6px 12px; border-radius: 8px; }
+.selected-model.has-results { flex: 1 1 280px; }
+.selected-title { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.selected-title strong { font-weight: 400; font-size: 13px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.selected-version { font-size: 11px; color: #9098a5; flex: none; }
+.selected-title .el-button { flex: none; width: 22px; height: 22px; padding: 0; margin: 0; }
+.submission-result { flex-basis: 100%; font-size: 12px; line-height: 1.5; margin: 0; overflow-wrap: anywhere; }
 .submission-result.success { color: #389768; }
 .submission-result.failed { color: #d34545; }
 .submission-result.pending { color: #307bff; }
 .result-device { color: #65738b; }
 .submission-result.uncertain { color: #ba792c; }
-.result-note { font-size: 12px; color: #9098a5; line-height: 1.7; }
-.picker-footer { display: flex; flex-direction: column; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid #dfe7f2; }
+.selection-foot { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.selection-foot .el-button { margin: 0; }
+.result-note { flex-basis: 100%; font-size: 12px; color: #9098a5; line-height: 1.7; margin: 0; }
+.picker-footer { display: flex; flex-direction: column; align-items: center; gap: 8px; padding-top: 12px; }
 .drawer-footer { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; text-align: center; }
 .drawer-footer-actions { display: flex; justify-content: center; gap: 10px; }
 .drawer-footer .el-button + .el-button { margin-left: 0; }
@@ -372,16 +446,25 @@ onBeforeUnmount(() => {
 .drawer-footer .el-button:not(.el-button--primary):hover:not(:disabled) { background: #dfeafa; border-color: #bfd1ea; color: #3266a8; }
 .catalog-error { margin-bottom: 16px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
 .catalog-pagination { flex: none; max-width: 100%; }
+.model-detail-head { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 16px; align-items: center; }
+.model-detail-cover { width: 132px; height: 88px; border-radius: 8px; overflow: hidden; }
+.model-detail-summary { display: grid; gap: 8px; justify-items: start; min-width: 0; }
+.model-detail-meta { display: grid; gap: 6px; margin: 0; font-size: 13px; line-height: 20px; }
+.model-detail-meta > div { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; }
+.model-detail-meta dt { color: #9098a5; }
+.model-detail-meta dd { margin: 0; color: #303846; overflow-wrap: anywhere; }
+.model-detail-caption { margin: 18px 0 6px; font-size: 13px; font-weight: 500; color: #9098a5; }
+.model-detail-description { white-space: pre-wrap; overflow-wrap: anywhere; color: #556479; font-size: 14px; line-height: 1.9; max-height: 50vh; overflow-y: auto; margin: 0; }
 .el-pagination { justify-content: center; }
-@media (max-width: 1200px) { .model-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .picker-columns { grid-template-columns: minmax(0, 1fr) 250px; gap: 20px; } }
+@media (min-width: 761px) { .picker-footer { flex-direction: row; justify-content: space-between; } .drawer-footer { width: auto; flex-direction: row; margin-inline-start: auto; gap: 14px; } }
 @media (max-width: 1000px) { .picker-header { flex-wrap: wrap; gap: 8px; } .picker-toolbar { flex-basis: 100%; justify-content: flex-start; } .picker-toolbar .el-input { max-width: none; } }
-@media (max-width: 760px) { .picker-columns { display: flex; flex-direction: column; overflow-y: auto; } .model-catalog { flex: none; } .selection-panel { flex: none; max-height: 250px; } .target-device { display: none; } .picker-toolbar .el-input { max-width: 100%; width: 100%; } .category-tabs { gap: 4px; } .catalog-content { overflow: visible; } }
+@media (max-width: 760px) { .picker-columns { overflow-y: auto; } .model-catalog { flex: none; } .selection-panel { max-height: 250px; } .target-device { display: none; } .picker-toolbar .el-input { max-width: 100%; width: 100%; } .category-tabs { gap: 4px; } .catalog-content { overflow: visible; } }
 @media (max-width: 540px) { .model-grid { grid-template-columns: minmax(0, 1fr); } .category-tabs { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; flex-shrink: 0; padding-bottom: 6px; } .category-tabs button { flex: none; } .catalog-pagination :deep(.el-pagination) { flex-wrap: wrap; gap: 6px; } .catalog-pagination :deep(.el-pagination__total) { flex-basis: 100%; margin: 0; text-align: center; } .drawer-footer .el-button { min-width: 92px; } }
 </style>
 
 <style>
 .device-model-drawer.el-drawer { top: 16px; right: 16px; bottom: 16px; height: calc(100% - 32px); padding: 0; background: #f6f8fc; border: 1px solid #ffffff; border-radius: 18px; box-shadow: 0 24px 80px #182d4f26; overflow: hidden; }
-.device-model-drawer .el-drawer__header { flex: none; min-height: auto; margin-bottom: 0; padding: 26px 32px 20px; color: #26364c; }
+.device-model-drawer .el-drawer__header { flex: none; min-height: auto; margin-bottom: 0; padding: 20px 32px 12px; color: #26364c; }
 .device-model-drawer .el-drawer__title { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: .2px; }
 .device-model-drawer .el-drawer__close-btn { width: 32px; height: 32px; border-radius: 8px; color: #8390a3; }
 .device-model-drawer .el-drawer__close-btn:hover { background: #eaf0f8; color: #307bff; }

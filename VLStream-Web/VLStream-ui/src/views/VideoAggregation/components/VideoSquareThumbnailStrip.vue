@@ -28,6 +28,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { useHoverScroll } from '@/composables/useHoverScroll'
 import { useVideoMarquee, videoStripLoopWidth, videoStripWrappedCount } from '@/composables/useVideoMarquee.mjs'
+import { lowPerformanceMode } from '@/composables/useLowPerformanceMode.mjs'
 import { canPreviewVideoSource } from '@/utils/videoSquareCatalog'
 const props = defineProps({ devices: { type: Array, default: () => [] }, selectedId: { type: [String, Number], default: '' }, frames: { type: Object, default: () => ({}) }, autoPreview: Boolean })
 const emit = defineEmits(['select', 'preview-target', 'live-previews'])
@@ -103,7 +104,7 @@ const viewportWidth = ref(0)
 const thumbnailWidth = ref(0)
 const thumbnailGap = ref(0)
 const loopWidth = computed(() => videoStripLoopWidth(props.devices.length, thumbnailWidth.value, viewportWidth.value, thumbnailGap.value))
-const marquee = useVideoMarquee(scrollElement, loopWidth)
+const marquee = useVideoMarquee(scrollElement, loopWidth, { still: lowPerformanceMode })
 const laneStyle = computed(() => marquee.period.value ? { width: `${marquee.period.value + viewportWidth.value}px` } : undefined)
 const wrappedCount = computed(() => videoStripWrappedCount(thumbnailWidth.value, marquee.offset.value, marquee.period.value, thumbnailGap.value))
 const wrappedStyle = computed(() => ({ transform: `translateX(${marquee.period.value}px)` }))
@@ -187,22 +188,7 @@ function mutePreview(event) {
     display: grid;
     place-items: center;
 }
-/* Keep a full ring visible even if a slow frame stalls the animation. */
-.thumbnail-live-player :deep(.el-loading-spinner .circular) {
-    box-sizing: border-box;
-    width: 28px;
-    height: 28px;
-    border: 3px solid #65768d;
-    border-top-color: #83c7ff;
-    border-radius: 50%;
-    animation: thumbnail-spin 1s linear infinite;
-}
-.thumbnail-live-player :deep(.el-loading-spinner .path) { display: none; }
-@keyframes thumbnail-spin {
-    to { transform: rotate(360deg); }
-}
-@media (prefers-reduced-motion: reduce) {
-    .thumbnail-live-player :deep(.el-loading-spinner .circular) { animation: none; }
-}
+/* The ring and its rotation come from video-square-loading.css; thumbnails only shrink it. */
+.thumbnail-live-player :deep(.el-loading-spinner .circular) { width: 28px; height: 28px; }
 .thumbnail-name { z-index: 2; }
 </style>

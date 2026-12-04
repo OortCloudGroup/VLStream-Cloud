@@ -152,11 +152,24 @@ class DeviceMediaMp4Test {
     }
 
     @Test void deniesMissingTenantAndVideoImageReview() {
-        upload.setUploadStatus("BOUND");
-        assertThrows(ServiceException.class, () -> service.readBoundImage("mp4", 1024));
+        upload.setUploadStatus("BOUND"); upload.setBoundEventMessageId("message-1");
+        assertThrows(ServiceException.class, () -> service.readBoundImage("mp4", "tenant-a", "SYNTHETIC-CAM", "message-1", 1024));
         TenantContextHolder.clear();
         assertNull(service.getByMediaId("mp4"));
         verifyNoInteractions(client);
+    }
+
+    @Test void rechecksTaskBindingBeforeReadingInferenceBytes() throws Exception {
+        upload.setUploadStatus("BOUND"); upload.setBoundEventMessageId("message-1"); upload.setContentType("image/png");
+        for (String[] wrong : new String[][] {{"tenant-b","SYNTHETIC-CAM","message-1"},
+                {"tenant-a","OTHER-CAM","message-1"},{"tenant-a","SYNTHETIC-CAM","another-message"},
+                {"tenant-a","SYNTHETIC-CAM",""}}) {
+            assertThrows(ServiceException.class, () -> service.readBoundImage("mp4", wrong[0], wrong[1], wrong[2], 4096));
+        }
+        verifyNoInteractions(client);
+        byte[] png = Files.readAllBytes(Paths.get(getClass().getResource("/event-image.png").toURI()));
+        when(client.getObjectContent(upload.getObjectKey())).thenReturn(new ByteArrayInputStream(png));
+        assertArrayEquals(png,service.readBoundImage("mp4","tenant-a","SYNTHETIC-CAM","message-1",png.length));
     }
 
     @Test void boundRetryRequiresSameHashAndEvent() {

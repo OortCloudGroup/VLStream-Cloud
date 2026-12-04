@@ -8,7 +8,7 @@ import {applyVideoPresentation} from '../src/utils/videoSquarePresentation.mjs'
 const descriptor=parse(readFileSync(new URL('../src/views/VideoAggregation/VideoSquareRefactored.vue',import.meta.url),'utf8')).descriptor
 const compiled=compileScript(descriptor,{id:'square-entry'})
 const code=compiled.content.replace(/^import .*$/gm,'').replaceAll('import.meta.env','({})').replaceAll('import.meta.url',JSON.stringify(import.meta.url)).replace('export default','return')
-function square(view='video',presentation='default',count=1,closed=false,configureWorkspace=true) {
+function square(view='video',presentation='default',count=1,closed=false,configureWorkspace=true,extra={}) {
     const scope=Vue.effectScope(),calls=[]
     const deps=Object.fromEntries(Object.keys(compiled.imports).map(name=>[name,()=>{}]))
     Object.assign(deps,Vue,layout,{onMounted:()=>{},onUnmounted:()=>{},useRoute:()=>({query:{}}),applyVideoPresentation,
@@ -17,6 +17,7 @@ function square(view='video',presentation='default',count=1,closed=false,configu
         WEBRTC_SERVER_BASE_URL:'',VIDEO_PROTOCOLS:[],ElMessage:{warning(){},info(){},success(){},error(){}},
         getVideoDeviceCatalog:()=>{calls.push('catalog');return Promise.resolve({devices:[]})},
         normalizeVideoDevice:device=>device,videoDeviceForProtocols:device=>device,matchesVideoDevice:()=>true})
+    Object.assign(deps, extra)
     delete deps['module.exports']
     const component=new Function(...Object.keys(deps),code)(...Object.values(deps))
     const state=scope.run(()=>component.setup({},{expose(){}}))
@@ -207,4 +208,44 @@ test('a scene point opens only its selected camera, including after a manual lay
             }
         }
     }
+})
+
+test('a changed grant set clears an open editor and drops its scheduled draft even if the login stays current',async()=>{
+    let allowed=true
+    const assistant={visible:Vue.ref(false),sceneScope:Vue.ref(0),sceneEditor:Vue.shallowRef(),sceneMode:Vue.ref(),scenePanelOpen:Vue.ref(false),sceneAllowed:()=>allowed}
+    const h=square('bim','default',1,false,true,{inject:()=>assistant,assistantAuth:{getIdentitySnapshot:()=>({}),isIdentityCurrent:()=>true}})
+    try {
+        const prompts=[]
+        h.state.bindSceneWorkspace('bim')({prefillPrompt:text=>prompts.push(text)})
+        h.state.openSceneEditor('原身份的编辑要求')
+        assert.equal(assistant.scenePanelOpen.value,true)
+        allowed=false
+        assistant.sceneScope.value++
+        await Vue.nextTick()
+        assert.equal(assistant.scenePanelOpen.value,false)
+        assert.deepEqual(prompts,[])
+        h.state.openSceneEditor('权限已撤回')
+        assert.equal(assistant.scenePanelOpen.value,false)
+        allowed=true
+        assistant.sceneScope.value++
+        h.state.openSceneEditor('新身份的编辑要求')
+        await Vue.nextTick()
+        assert.deepEqual(prompts,['新身份的编辑要求'])
+    } finally {h.stop()}
+})
+
+test('switching view before its workspace mounts discards the draft for the previous view',async()=>{
+    const assistant={visible:Vue.ref(false),sceneScope:Vue.ref(0),sceneEditor:Vue.shallowRef(),sceneMode:Vue.ref(),scenePanelOpen:Vue.ref(false),sceneAllowed:()=>true}
+    const h=square('bim','default',1,false,true,{inject:()=>assistant,assistantAuth:{getIdentitySnapshot:()=>({}),isIdentityCurrent:()=>true}})
+    try {
+        const prompts=[]
+        h.state.openSceneEditor('给园区增加剖面')
+        h.state.viewMode.value='topology'
+        h.state.bindSceneWorkspace('topology')({prefillPrompt:text=>prompts.push(text)})
+        await Vue.nextTick()
+        assert.deepEqual(prompts,[])
+        h.state.openSceneEditor('高亮链路')
+        await Vue.nextTick()
+        assert.deepEqual(prompts,['高亮链路'])
+    } finally {h.stop()}
 })

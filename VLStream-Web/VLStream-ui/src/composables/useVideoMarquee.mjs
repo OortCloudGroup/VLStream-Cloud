@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, toValue, watch } from 'vue'
 
 const SCROLL_PIXELS_PER_MS = 0.028
 const RESUME_DELAY_MS = 650
@@ -14,10 +14,11 @@ export function videoStripWrappedCount(itemWidth, offset, loopWidth, gap = 0) {
     return loopWidth ? Math.floor((offset + gap) / (itemWidth + gap)) : 0
 }
 
-export function useVideoMarquee(element, loopWidth) {
+export function useVideoMarquee(element, loopWidth, { still } = {}) {
     const offset = ref(0)
     const reduceMotion = ref(true)
-    const period = computed(() => reduceMotion.value ? 0 : loopWidth.value)
+    // `still` (ref or getter) keeps the strip parked, e.g. on low-performance PCs.
+    const period = computed(() => reduceMotion.value || toValue(still) ? 0 : loopWidth.value)
     const holds = new Set()
     let frame = 0
     let timer

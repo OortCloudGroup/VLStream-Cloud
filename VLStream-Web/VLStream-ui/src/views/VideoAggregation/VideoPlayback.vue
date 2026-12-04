@@ -1,6 +1,6 @@
 <template>
   <div class="playback-workspace">
-    <aside class="directory">
+    <aside v-show="!(inlinePlayback && playerOpen)" class="directory">
       <h2>{{ $tp('视频回放') }}</h2>
       <el-input v-model="search" clearable :placeholder="$tp('搜索设备名称 / ID')" />
       <VideoSquareClassificationTree :devices="devices" :visible-devices="visibleDevices" :selected-device-id="device?.id" show-tree
@@ -9,7 +9,7 @@
       <el-button v-if="catalogError" @click="loadCatalog">{{ $tp('重试') }}</el-button>
       <small class="directory-footer">{{ $tp('平台录像 · 按通道保留') }}</small>
     </aside>
-    <main class="device-list">
+    <main v-show="!(inlinePlayback && playerOpen)" class="device-list">
       <div class="list-toolbar">
         <span>{{ $tp('设备列表') }} <small>{{ tableDevices.length }}</small></span>
         <el-input v-model="listSearch" clearable :placeholder="$tp('搜索设备名称 / ID')" :prefix-icon="Search" />
@@ -25,7 +25,7 @@
       </el-table>
       <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" :total="tableDevices.length" layout="total, prev, pager, next, sizes" />
     </main>
-    <el-dialog v-model="playerOpen" width="min(1360px, 94vw)" top="5vh" class="playback-dialog" append-to-body @close="closePlayer">
+    <RecordingPlaybackPanel v-model="playerOpen" :inline="inlinePlayback" @close="closePlayer">
       <template #header>
         <div class="dialog-heading">
           <span>{{ $tp('播放视频') }}<small>{{ device?.deviceName }}</small></span>
@@ -54,7 +54,7 @@
               </button>
             </div>
           </section>
-          <section class="player-panel" :data-playback-clip="active?.id">
+          <section class="player-panel" :data-playback-clip="active?.id" :data-playback-request="readyPlayRequest">
             <div class="screen"><video v-if="url" ref="video" :src="url" controls playsinline @loadedmetadata="mediaReady" @loadeddata="capturePoster" @timeupdate="updateTime" @ended="next" @error="mediaError = $tp('录像解码失败，请下载片段检查或选择其他录像')" /><div v-else class="empty"><el-icon><VideoPlay /></el-icon><strong>{{ $tp(playerStatus) }}</strong><p v-if="!loading && !queryError && !recordSource">{{ $tp('开启手动录制或定时计划后，已保存的片段会显示在这里。') }}</p></div></div>
             <div class="player-toolbar"><span>{{ currentTime || '00:00:00' }}</span><el-select v-model="speed" size="small" :aria-label="$tp('播放速度')" @change="setSpeed"><el-option v-for="rate in [0.5, 1, 1.5, 2, 4]" :key="rate" :value="rate" :label="`${rate}×`" /></el-select><el-button text :disabled="!active || loadingMedia" @click="download">{{ $tp('下载当前片段') }}</el-button></div>
             <div class="track" role="group" :aria-label="$tp('录像时间轴')"><button v-for="segment in segments" :key="segment.id" :style="segmentStyle(segment)" :class="{ active: active?.id === segment.id }" :title="range(segment)" :aria-label="range(segment)" @click="play(segment)" /></div>
@@ -62,7 +62,7 @@
           </section>
         </div>
       </div>
-    </el-dialog>
+    </RecordingPlaybackPanel>
   </div>
 </template>
 <script setup>
@@ -74,7 +74,9 @@ import { getVideoDeviceCatalog } from '@/api/videoDeviceCatalog'
 import { matchesVideoDevice } from '@/utils/videoSquareCatalog'
 import { platformRecording as api, recordingError, recordingState } from '@/api/platformRecording'
 import VideoSquareClassificationTree from './components/VideoSquareClassificationTree.vue'
+import RecordingPlaybackPanel from './components/RecordingPlaybackPanel.vue'
 const route = useRoute()
+const inlinePlayback = ref(false)
 const playerOpen = ref(false), listSearch = ref(''), focusedDeviceId = ref(null)
 const page = ref(1), pageSize = ref(10), posters = ref({})
 const tableDevices = computed(() => visibleDevices.value.filter(item => (!focusedDeviceId.value || item.id === focusedDeviceId.value) && matchesVideoDevice(item, listSearch.value)))
@@ -93,6 +95,8 @@ const catalogError = ref(''), catalogLoading = ref(false), queryError = ref(''),
 const loading = ref(false), loadingMedia = ref(false)
 const sourceKey = ref(''), sources = ref([]), sourceId = ref(''), segments = ref([]), active = ref(null)
 const video = ref(null), url = ref(''), speed = ref(1), currentTime = ref('')
+const readyPlayRequest = ref('')
+let initialPlayback = null
 const date = ref(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()))
 const selectedYear = computed(() => Number(date.value.slice(0, 4)))
 const selectedMonth = computed(() => Number(date.value.slice(5, 7)))
@@ -141,6 +145,8 @@ function segmentStyle(segment) {
   return { insetInlineStart: `${from / 864000}%`, width: `${Math.max(.12, (to - from) / 864000)}%` }
 }
 function clearMedia() {
+  readyPlayRequest.value = ''
+  initialPlayback = null
   mediaGeneration++
   mediaRequest?.abort()
   video.value?.pause()
@@ -158,7 +164,7 @@ async function loadCatalog() {
     if (target) {
       const { clip, sourceId, day } = route.query
       const requested = typeof clip === 'string' && typeof sourceId === 'string' && typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) && day <= today
-        ? { clip, sourceId, day } : null
+        ? { clip, sourceId, day, at:route.query.at, request:route.query.playRequest } : null
       await selectDevice(target, `${route.query.protocol}:${route.query.rowId}`, requested)
     }
   } catch (failure) { if (!disposed && ticket === catalogGeneration) catalogError.value = recordingError(failure) }
@@ -166,6 +172,7 @@ async function loadCatalog() {
 }
 async function selectDevice(value, preferred, requested) {
   device.value = value
+  inlinePlayback.value = Boolean(requested?.request)
   playerOpen.value = true
   sourceKey.value = typeof preferred === 'string' ? preferred : (value.sources?.length ? key(value.sources[0]) : '')
   await loadSources(requested?.clip ? requested : null)
@@ -191,11 +198,11 @@ async function loadSources(requested) {
     sources.value = rows
     sourceId.value = requested?.clip ? rows.find(row => String(row.id) === requested.sourceId)?.id ?? '' : rows[0]?.id ?? ''
     if (requested?.clip) date.value = requested.day
-    if (recordSource.value) await loadSegments(requested?.clip)
+    if (recordSource.value) await loadSegments(requested)
   } catch (failure) { if (ticket === generation) queryError.value = recordingError(failure) }
   finally { if (ticket === generation) loading.value = false }
 }
-async function loadSegments(requestedClip) {
+async function loadSegments(requested) {
   const ticket = ++generation
   const signal = beginQuery()
   clearMedia()
@@ -206,12 +213,13 @@ async function loadSegments(requestedClip) {
     const rows = await api.segments(sourceId.value, date.value, signal)
     if (disposed || ticket !== generation) return
     segments.value = rows
-    const clip = typeof requestedClip === 'string' && rows.find(row => String(row.id) === requestedClip)
-    if (clip) await play(clip)
+    const clip = requested?.clip && rows.find(row => String(row.id) === requested.clip)
+    if (clip && (requested.at == null || (/^\d+$/.test(requested.at) && +requested.at >= +clip.start_ms && +requested.at < +clip.end_ms)))
+      await play(clip, requested)
   } catch (failure) { if (ticket === generation) queryError.value = recordingError(failure) }
   finally { if (ticket === generation) loading.value = false }
 }
-async function play(segment) {
+async function play(segment, requested) {
   clearMedia()
   const ticket = mediaGeneration
   mediaRequest = new AbortController()
@@ -220,12 +228,26 @@ async function play(segment) {
     const blob = await api.file(segment.id, mediaRequest.signal)
     if (disposed || ticket !== mediaGeneration) return
     if (!(blob instanceof Blob) || blob.type.includes('json')) throw new Error(t('录像文件不可用'))
+    initialPlayback = {offset:requested?.at == null ? 0 : (+requested.at - +segment.start_ms)/1000,request:requested?.request || ''}
     url.value = URL.createObjectURL(blob); active.value = segment; currentTime.value = clock(segment.start_ms)
   } catch (failure) { if (ticket === mediaGeneration) mediaError.value = recordingError(failure) }
   finally { if (ticket === mediaGeneration) loadingMedia.value = false }
 }
 function setSpeed() { if (video.value) video.value.playbackRate = speed.value }
-function mediaReady() { setSpeed(); video.value?.play().catch(() => {}) }
+function mediaReady() {
+  setSpeed()
+  const player=video.value, initial=initialPlayback
+  if (!player || !initial) return
+  const start = () => {
+    if (initialPlayback !== initial || video.value !== player) return
+    readyPlayRequest.value = initial.request
+    player.play().catch(() => {})
+  }
+  if (!initial.offset) { start(); return }
+  if (initial.offset >= player.duration) { mediaError.value=t('该时刻超出录像文件的可播放范围'); return }
+  player.addEventListener('seeked',start,{once:true})
+  player.currentTime=initial.offset
+}
 function updateTime() {
   if (active.value) {
     currentTime.value = clock(Number(active.value.start_ms) + (video.value?.currentTime || 0) * 1000)
@@ -253,7 +275,7 @@ async function refresh() {
   } catch { /* Keep the last successful list available during background refresh failures. */ }
   finally { polling = false }
 }
-watch(() => [route.query.protocol, route.query.rowId, route.query.sourceId, route.query.day, route.query.clip, route.query.playRequest], loadCatalog)
+watch(() => [route.query.protocol, route.query.rowId, route.query.sourceId, route.query.day, route.query.clip, route.query.at, route.query.playRequest], loadCatalog)
 onMounted(() => { loadCatalog(); poll = setInterval(refresh, 10000) })
 onBeforeUnmount(() => { disposed = true; catalogGeneration++; clearInterval(poll); closePlayer() })
 </script>

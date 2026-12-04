@@ -259,16 +259,23 @@ public class DeviceMediaUploadService {
 	}
 
 	/** Read one validated private event image for server-side vision inference. */
-	public byte[] readBoundImage(String mediaId, int maxBytes) {
+	public byte[] readBoundImage(String mediaId, String tenantId, String deviceId, String messageId, int maxBytes) {
+		if (StringUtils.isAnyBlank(tenantId, deviceId, messageId) || !tenantId.equals(TenantContextHolder.getTenantId())) {
+			throw new ServiceException("无法核对复核抓拍与原设备上报的关联");
+		}
 		DeviceMediaUpload upload = getByMediaId(mediaId);
 		if (upload == null || !STATUS_BOUND.equals(upload.getUploadStatus())) {
 			throw new ServiceException("事件媒体不存在或尚未绑定");
+		}
+		if (!tenantId.equals(upload.getTenantId()) || !deviceId.equals(upload.getDeviceId())
+			|| !messageId.equals(upload.getBoundEventMessageId())) {
+			throw new ServiceException("抓拍与当前复核任务的设备或原始上报不匹配");
 		}
 		if (!isSupportedImageType(upload.getContentType())) {
 			throw new ServiceException("视频不能作为图片复核，请同时上报抓拍图片");
 		}
 		int safeMax = Math.max(1024, maxBytes);
-		try (InputStream input = OssFactory.instance(upload.getOssConfigKey())
+		try (InputStream input = storedClient(upload)
 			.getObjectContent(upload.getObjectKey());
 			 ByteArrayOutputStream output = new ByteArrayOutputStream()) {
 			byte[] buffer = new byte[8192];

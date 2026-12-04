@@ -70,7 +70,7 @@ async function submit(recover) {
   const session = getOortCloudSession(isMultiTenantMode() ? 'multi' : 'single')
   if (!session.accessToken) {
     error.value = uiText('请先登录 OortCloud，再确认下发')
-    if (isMultiTenantMode()) redirectToPlatformLogin(); else startModelHubLogin(null, { returnToCurrent: true })
+    if (isMultiTenantMode()) redirectToPlatformLogin(); else startModelHubLogin()
     return
   }
   busy.value = true; emit('busy', true); error.value = ''
