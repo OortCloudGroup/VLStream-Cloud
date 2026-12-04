@@ -58,7 +58,8 @@ public class VideoSquareSceneService {
         List<SavedScene> rows = jdbc.query("SELECT revision,prompt,scene_json FROM vls_video_square_scene" + OWNER,
             (rs, row) -> {
                 try {
-                    return new SavedScene(rs.getInt("revision"), rs.getString("prompt"), JSON.readTree(rs.getString("scene_json")));
+                    JsonNode scene = JSON.readTree(rs.getString("scene_json"));
+                    return new SavedScene(rs.getInt("revision"), rs.getString("prompt"), scene.isNull() ? null : scene);
                 } catch (JsonProcessingException ex) {
                     throw new ServiceException("已保存的视图无法读取");
                 }
@@ -172,7 +173,15 @@ public class VideoSquareSceneService {
         return new SavedScene(revision, prompt, visible(scene));
     }
 
-    private int save(String tenant, String owner, String mode, int revision, String prompt, ObjectNode scene) {
+    public SavedScene reset(String tenant, String owner, String mode, UndoRequest request) {
+        SavedScene current = load(tenant, owner, mode);
+        if (request == null || request.revision == null || request.revision != current.revision) throw conflict();
+        if (current.scene == null) return current;
+        int revision = save(tenant, owner, mode, current.revision, "", JSON.getNodeFactory().nullNode());
+        return new SavedScene(revision, "", null);
+    }
+
+    private int save(String tenant, String owner, String mode, int revision, String prompt, JsonNode scene) {
         // Publish a complete result atomically. A failed or stale request leaves the previous view intact.
         if (revision == 0) {
             try {

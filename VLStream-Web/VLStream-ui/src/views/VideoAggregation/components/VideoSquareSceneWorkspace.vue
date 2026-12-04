@@ -32,7 +32,7 @@
                             <div class="chat-meta">
                                 <span data-i18n-ignore>OortCloud</span>
                                 <span class="scene-status" :class="statusTone" aria-live="polite"><i aria-hidden="true" />{{ $tp(status) }}</span>
-                                <span v-if="revision" :title="$tp('版本')">v{{ revision }}</span>
+                                <span v-if="saved" :title="$tp('版本')">v{{ revision }}</span>
                             </div>
                         </div>
                         <div class="stage-actions">
@@ -101,6 +101,8 @@
                         </div>
                     </div>
                     <div class="chat-composer">
+                        <button type="button" class="tool-select" :disabled="!saved || busy || needsReload"
+                            @click="restoreDefault">{{ $tp('恢复默认布局') }}</button>
                         <div v-if="saved && phase === 'ready'" class="chips">
                             <button v-for="chip in followUps" :key="chip" type="button" @click="useSuggestion(chip)">{{ $tp(chip) }}</button>
                         </div>
@@ -169,7 +171,7 @@ import { ArrowDown, CircleCheck, Close, DocumentAdd, FullScreen, MagicStick, Moo
 import { authManager } from '@/utils/auth'
 import vFloatingDrag from '@/utils/floatingDrag'
 import { translatePhrase } from '@/i18n'
-import { generateVideoSquareScene, getVideoSquareScene, getVideoSquareSceneModels, undoVideoSquareScene } from '@/api/videoSquareScenes'
+import { generateVideoSquareScene, getVideoSquareScene, getVideoSquareSceneModels, resetVideoSquareScene, undoVideoSquareScene } from '@/api/videoSquareScenes'
 import { codeTail, repairPrompt, sceneDeviceIds, sceneFollowUps, sceneStarters, restoredMessages } from '@/utils/videoSquareScenes.mjs'
 import { sampleBindings } from '@/generated-page/host.mjs'
 import topologySample from '@/generated-page/samples/topology.html?raw'
@@ -437,6 +439,29 @@ function stop() {
     if (phase.value !== 'generating') return
     userStopped = true
     request?.abort()
+}
+async function restoreDefault() {
+    if (phase.value !== 'ready' || !saved.value) return
+    if (checkIdentity()) { await load(); return }
+    if (!window.confirm(translatePhrase('恢复此视图的默认布局？当前模式的个人布局和历史版本将被清除。'))) return
+    const options = begin()
+    phase.value = 'loading'
+    try {
+        const response = await resetVideoSquareScene(props.mode, { revision: revision.value }, options)
+        if (!current(options)) return
+        if (!Number.isInteger(response.data?.revision) || response.data.scene != null) throw new Error('恢复默认布局失败')
+        apply(response.data)
+        point.value = draft.value = null
+        messages.value = []
+        fresh.value = false
+        phase.value = 'ready'
+        notify('已恢复默认布局')
+    } catch (failure) {
+        if (!current(options)) return
+        error.value = failure.response?.data?.msg || failure.message || '恢复默认布局失败'
+        needsReload.value = true
+        phase.value = 'error'
+    }
 }
 async function undoLast() {
     if (phase.value !== 'ready' || !undoCount.value) return

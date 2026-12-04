@@ -98,6 +98,25 @@ class VideoSquareSceneTest {
     }
 
     @Test
+    void resetRestoresOnlyTheSelectedPersonalLayoutAndRejectsStaleEdits() {
+        generate("bim");
+        generate("topology");
+        service.generate("A", "2", "bim", request, draft -> {});
+        VideoSquareSceneService.UndoRequest reset = new VideoSquareSceneService.UndoRequest();
+        reset.setRevision(0);
+        assertThrows(ServiceException.class, () -> service.reset("A", "1", "bim", reset));
+        reset.setRevision(1);
+        assertEquals(2, service.reset("A", "1", "bim", reset).getRevision());
+        assertNull(service.latest("A", "1", "bim").getScene());
+        assertNotNull(service.latest("A", "1", "topology").getScene());
+        assertNotNull(service.latest("A", "2", "bim").getScene());
+        request.setRevision(1);
+        assertThrows(ServiceException.class, () -> generate("bim"));
+        request.setRevision(2);
+        assertEquals(0, generate("bim").getScene().path("undoCount").asInt());
+    }
+
+    @Test
     void substitutesAnAliasWhenTheDirectoryUsesTheRealIdAsTheDisplayName() {
         request.setDeviceIds(Collections.singletonList("ONVIF:7"));
         JsonNode rows = catalogRows("ONVIF:7");

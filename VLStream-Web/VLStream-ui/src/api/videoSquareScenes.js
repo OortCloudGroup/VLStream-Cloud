@@ -15,6 +15,10 @@ export function undoVideoSquareScene(mode, data, options) {
     return request({ ...options, url: path(mode) + '/undo', method: 'post', data, silentError: true })
 }
 
+export function resetVideoSquareScene(mode, data, options) {
+    return request({ ...options, url: path(mode) + '/reset', method: 'post', data, silentError: true })
+}
+
 export async function generateVideoSquareScene(mode, data, options, onPreview) {
     const config = { ...options, baseURL: getBaseURL(), url: path(mode), headers: { 'Content-Type': 'application/json' } }
     applyPlatformGatewayHeaders(config)

@@ -51,6 +51,13 @@ public class VideoSquareSceneController {
         return R.data(service.undo(CloudAiService.tenant(), CloudAiService.actor(), mode, request));
     }
 
+    @PostMapping("/{mode}/reset")
+    public R<SavedScene> reset(@PathVariable String mode, @RequestBody VideoSquareSceneService.UndoRequest request,
+                               HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return R.data(service.reset(CloudAiService.tenant(), CloudAiService.actor(), mode, request));
+    }
+
     @PostMapping("/{mode}")
     public void generate(@PathVariable String mode, @RequestBody GenerateRequest request, HttpServletResponse response) throws IOException {
         String tenant = CloudAiService.tenant(), owner = CloudAiService.actor();
