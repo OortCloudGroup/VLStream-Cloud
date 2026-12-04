@@ -243,7 +243,7 @@ class TenantActiveSafetyEventReportServiceTest {
             when(tasks.finishAttempt(any(), anyString(), anyString(), anyString(), anyInt(), any(), nullable(String.class),
                 nullable(java.math.BigDecimal.class), nullable(String.class), nullable(String.class), nullable(String.class),
                 nullable(String.class), any())).thenReturn(1);
-            when(media.readBoundImage(anyString(), anyInt())).thenReturn(new byte[]{1});
+            when(media.readBoundImage(eq("image-1"), eq("tenant-a"), eq("CAM-1"), eq("message-1"), anyInt())).thenReturn(new byte[]{1});
             service = new LlmReviewTaskService(new com.ruoyi.vlstream.test.vlstream.config.VlsLlmReviewProperties(),
                 mock(com.ruoyi.vlstream.test.vlstream.mapper.AlgorithmLlmReviewConfigMapper.class), providers,
                 mock(LlmSystemProviderService.class), tasks, media, vision, sink,

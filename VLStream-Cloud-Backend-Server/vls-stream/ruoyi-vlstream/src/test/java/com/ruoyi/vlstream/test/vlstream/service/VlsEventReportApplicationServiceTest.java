@@ -31,6 +31,30 @@ import static org.mockito.Mockito.when;
 @Tag("dev")
 class VlsEventReportApplicationServiceTest {
 
+    @Test void deliveryProgressRequiresAVisibleEventAndConsistentUpstreamReceipt() throws Exception {
+        EventReportOutboxMapper mapper = mock(EventReportOutboxMapper.class);
+        VlsEventReportApplicationService service = new VlsEventReportApplicationService(null,null,mapper,null);
+        org.junit.jupiter.api.Assertions.assertThrows(com.ruoyi.common.exception.ServiceException.class,
+            () -> service.deliveryProgress("tenant-a",11L));
+        setField(service,"tenantType","multi");
+        EventReportOutboxMapper.DeliveryReceipt row = new EventReportOutboxMapper.DeliveryReceipt();
+        when(mapper.readReceipt("tenant-a",11L)).thenReturn(java.util.Collections.singletonList(row));
+        row.setRetryCount(4);
+        for (String[] state : new String[][]{{"PENDING","等待上报"},{"PROCESSING","正在投递"},{"RETRY","4 次投递失败"},
+            {"DEAD","自动重试已结束"},{"SUCCESS","无法确认"},{"","未查到"},{"OTHER","无法识别"}}) {
+            row.setStatus(state[0]);
+            org.junit.jupiter.api.Assertions.assertTrue(service.deliveryProgress("tenant-a",11L).contains(state[1]));
+        }
+        row.setReportFlag(1); row.setReportedAt(new java.util.Date()); row.setStatus("SUCCESS");
+        org.junit.jupiter.api.Assertions.assertTrue(service.deliveryProgress("tenant-a",11L).contains("不能证明外部处置已完成"));
+        row.setMissingPoint(1); row.setStatus("RETRY");
+        org.junit.jupiter.api.Assertions.assertTrue(service.deliveryProgress("tenant-a",11L).contains("位置字段 point 不能为空"));
+        org.junit.jupiter.api.Assertions.assertThrows(com.ruoyi.common.exception.ServiceException.class,
+            () -> service.deliveryProgress("another",11L));
+        when(mapper.readReceipt("tenant-a",11L)).thenReturn(java.util.Arrays.asList(row,row));
+        org.junit.jupiter.api.Assertions.assertTrue(service.deliveryProgress("tenant-a",11L).contains("无法确认唯一"));
+    }
+
 	@Test
 	void persistsEventAndOutboxForMultiTenantIngestion() throws Exception {
 		IVlsEventManagementService eventService = mock(IVlsEventManagementService.class);

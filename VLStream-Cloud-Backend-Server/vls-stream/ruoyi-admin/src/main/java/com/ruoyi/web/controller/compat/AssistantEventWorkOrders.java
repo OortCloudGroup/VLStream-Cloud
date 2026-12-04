@@ -44,6 +44,8 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class AssistantEventWorkOrders implements AssistantIncidentOperations.EventOrders {
+    // wk_approval_button uses 2 for transfer and 5 for dispatch. History comment types are a separate dictionary.
+    static final String TRANSFER_BUTTON = "2";
     private final LocationTaskCompatService events;
     private final WorkOrderPageQueryService options;
     private final WorkflowOwnershipService ownership;
@@ -146,7 +148,7 @@ public class AssistantEventWorkOrders implements AssistantIncidentOperations.Eve
         return offersOperation(buttons, "0");
     }
 
-    private static boolean offersOperation(String buttons, String code) {
+    static boolean offersOperation(String buttons, String code) {
         if (StringUtils.isBlank(buttons)) return false;
         if (buttons.matches("[0-9]+")) return buttons.replace("10", "").contains(code);
         return java.util.Arrays.asList(buttons.trim().split("[,，\\s]+")).contains(code);
@@ -162,7 +164,7 @@ public class AssistantEventWorkOrders implements AssistantIncidentOperations.Eve
     public AssistantIncidentOperations.Transfer previewTransfer(String number, String member) {
         StpUtil.checkPermission("workflow:process:transfer");
         SysUser actor = currentUser();
-        WorkOrderVo task = offeredTask(number, "5", actor);
+        WorkOrderVo task = offeredTask(number, TRANSFER_BUTTON, actor);
         if (task == null) throw new ServiceException("当前节点需要通过原工单表单办理，或流程未开放转办。", 409);
         SysUser recipient = recipient(actor, member);
         Integer revision = workflowState.assignedTaskRevision(actor.getTenantId(), task.getProcInsId(), task.getTaskId(), actor.getUserId(), false);
@@ -228,8 +230,10 @@ public class AssistantEventWorkOrders implements AssistantIncidentOperations.Eve
         String state = saved.getWorkorderStatus();
         if ("completed".equals(state)) state = "已完成";
         else if ("processing".equals(state)) state = "处理中";
-        return new VlsAssistantActionService.Result("工单 " + number + " 的节点“" + task.getTaskName()
+        VlsAssistantActionService.Result receipt = new VlsAssistantActionService.Result("工单 " + number + " 的节点“" + task.getTaskName()
             + "”已通过，当前工单状态为" + state + "。", saved.getId());
+        receipt.setWorkOrderRecordId(saved.getId());
+        return receipt;
     }
 
     private Map<?, ?> event(String id, SysUser actor) {

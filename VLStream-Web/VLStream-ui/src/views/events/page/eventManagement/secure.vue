@@ -554,7 +554,7 @@ watch(() => route.query.eventId, async eventId => {
   try {
     const response: any = await eventDetail({ id: eventId })
     if (request !== linkedEventRequest || !authManager.isIdentityCurrent(identity)) return
-    if (response.code !== 200 || !response.data?.id) throw new Error(response.msg || '事件不存在或无权访问')
+    if (response.code !== 200 || String(response.data?.id ?? '') !== eventId) throw new Error(response.msg || '事件不存在或无权访问')
     currentItem.value = response.data
     confirmAlertVis.value = true
     const query = { ...route.query }

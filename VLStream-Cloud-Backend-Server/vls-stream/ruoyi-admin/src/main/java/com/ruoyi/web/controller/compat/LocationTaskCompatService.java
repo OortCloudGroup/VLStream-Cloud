@@ -586,7 +586,7 @@ public class LocationTaskCompatService implements ActiveSafetyEventReportService
         if (eventId.isEmpty()) {
             return parameterError("参数错误 task_event_id不能为空");
         }
-        if (findEventRaw(eventId) == null) {
+        if (findEventRaw(eventId, user.getTenantId()) == null) {
             return error(NOT_FOUND, "没找到记录");
         }
         int page = positiveInt(body, "page", 1);
@@ -596,7 +596,7 @@ public class LocationTaskCompatService implements ActiveSafetyEventReportService
             Long.class, user.getTenantId(), eventId);
         List<Map<String, Object>> rows = jdbc.queryForList(
             "SELECT * FROM " + EVENT_BACK
-                + " WHERE tenant_id = ? AND task_event_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                + " WHERE tenant_id = ? AND task_event_id = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
             user.getTenantId(), eventId, pageSize, (page - 1) * pageSize);
         List<Map<String, Object>> list = new ArrayList<Map<String, Object>>();
         for (Map<String, Object> row : rows) {

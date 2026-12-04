@@ -46,6 +46,13 @@ class AssistantEventWorkOrdersTest {
         assertFalse(AssistantEventWorkOrders.offersApproval(null));
     }
 
+    @Test void transferUsesTheWorkOrderActionDictionaryAndNeverAcceptsDispatch() {
+        assertTrue(AssistantEventWorkOrders.offersOperation("0234", AssistantEventWorkOrders.TRANSFER_BUTTON));
+        assertTrue(AssistantEventWorkOrders.offersOperation("0,2,10", AssistantEventWorkOrders.TRANSFER_BUTTON));
+        assertFalse(AssistantEventWorkOrders.offersOperation("05", AssistantEventWorkOrders.TRANSFER_BUTTON));
+        assertFalse(AssistantEventWorkOrders.offersOperation("0,3,4,5", AssistantEventWorkOrders.TRANSFER_BUTTON));
+    }
+
     @Test void changedTaskCannotBeCompletedByAnOlderConfirmation() {
         IWfTaskService flow = mock(IWfTaskService.class);
         AssistantEventWorkOrders service = spy(new AssistantEventWorkOrders(null, null, null, null, flow, null, null, null, null));

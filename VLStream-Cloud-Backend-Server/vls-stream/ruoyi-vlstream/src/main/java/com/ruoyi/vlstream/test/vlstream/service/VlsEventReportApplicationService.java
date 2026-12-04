@@ -59,6 +59,32 @@ public class VlsEventReportApplicationService {
         return isMultiTenant() ? "VLS" : "LOCAL";
     }
 
+    public String deliveryProgress(String tenant, long eventId) {
+        if (!isMultiTenant() || StringUtils.isBlank(tenant)) throw new ServiceException("无法读取本租户的外部上报记录。", 403);
+        List<EventReportOutboxMapper.DeliveryReceipt> rows = outboxMapper.readReceipt(tenant, eventId);
+        if (rows.isEmpty()) throw new ServiceException("当前账号没有可查看的这条事件。", 404);
+        String prefix = "事件 " + eventId + "：";
+        if (rows.size() != 1) return prefix + "有多条投递记录，无法确认唯一上报结果。";
+        EventReportOutboxMapper.DeliveryReceipt row = rows.get(0);
+        String status = StringUtils.defaultString(row.getStatus());
+        Integer failures = row.getRetryCount();
+        String count = failures == null ? "" : "，已记录 " + failures + " 次投递失败";
+        String reason = Integer.valueOf(1).equals(row.getMissingPoint())
+            ? "外部平台上次返回 4101，提示位置字段 point 不能为空。请核对设备登记位置和该次事件所带的位置信息。" : "";
+        switch (status) {
+            case "PENDING": return prefix + "等待上报，尚无成功回执。";
+            case "PROCESSING": return prefix + "正在投递，尚无成功回执。";
+            case "RETRY": return prefix + "等待重试" + count + "。" + reason;
+            case "DEAD": return prefix + "上报失败，自动重试已结束" + count + "。" + reason;
+            case "SUCCESS":
+                if (Integer.valueOf(1).equals(row.getReportFlag()) && row.getReportedAt() != null)
+                    return prefix + "已收到外部平台的上报成功响应。该回执不能证明外部处置已完成。";
+                return prefix + "投递成功记录与事件标记或回执时间不完整，无法确认上报结果。";
+            case "": return prefix + (Integer.valueOf(1).equals(row.getReportFlag()) ? "事件已有上报标记，但未查到对应投递记录，无法核实外部回执。" : "未查到对应的投递记录，无法确认是否已上报。");
+            default: return prefix + "无法识别投递状态，请核对原上报记录。";
+        }
+    }
+
 	public JSONObject loadReviewSource(Long eventId, String tenantId) {
 		EventManagement event = eventManagementMapper.selectOne(new LambdaQueryWrapper<EventManagement>()
 			.eq(EventManagement::getId, eventId).eq(EventManagement::getTenantId, tenantId));

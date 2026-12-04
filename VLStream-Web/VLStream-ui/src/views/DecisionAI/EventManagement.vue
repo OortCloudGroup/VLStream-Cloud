@@ -347,7 +347,8 @@
 <script setup>
 import { translatePhrase as uiText } from '@/i18n'
 
-import {computed, onMounted, reactive, ref, watch} from 'vue'
+import {authManager} from '@/utils/auth'
+import {computed, onMounted, onBeforeUnmount, reactive, ref, watch} from 'vue'
 import {useRouter, useRoute} from 'vue-router'
 import CloudEventEvidence from './cloudAi/CloudEventEvidence.vue'
 import CloudDeviceEvidence from './cloudAi/CloudDeviceEvidence.vue'
@@ -585,33 +586,26 @@ const handleDelete = async () => {
   }
 }
 
+let detailRequest=0
+onBeforeUnmount(()=>{detailRequest++})
 const handleDetail = async (row) => {
+  const seq=++detailRequest, identity=authManager.getIdentitySnapshot()
+  const current=()=>seq===detailRequest && authManager.isIdentityCurrent(identity)
+  showDetailView.value=false
+  selectedEvent.value=null
   try {
     const res = await getEventById(row.id)
-    if (isRequestSuccess(res)) {
-      const data = res.data || {}
-      selectedEvent.value = {
-        ...normalizeEvent(data),
-        ...data
-      }
-      selectedEvent.value.reportTime = formatDateTime(data.reportTime)
-      selectedEvent.value.eventDesc = eventDescription(data)
-      selectedEvent.value.createTime = formatDateTime(data.createTime)
-      selectedEvent.value.updateTime = formatDateTime(data.updateTime)
-    } else {
-      selectedEvent.value = {
-        ...row,
-        reportTime: formatDateTime(row.reportTime)
-      }
-    }
+    if (!current()) return
+    const data=res?.data
+    if (!isRequestSuccess(res) || !data?.id || String(data.id)!==String(row.id))
+      throw Error('无法核对事件详情，请刷新列表后重新选择。')
+    selectedEvent.value={...normalizeEvent(data),...data,
+      reportTime:formatDateTime(data.reportTime),eventDesc:eventDescription(data),
+      createTime:formatDateTime(data.createTime),updateTime:formatDateTime(data.updateTime)}
   } catch (error) {
-    console.error('加载事件详情失败', error)
-    selectedEvent.value = {
-      ...row,
-      reportTime: formatDateTime(row.reportTime)
-    }
+    if (current()) ElMessage.error(uiText('加载事件详情失败'))
+    return
   }
-
   showDetailView.value = true
   feedbackForm.value = {
     description: '',

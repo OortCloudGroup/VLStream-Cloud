@@ -19,6 +19,21 @@ public class AssistantLocalEventReader implements VlsAssistantLocalEvents, Assis
     private final LocationTaskCompatService events;
 
     @Override
+    public String detail(String id) {
+        StpUtil.checkPermission("active-safety:events:list");
+        Map<String, Object> query = new LinkedHashMap<>();
+        query.put("id", id);
+        LocationTaskResult<?> result = events.eventInfo(query,
+            new LocationTaskCompatService.UserContext(StpUtil.getTokenValue(), CloudAiService.tenant(), CloudAiService.actor(), "", ""));
+        if (result.getCode() != 200 || !(result.getData() instanceof Map)) throw new ServiceException("这条告警已无法查看，请重新查询列表。", 404);
+        Map<?, ?> event = (Map<?, ?>) result.getData();
+        if (!id.equals(event.get("id"))) throw new ServiceException("告警记录已变化，请重新查询列表。", 409);
+        return java.util.stream.Stream.of("created_at", "name", "describe").map(event::get)
+            .filter(java.util.Objects::nonNull).map(Object::toString).filter(v -> !v.trim().isEmpty())
+            .collect(java.util.stream.Collectors.joining(" · "));
+    }
+
+    @Override
     public void feedback(String id, String classification, String status, String note) {
         StpUtil.checkPermission("active-safety:events:list");
         LocationTaskEventContracts.AlarmStatus alarm = java.util.Arrays.stream(LocationTaskEventContracts.AlarmStatus.values())

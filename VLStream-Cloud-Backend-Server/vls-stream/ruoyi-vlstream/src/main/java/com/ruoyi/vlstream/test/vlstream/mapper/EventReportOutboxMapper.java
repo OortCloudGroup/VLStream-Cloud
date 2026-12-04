@@ -22,6 +22,26 @@ import java.util.List;
 @InterceptorIgnore(tenantLine = "true")
 public interface EventReportOutboxMapper extends BaseMapper<EventReportOutbox> {
 
+	@lombok.Data
+	class DeliveryReceipt {
+		private Long eventId;
+		private Integer reportFlag;
+		private String status;
+		private Integer retryCount;
+		private Date reportedAt;
+		private Integer missingPoint;
+	}
+
+	@Select("SELECT vls_event_management.id AS eventId, vls_event_management.is_report AS reportFlag, "
+		+ "o.status, o.retry_count AS retryCount, o.reported_at AS reportedAt, "
+		+ "CASE WHEN o.last_error LIKE '%4101%' AND LOWER(o.last_error) LIKE '%point%不能为空%' "
+		+ "THEN 1 ELSE 0 END AS missingPoint FROM vls_event_management "
+		+ "LEFT JOIN vls_event_report_outbox o ON o.event_id = vls_event_management.id "
+		+ "AND BINARY o.tenant_id = BINARY vls_event_management.tenant_id WHERE vls_event_management.id = #{eventId} "
+		+ "AND BINARY vls_event_management.tenant_id = BINARY #{tenantId} AND vls_event_management.is_deleted = 0 AND "
+		+ VlsEventManagementMapper.EXCLUDE_REJECTED_REVIEWS + " LIMIT 2")
+	List<DeliveryReceipt> readReceipt(@Param("tenantId") String tenantId, @Param("eventId") Long eventId);
+
 	@Update("UPDATE vls_event_report_outbox SET status = 'PROCESSING', locked_by = #{workerId}, "
 		+ "locked_at = #{now}, update_time = #{now} WHERE id IN (SELECT candidate.id FROM "
 		+ "(SELECT id FROM vls_event_report_outbox WHERE "
