@@ -1,3 +1,4 @@
+import { withReplyChoices } from './assistantReplyPresentation.mjs'
 import { matchQualityRequest, handleQualityTurn } from './assistantSampleQuality.mjs'
 import { matchVersionDiff, handleVersionDiff } from './assistantVersionDiff.mjs'
 
@@ -27,10 +28,15 @@ const cancel = /^(?:取消|算了|不用了|停止办理)$/
 const idPattern = /^[1-9]\d{0,18}$/
 const useCheck = /^(?:(?:好的?|可以)[，,\s]*)?(?:确认(?:调整并生成|生成|执行)?|按(?:照)?(?:这|本)次检查(?:结果)?生成(?:训练包)?|生成(?:固定)?训练包|生成吧)[。！!]?$/u
 const checkProgress = /^(?:查询|查看|核对|重新查询)(?:原|这次)(?:任务)?(?:结果|进度|回执)[。！!]?$/u
+const previousVersion=/^(?:(?:查看|看看|比较|对比)(?:一下)?)?(?:刚才生成的版本|这个版本|这(?:个)?版)(?:和|与|跟|比)(?:上一(?:个)?版(?:本)?)(?:的?差异|有什么不同|有什么区别|差了什么|有啥变化|有什么变化)?[？?。]?$/u
 export const continuesTrainingReadiness = (question, result) => Boolean(
-    result?.readinessPreview && useCheck.test(question.trim()) || result?.readinessJob && checkProgress.test(question.trim()))
+    result?.packageVersion && previousVersion.test(question.trim()) || result?.readinessPreview && useCheck.test(question.trim()) || result?.readinessJob && checkProgress.test(question.trim()))
 
 function readinessRequest(command, hasTarget) {
+    // This particular quota is measured by the original preflight, across all trainable images.
+    // Class-specific counts or any additional clause must not inherit this approval path.
+    const quota=/^(?:先)?(?:检查|预检|核对|看看)(?:一下)?(?:这个|当前|我的)?(?:数据集|项目)?(?:能不能训练|能否训练|训练条件)?[，,\s]*(?:如果|若|并且)?(?:有)?(?:至少|不少于)\s*([1-9]\d{0,8})\s*张(?:可训练|可用于训练的)图片[，,\s]*(?:才|就|再)(?:帮我)?(?:生成|制作|冻结)(?:固定)?训练包$/u.exec(command)
+    if(quota) return {operation:'readiness',minimumImages:Number(quota[1]),generateIfReady:false}
     const requestsPackage = /(?:生成|制作|冻结|打包)(?:一[份个])?(?:固定)?训练(?:数据)?包|(?:没问题|合格|符合条件|通过|可以训练)[，,\s]*(?:就|再)(?:帮我)?(?:生成|打包)/.test(command)
     const check = /^(?:先|只|仅)?(?:检查|校验|验证|预检|评估|看看|看一下|判断)/.test(command) &&
         /训练|能否用于训练|生成.{0,6}数据包/.test(command)
@@ -60,6 +66,8 @@ function intent(text) {
     if (target) command = command.replace(target[0], '').trim()
     const readiness = readinessRequest(command, Boolean(target))
     if (readiness) return {...readiness, target:target?.[1]}
+    const abort = /^(?:取消|终止)(?:后台|正在排队的|排队中的|正在上传的)?(?:文件|样本)?导入(?:任务|工单)(?:\s*#([1-9]\d{0,18}))?$/.exec(command)
+    if (abort) return {operation:'cancelImport',target:target?.[1],jobId:abort[1]}
     const retry = /^(?:重试|重新执行)(?:刚才|上次)?(?:失败的?|部分成功的?)?(?:样本|文件)?导入(?:任务|工单|记录)(?:\s*(?:编号)?\s*#?([1-9]\d{0,18}))?$/.exec(command)
     if (retry) return { operation:'retryImport', target:target?.[1], jobId:retry[1] }
     const refs = matchVersionDiff(command)
@@ -69,12 +77,37 @@ function intent(text) {
     const operation = operations.find(([, pattern]) => pattern.test(command))
     return operation && { operation: operation[0], target: target?.[1] }
 }
-const listVersions = rows => rows.slice(0, 20).map(v => 'V' + v.versionNumber + ' · ' + v.versionName).join('\n')
+export const requestsVersionList = text => intent(text)?.operation==='versions'
+const listVersions = rows => rows.slice(0, 20).map(v => 'V' + v.versionNumber + ' · ' + v.versionName +
+    (v.trainingPackageReady===true?' · 已登记就绪训练包':v.trainingPackageReady===false?' · 未登记就绪训练包':'')).join('\n')
+
+export async function checkVersionPackage(refs,number,list,current) {
+    const matches=refs.filter(v=>number==null || v.number===number)
+    if (matches.length!==1) return reply('请从刚才列出的版本中指定一个，例如 V2。')
+    const target=matches[0], rows=await list(target.dataset)
+    if (!current()) throw Error('当前账号或对话已变化。')
+    const row=rows.find(v=>idOf(v)===target.version && String(v.annotationId)===target.dataset && v.versionNumber===target.number)
+    const result=reply(!row || typeof row.trainingPackageReady!=='boolean'?'未核实该版本的训练包状态，请刷新版本列表。':
+        row.trainingPackageReady?'V'+target.number+' 已登记就绪的固定训练包，可用于选择训练输入。还需核对算法类型和可用算力，本次没有启动训练。':
+        'V'+target.number+' 是保存的数据集快照，尚未登记对应的就绪训练包。要训练，请先检查训练数据并生成固定训练包。本次没有生成训练包或启动训练。')
+    return {...result,data:{...result.data,versionRefs:refs}}
+}
 const projectLabel = p => '「' + p.annotationName + '」 (#' + idOf(p) + ')'
 const remote = operation => operation === 's3' || operation === 'public'
 const ordinaryImport = job => ['local', 's3-file', 's3-directory', 'public'].includes(job?.importType)
 const retryable = job => ordinaryImport(job) && ['FAILED', 'PARTIAL'].includes(job.jobState)
-const importCounts = job => '成功 ' + (job.importedFiles ?? 0) + '，跳过 ' + (job.skippedFiles ?? 0) + '，失败 ' + (job.failedFiles ?? 0)
+const finalCounts = job => [job.importedFiles,job.skippedFiles,job.failedFiles].every(n => Number.isSafeInteger(n) && n >= 0)
+const importCounts = job => finalCounts(job)
+    ? '成功 ' + job.importedFiles + '，跳过 ' + job.skippedFiles + '，失败 ' + job.failedFiles : '本次处理数量尚未核实'
+const importStates = {UPLOADING:'等待上传完成',COMPLETING:'正在合并文件',QUEUED:'等待导入',PROCESSING:'正在导入',
+    COMPLETED:'导入完成',PARTIAL:'部分成功',FAILED:'导入失败',CANCELLED:'已取消',EXPIRED:'暂存已过期'}
+const importState = job => Object.hasOwn(importStates,job.jobState) ? importStates[job.jobState] : '状态尚未核实'
+function historyRow(job) {
+    const ended = ['COMPLETED','PARTIAL','FAILED','CANCELLED','EXPIRED'].includes(job.jobState)
+    return (job.filename || '未命名文件') + ' · ' + importState(job) +
+        (ended ? '。' + importCounts(job) : '。尚无最终处理数量') +
+        (job.errorMessage ? '。原因：' + job.errorMessage.replace(/https?:\/\/[^\s]+/gi,'[下载地址]').slice(0,220) : '')
+}
 export function remoteImportProgress(expected, job) {
     if (!idOf(job) || idOf(job) !== expected.jobId || String(job.datasetId) !== expected.datasetId ||
         String(job.sourceId) !== expected.sourceId || job.importType !== expected.importType)
@@ -96,17 +129,63 @@ function importSnapshot(job) {
     return [job.filename, job.importType, job.sourceId, job.sourceName, job.annotationFormat, job.fileSize, job.expectedSha256,
         job.jobState, job.retryRevision, job.importedFiles, job.skippedFiles, job.failedFiles, job.updateTime, job.heartbeatAt].map(v => String(v ?? ''))
 }
+function importMenu(result,choices) {
+    const rows=choices.slice(0,20).map(job=>({label:job.filename,value:'#'+idOf(job)}))
+    const prompt='请说文件名或列表序号，也可以直接点选。'
+    const menu=withReplyChoices(result,prompt,rows)
+    if (rows.length) menu.data.importChoiceNames=rows.map(row=>row.label)
+    return menu
+}
+export function selectListedImport(previous,input) {
+    if (previous?.nativeFlow!=='dataset' || !previous.nativeContinuation || !Array.isArray(previous.importChoiceNames) ||
+        !previous.replyChoices?.length || previous.replyChoices.length!==previous.importChoiceNames.length) return null
+    const text=input.trim()
+    const ordinal=/^(?:选|选择)?第(\d{1,2}|二十|十[一二三四五六七八九]?|[一二三四五六七八九])(?:个|条|项|份)(?:文件|任务)?[。！!]?$/u.exec(text)
+    let index
+    if (ordinal) {
+        const n=ordinal[1],digits='零一二三四五六七八九'
+        index=(/^\d+$/.test(n)?Number(n):n==='二十'?20:n.startsWith('十')?10+(n[1]?digits.indexOf(n[1]):0):digits.indexOf(n))-1
+    } else {
+        const matches=previous.importChoiceNames.flatMap((name,i)=>name===text || previous.replyChoices[i].label===text ? [i] : [])
+        if (!matches.length) return null
+        if (matches.length>1) return {prompt:'有多个同名文件，请按刚才列表里的序号选择。'}
+        index=matches[0]
+    }
+    const choice=previous.replyChoices[index]
+    if (!choice || !/^#[1-9]\d{0,18}$/.test(choice.value)) return {prompt:'刚才列出的文件中没有这一项，请重新选择。'}
+    return {value:choice.value}
+}
 async function previewImport(flow, api, check, text) {
     const projectId = idOf(flow.project)
     const jobId = flow.jobId || /^(?:原?(?:任务|工单)(?:编号)?\s*)?#?([1-9]\d{0,18})$/.exec(text)?.[1]
+    if (flow.operation === 'cancelImport') {
+        if (!jobId) {
+            const rows = await api.listDatasetImports(projectId)
+            check()
+            const choices = rows.filter(j => String(j.datasetId)===projectId && idOf(j) && ordinaryImport(j) && ['UPLOADING','QUEUED'].includes(j.jobState))
+            flow.stage = 'pickImport'
+            if (!choices.length) return reply('这个数据集没有可取消的上传或排队导入任务。')
+            return importMenu(reply('请选要取消的文件。已经入库的样本会保留。'),choices)
+        }
+        const job = await readImport(api,jobId,projectId)
+        check()
+        if (!ordinaryImport(job) || !['UPLOADING','QUEUED'].includes(job.jobState) || !Number.isSafeInteger(job.retryRevision)) {
+            flow.stage='pickImport';flow.jobId=null
+            return reply('「'+job.filename+'」'+importState(job)+'。仅可取消正在上传或排队的文件导入任务，未执行取消。')
+        }
+        flow.jobId=jobId;flow.expectedImport=importSnapshot(job);flow.stage='confirm'
+        const preview=reply('将取消「'+flow.project.annotationName+'」中「'+job.filename+'」的导入。已入库的样本会保留，本次暂存文件可能被清理。回复“确认执行”继续，或回复“取消”退出办理。')
+        preview.data.pendingImportCancellation=true
+        return preview
+    }
     if (!jobId) {
         const jobs = await api.listDatasetImports(projectId)
         check()
         flow.stage = 'pickImport'
         const choices = jobs.filter(job => String(job.datasetId) === projectId && idOf(job) && retryable(job))
-            .map(job => '#' + idOf(job) + ' · ' + job.filename + ' · ' + job.jobState)
-        return reply([projectLabel(flow.project) + '请回复要重试的原导入任务编号。',
-            choices.length ? choices.slice(0,20).join('\n') : '近期没有失败或部分成功的工单。'].join('\n'))
+            .slice(0,20)
+        return importMenu(reply([projectLabel(flow.project) + '请选择要重试的文件。',
+            choices.length ? choices.map(job=>'#'+idOf(job)+' · '+job.filename+' · '+job.jobState).join('\n') : '近期没有失败或部分成功的工单。'].join('\n')),choices)
     }
     const job = await readImport(api, jobId, projectId)
     check()
@@ -147,6 +226,7 @@ async function sourcePage(flow, api, check, page) {
         flow.operation === 'public' ? '也可以回复“登记公开来源”，添加可直接下载的文件。' :
             '如需添加新来源，可回复“登记 S3 来源”，在表单中填写凭据。'].filter(Boolean).join('\n'))
 }
+const fixedPackageReference=/^vls-dataset:\/\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 function generationReceipt(id, response) {
     const report = response?.data
     if (String(report?.datasetId) !== id) throw Error('未取得此数据集的生成报告，请重新查询。')
@@ -155,13 +235,19 @@ function generationReceipt(id, response) {
             [e.name, e.imageId ? '#' + e.imageId : '', e.message || e.reason].filter(Boolean).join(' ')).filter(Boolean)
         return '训练包检查未通过。' + [report.message, ...reasons].filter(Boolean).join('\n')
     }
-    if (report.status === 'READY' && /^vls-dataset:\/\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(report.reference)) {
+    if (report.status === 'READY' && fixedPackageReference.test(report.reference)) {
         const count = Number.isInteger(report.checkedImages) && report.checkedImages >= 0 ? '已检查图片 ' + report.checkedImages + ' 张。' : ''
         return '训练包已就绪。' + count + '固定引用 ' + report.reference
     }
     return '训练包状态为 ' + (report.status || '未知') + '，尚未取得就绪制品引用。'
 }
 
+export function isBoundImportResponse(previous,question) {
+    if (previous?.nativeFlow!=='dataset' || !previous.nativeContinuation) return false
+    return (previous.pendingImportCancellation===true && (confirm.test(question) || cancel.test(question))) ||
+        (/^#[1-9]\d{0,18}$/.test(question) && previous.replyChoices?.some(choice=>choice.value===question))
+}
+export const requestsImportHistory = text => intent(text)?.operation === 'imports'
 export const startsDatasetFlow = text => Boolean(intent(text))
 
 export function createAssistantDatasetFlows(loadApi) {
@@ -170,7 +256,9 @@ export function createAssistantDatasetFlows(loadApi) {
         const text = body.question.trim()
         if (!canAccess || body.resume === false || active && (active.conversation !== body.conversationId || active.expires < Date.now())) active = null
         const continuingCheck = active?.stage === 'checked' && useCheck.test(text)
-        const start = continuingCheck ? null : intent(text)
+        const comparing=active?.stage==='published' && previousVersion.test(text)
+        if(active?.stage==='published' && !comparing) active=null
+        const start = continuingCheck || comparing ? null : intent(text)
         if (!canAccess || (!start && !active)) return null
         if (cancel.test(text)) { active = null; return reply('已取消本次办理。') }
         if (start) active = { ...start, conversation: body.conversationId, stage: 'project', expires: Date.now() + 300000 }
@@ -180,11 +268,36 @@ export function createAssistantDatasetFlows(loadApi) {
         }
         if (!start && flow.stage === 'confirm' && !confirm.test(text)) { active = null; return null }
         if (flow.stage === 'project' && start && !flow.target && !flow.jobId) {
-            if (flow.operation === 'retryImport') return reply('请回复数据集完整名称、项目 #ID，或“任务 #原导入工单编号”。')
+            if (['retryImport','cancelImport'].includes(flow.operation)) return reply('请回复数据集完整名称、项目 #ID，或“任务 #原导入工单编号”。')
             return reply('请告诉我数据集完整名称、项目编号或 #ID。也可以回复“列出数据集”选择。')
         }
         const api = await loadApi()
         check()
+        function packageReceipt(result) {
+            const projectId=idOf(flow.project), report=result?.data
+            const response=reply(projectLabel(flow.project)+'\n'+generationReceipt(projectId,result))
+            if(current() && report.status==='READY' && fixedPackageReference.test(report.reference) && idOf({id:report.versionId})) {
+                active={conversation:body.conversationId,expires:Date.now()+300000,operation:'versionDiff',stage:'published',
+                    project:flow.project,versionId:String(report.versionId)}
+                response.data.packageVersion=true
+                response.data.answer+='\n可问“这版和上一版差了什么”。'
+            }
+            return response
+        }
+        if(comparing) {
+            const rows=await api.listDataVersions(idOf(flow.project))
+            check()
+            const own=rows.filter(r=>idOf(r) && (!r.annotationId || String(r.annotationId)===idOf(flow.project)))
+            const selected=own.find(r=>idOf(r)===flow.versionId),n=Number(selected?.versionNumber)
+            if(!Number.isSafeInteger(n) || n<1) {active=null;return reply('无法核对原训练包的版本，请重新查看版本列表。')}
+            if(n===1) {active=null;return reply('这是该数据集的第一个版本，没有上一版可以对比。')}
+            const before=own.filter(r=>Number(r.versionNumber)===n-1)
+            if(before.length!==1) {active=null;return reply('未能唯一定位上一版，请从版本列表中指定两个版本。')}
+            flow.diffVersions=own
+            flow.refs=['#'+idOf(before[0]),'#'+flow.versionId]
+            flow.stage='compare'
+            return handleVersionDiff(flow,text,api,check,idOf)
+        }
         async function runReadiness(request, mayPublish) {
             const projectId = idOf(flow.project)
             const label = projectLabel(flow.project)
@@ -192,6 +305,10 @@ export function createAssistantDatasetFlows(loadApi) {
             try { result = await request() }
             catch (error) {
                 check()
+                if (!mayPublish && !flow.pendingJob && error.response?.status===404) {
+                    active=null
+                    return reply(label+' 的训练检查接口或项目当前不可用，未能核对可训练图片数量。本次未生成训练包。')
+                }
                 if (error.datasetJobId || /network|timeout|fetch|connection|网络|超时/i.test(error.message || '')) {
                     const jobId = error.datasetJobId || flow.pendingJob
                     if (jobId) {
@@ -213,12 +330,17 @@ export function createAssistantDatasetFlows(loadApi) {
             const report = result?.data
             if (report?.status !== 'CHECKED') {
                 active = null
-                return reply(label + '\n' + generationReceipt(projectId, result))
+                return packageReceipt(result)
             }
             if (String(report.datasetId) !== projectId || !report.jobId || !Number.isInteger(report.checkedImages) ||
                 report.checkedImages < 2 || !Array.isArray(report.corrections) || typeof report.repartitioned !== 'boolean') {
                 active = null
                 throw Error('当前训练检查回执不完整，请重新检查。')
+            }
+            if (flow.minimumImages && report.checkedImages < flow.minimumImages) {
+                active=null
+                return reply(label+' 有 '+report.checkedImages+' 张可训练图片，少于要求的 '+flow.minimumImages+
+                    ' 张，还差 '+(flow.minimumImages-report.checkedImages)+' 张。本次未生成训练包。')
             }
             if (flow.extraConditions) {
                 active = null
@@ -231,17 +353,18 @@ export function createAssistantDatasetFlows(loadApi) {
             const changes = [report.repartitioned ? '需要备份并重新划分训练集和验证集' : '',
                 report.corrections.length ? '导出时需要裁剪 ' + report.corrections.length + ' 处越界框，原标注保留' : ''].filter(Boolean)
             const answer = reply(label + ' 已检查当前工作集的 ' + report.checkedImages + ' 张可训练图片。' +
+                (flow.minimumImages?'已达到至少 '+flow.minimumImages+' 张的要求。':'') +
                 (changes.length ? changes.join('；') + '。回复“确认调整并生成”制作训练包。' :
                     '当前划分和标注通过训练包检查。回复“按这次检查生成”制作训练包。'))
             answer.data.readinessPreview = true
             return answer
         }
         if (flow.stage === 'project') {
-            if (flow.operation === 'retryImport' && !flow.jobId && !flow.target) {
+            if (['retryImport','cancelImport'].includes(flow.operation) && !flow.jobId && !flow.target) {
                 flow.jobId = /^(?:原?(?:导入)?(?:工单|任务))\s*#?([1-9]\d{0,18})$/.exec(text)?.[1]
                 flow.target = /^(?:项目|数据集)\s*(#[1-9]\d{0,18})$/.exec(text)?.[1]
             }
-            if (flow.operation === 'retryImport' && !flow.target && flow.jobId) {
+            if (['retryImport','cancelImport'].includes(flow.operation) && !flow.target && flow.jobId) {
                 const job = await readImport(api, flow.jobId)
                 check()
                 flow.target = '#' + job.datasetId
@@ -268,7 +391,7 @@ export function createAssistantDatasetFlows(loadApi) {
             if (flow.operation === 'readiness') {
                 return runReadiness(() => api.checkTrainingReadiness(idOf(flow.project), flow.generateIfReady, () => !current()), flow.generateIfReady)
             }
-            if (flow.operation === 'retryImport') return previewImport(flow, api, check, '')
+            if (['retryImport','cancelImport'].includes(flow.operation)) return previewImport(flow, api, check, '')
             if (flow.operation === 'versionDiff') return handleVersionDiff(flow,text,api,check,idOf)
             if (flow.operation === 'quality') return handleQualityTurn(flow, text, api, check, idOf)
             if (flow.operation === 'annotate') {
@@ -277,7 +400,7 @@ export function createAssistantDatasetFlows(loadApi) {
                 flow.samples = page.records.filter(idOf)
                 if (!flow.samples.length) { active = null; return reply(label + '还没有可标注的图片。') }
                 flow.stage = 'sample'
-                return reply('要标注哪张图片？请回复准确文件名或 #图片编号。\n' + flow.samples.map(r => r.imageName + ' #' + idOf(r)).join('\n'))
+                return withReplyChoices(reply('要标注哪张图片？请回复准确文件名或 #图片编号。\n' + flow.samples.map(r => r.imageName + ' #' + idOf(r)).join('\n')),'请选择要标注的图片。',flow.samples.map(r=>({label:r.imageName,value:'#'+idOf(r)})))
             }
             if (flow.operation === 'addLabel') {
                 flow.stage = 'labelName'
@@ -491,6 +614,20 @@ export function createAssistantDatasetFlows(loadApi) {
         active = null // Consume consent before any write, including a write with a lost response.
         const label = projectLabel(authoritative)
         switch (flow.operation) {
+        case 'cancelImport': {
+            const job=await readImport(api,flow.jobId,id)
+            if (!current()) throw Error('当前对话或账号已变化。')
+            if (JSON.stringify(importSnapshot(job))!==JSON.stringify(flow.expectedImport))
+                return reply('导入任务已变化，本次未取消。请重新选择。')
+            let accepted=true
+            try { await api.cancelConfirmedDatasetImport(flow.jobId,job.jobState,job.retryRevision) } catch { accepted=false }
+            if (!current()) throw Error('当前对话或账号已变化。')
+            let saved
+            try {saved=await readImport(api,flow.jobId,id)} catch { /* permission or receipt unavailable */ }
+            if (!current()) throw Error('当前对话或账号已变化。')
+            if (saved?.filename===job.filename && saved.jobState==='CANCELLED') return reply('已核实「'+job.filename+'」的导入已取消，已入库的样本会保留。')
+            return reply((accepted?'取消请求已返回。':'取消请求未取得成功回执。')+'尚未核实任务已取消，请查询导入记录。')
+        }
         case 'retryImport': {
             const job = await readImport(api, flow.jobId, id)
             if (!current()) throw Error('当前对话或账号已变化。')
@@ -565,10 +702,10 @@ export function createAssistantDatasetFlows(loadApi) {
                 attachment: { id, name: authoritative.annotationName, format: flow.format } } }
         case 'imports': {
             const rows = await api.listDatasetImports(id)
-            return reply(label + (rows.length ? '的近期导入记录\n' + rows.slice(0, 20).map(job =>
-                job.filename + ' · ' + job.jobState + ' · 任务 ' + job.id + ' · 成功 ' + (job.importedFiles ?? 0) +
-                '，跳过 ' + (job.skippedFiles ?? 0) + '，失败 ' + (job.failedFiles ?? 0) +
-                (job.errorMessage ? '。原因：' + job.errorMessage.replace(/https?:\/\/[^\s]+/gi,'[下载地址]').slice(0,220) : '')).join('\n') : '还没有导入记录。'))
+            if (!current() || !Array.isArray(rows) || rows.some(job => String(job?.datasetId) !== id))
+                throw Error('未能核对本项目的导入记录，请重新查询。')
+            return reply('「' + authoritative.annotationName + '」' + (rows.length ? '的近期导入记录\n' +
+                rows.slice(0,20).map(historyRow).join('\n') : '还没有导入记录。'))
         }
         case 'split': {
             const result = await api.splitDataSamples(id, { mode: 'random', trainPercent: flow.trainPercent,
@@ -584,13 +721,15 @@ export function createAssistantDatasetFlows(loadApi) {
         }
         case 'versions': {
             const rows = await api.listDataVersions(id)
-            return reply(label + (rows.length ? '的版本共 ' + rows.length + ' 个。\n' + listVersions(rows) : '尚无保存版本。'))
+            const result=reply(label + (rows.length ? '的版本共 ' + rows.length + ' 个。\n' + listVersions(rows) : '尚无保存版本。'))
+            result.data.versionRefs=rows.slice(0,20).filter(v=>String(v.annotationId)===id && idOf(v)).map(v=>({dataset:id,version:idOf(v),number:v.versionNumber}))
+            return result
         }
         case 'report':
         case 'generate': {
             const run = flow.operation === 'generate' ? api.generateTrainingDataset : api.viewTrainingDatasetReport
             const result = await run(id, () => !current())
-            return reply(label + '\n' + generationReceipt(id, result))
+            return packageReceipt(result)
         }
         case 'restore':
         case 'snapshot': {

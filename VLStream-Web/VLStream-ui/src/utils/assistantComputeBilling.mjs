@@ -25,6 +25,8 @@ const types = [
 
 function parseIntent(text) {
     if (/^(?:别|不要|取消|确认|同意)|(?:不要|禁止|无需|别帮我)|(?:怎么|如何|为什么)/.test(text)) return null
+    const jobLookup = /^(?:查询|核对|查找)执行轮次\s*#([A-Za-z0-9][A-Za-z0-9._-]{0,127})\s*的归档恢复订单[。？?]?$/u.exec(text)
+    if (jobLookup) return {type:'archiveLookup',target:jobLookup[1],original:text}
     const command = text.replace(quoted, ' ')
     const type = types.find(([, pattern]) => pattern.test(command))?.[0]
     // A bare "关机" could target a private node or camera instead of a paid compute order.
@@ -144,6 +146,21 @@ export function createAssistantComputeBilling(loadApi, wait = ms => new Promise(
             }
             if (flow.stage === 'select') {
                 const target = start ? flow.target : text.replace(/^#/, '').replace(/^[「“"]|[」”"]$/g, '')
+                if (flow.type === 'archiveLookup') {
+                    const rows = (await api.listComputePaidRuns()).data
+                    live()
+                    state.pending = null
+                    if (!Array.isArray(rows)) return reply('未取得当前付款人的订单目录。')
+                    const sources = [...new Set(rows.filter(row => row.archiveRecoveryAvailable === true &&
+                        Array.isArray(row.recoverableJobIds) && row.recoverableJobIds.includes(target))
+                        .map(row => row.archiveRecoverySourceRunId || row.runId).filter(value => typeof value === 'string' && runIdPattern.test(value)))]
+                    if (sources.length !== 1) return reply('未能为执行轮次 #' + target + ' 核实唯一可恢复的个人原订单。未发起报价。')
+                    const original = await detail(sources[0])
+                    if (!original.archiveRecoveryAvailable || !Array.isArray(original.recoverableJobIds) || !original.recoverableJobIds.includes(target))
+                        return reply('原订单可恢复的执行轮次已变化，请重新查询。未发起报价。')
+                    return reply('执行轮次 #' + target + ' 的原订单为 ' + original.runId +
+                        '。回复“付费恢复归档「' + original.runId + '」”可核对恢复报价。尚未询价、冻结或开机。')
+                }
                 if (flow.type === 'account') {
                     const cap = (await api.getComputeBillingCapabilities()).data
                     live()

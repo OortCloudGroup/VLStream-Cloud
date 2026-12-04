@@ -11,7 +11,7 @@
       <el-select v-model="importForm.algorithmId" filterable remote :teleported="teleportOptions" :remote-method="searchImportAlgorithms"
                  :loading="importAlgorithmsLoading" :disabled="lockedAlgorithm || !importForm.annotationType"
                  :placeholder="$tp('先选择模型类型，再搜索算法')" style="width: 100%">
-        <el-option v-for="item in importAlgorithmOptions" :key="item.id" :label="`${item.name} (#${item.id})`" :value="String(item.id)" />
+        <el-option v-for="item in importAlgorithmOptions" :key="item.id" :label="algorithmLabel(item)" :value="String(item.id)" />
       </el-select>
     </el-form-item>
     <el-form-item :label="$tp('模型名称')" required>
@@ -71,6 +71,15 @@ const importing = ref(false)
 const importProgress = ref(0)
 const importAlgorithmsLoading = ref(false)
 const importAlgorithmOptions = ref([])
+function algorithmLabel(item) {
+    const name = item.name || '未命名算法'
+    const peers = importAlgorithmOptions.value.filter(option => (option.name || '未命名算法') === name && String(option.id) !== String(item.id))
+    if (!peers.length) return name
+    const id = String(item.id)
+    let length = 4
+    while (length < id.length && peers.some(other => String(other.id).endsWith(id.slice(-length)))) length++
+    return name + '（尾号 ' + id.slice(-length) + '）'
+}
 const importFileInputKey = ref(0)
 const receipt = ref(null)
 const notice = ref('')

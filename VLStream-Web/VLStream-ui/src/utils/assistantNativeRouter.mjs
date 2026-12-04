@@ -16,7 +16,9 @@ export function createNativeRouter(domains) {
         const owner = previous?.conversation === body.conversationId && lastResult?.nativeContinuation === previous?.handle
             ? previous?.domain : null
         previous = null
-        const requested = domains.filter(d => d.starts(body.question))
+        if (body.boxMove && owner?.id !== 'predictions')
+            return {data:{tools:[],answer:'请重新打开要调整的候选原图。'}}
+        const requested = body.boxMove ? [] : domains.filter(d => d.starts(body.question))
         if (requested.length > 1) return {data:{tools:[],answer:'这条指令同时匹配多个业务，请先描述其中一项。'}}
         // An explicit new command can start another domain or return to the backend.
         const newIntent = startsNewAssistantRequest(body.question)
@@ -27,9 +29,9 @@ export function createNativeRouter(domains) {
         const resume = domain === owner && (!requested.length || Boolean(domain.continues?.(body.question, lastResult)))
         const result = await domain.run({...body, resume}, {...context,current:live})
         if (!result || !live()) return null
-        if (requested.length && !body.clarificationId && context.rememberQuestion && mayRememberNativeQuestion(body.question)) {
+        if (requested.length && !body.clarificationId && context.rememberQuestion && mayRememberNativeQuestion(body.originalQuestion || body.question)) {
             try {
-                await context.rememberQuestion(body.conversationId, body.question, body.requestId, context.signal)
+                await context.rememberQuestion(body.conversationId, body.originalQuestion || body.question, body.requestId, context.signal)
             } catch { /* The native operation already has a business receipt. */ }
             if (!live()) return null
         }

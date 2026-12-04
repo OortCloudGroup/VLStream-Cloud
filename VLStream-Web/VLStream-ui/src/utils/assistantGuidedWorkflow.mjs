@@ -89,7 +89,11 @@ export async function startSuggestedWorkflow(response, body, {available, current
     // Only the native parser can establish which conditions in the original request authorize
     // freezing a package. A model's shorter label cannot carry those conditions across turns.
     const initial = entry === '检查通过后生成训练包' ? '检查数据集能否训练' : entry
-    const result = await start({question:initial, conversationId:body.conversationId, requestId:body.requestId}, active)
+    // This hint only selects the visible file picker. Never take it from model output.
+    const userWords = body.question.replace(/[「“"][^」”"]*[」”"]/g,' ')
+    const pickerMode = entry !== modelImportEntry ? undefined : /\bzip\b|压缩包/i.test(userWords) ? 'zip' :
+        /类别文件|类别配置|标签文件|\bya?ml\b/i.test(userWords) ? 'files' : undefined
+    const result = await start({question:initial, conversationId:body.conversationId, requestId:body.requestId}, active, pickerMode)
     if (!active()) return changedScope()
     if (!result?.data?.nativeFlow) return choices
     if (response.data.workflowMemoryHandled !== true && remember && mayRememberNativeQuestion(body.question)) {

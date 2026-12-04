@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createFrameExtraction,startsFrameExtraction} from '../src/utils/assistantFrameExtraction.mjs'
+import {createFrameExtraction,startsFrameExtraction,continuesFrameExtraction} from '../src/utils/assistantFrameExtraction.mjs'
 
 const project = {id:'2123456789012345678',annotationName:'切图试验'}
 const video = {id:'2123456789012345679',imageName:'片段.mp4',mediaType:'video'}
@@ -24,7 +24,7 @@ test('a fully specified extraction binds project, video and seconds and submits 
     const {send,writes}=fixture()
     assert.match((await send(request)).data.answer,/最多 3 张/)
     assert.equal(writes.length,0)
-    assert.match((await send('确认执行')).data.answer,/QUEUED/)
+    assert.match((await send('确认执行')).data.answer,/排队中/)
     await send('确认执行')
     assert.deepEqual(writes,[{datasetId:project.id,videoId:video.id,startSeconds:0,endSeconds:3,intervalSeconds:1,maxFrames:3}])
 })
@@ -82,10 +82,54 @@ test('looks up scoped history after a lost response and does not submit again',a
     assert.doesNotMatch(list,/其他项目/)
     await send('查看视频切图记录')
     assert.match((await send('#'+project.id)).data.answer,new RegExp(job.id))
-    assert.match((await send('#'+job.id)).data.answer,/QUEUED/)
+    assert.match((await send('#'+job.id)).data.answer,/排队中/)
     assert.equal(submissions,1)
 })
 test('negative and informational prompts cannot start a frame extraction',()=>{
     for(const q of ['如何对视频切图？','不要对视频抽帧','创建数据集「视频切图」','抽帧然后删除原视频'])
         assert.equal(startsFrameExtraction(q),false)
+})
+
+test('spoken progress follows the submitted job, and a new conversation must choose its own record',async()=>{
+    const {createNativeRouter}=await import('../src/utils/assistantNativeRouter.mjs')
+    let writes=0,last,reads=[],listed=0
+    const other={...job,id:'98765',filename:'另一段.mp4'}
+    const dispatch=createNativeRouter([{id:'frames',starts:startsFrameExtraction,continues:continuesFrameExtraction,
+        run:createFrameExtraction(async()=>({
+            listDataProjects:async()=>({total:1,records:[project]}),getDataProject:async()=>project,
+            listDataSamples:async()=>({total:1,records:[video]}),getDataSample:async()=>video,
+            extractVideoFrames:async()=>{writes++;return job},
+            getDatasetUpload:async id=>{reads.push(id);return {job:id===job.id?job:other}},
+            listDatasetImports:async()=>++listed===1?[other,job]:[job,other]
+        }))}])
+    const ask=async(question,conversationId='A')=>{
+        last=(await dispatch({question,conversationId},last,{allowed:()=>true,current:()=>true})).data
+        return last.answer
+    }
+    await ask(request);await ask('确认执行')
+    assert.match(await ask('上次切图完成了吗？'),/片段.mp4.*排队中/)
+    assert.deepEqual(reads,[job.id,job.id]);assert.equal(writes,1)
+    assert.match(await ask('上次切图完成了吗？','B'),/数据集准确名称/)
+    assert.match(await ask(project.annotationName,'B'),/1. 另一段.mp4/)
+    assert.match(await ask('第三个','B'),/本页|当前列表/)
+    assert.match(await ask('第一个','B'),/另一段.mp4.*排队中/)
+    assert.match(await ask('看看刚才的切图结果','B'),/另一段.mp4/)
+    assert.equal(listed,1);assert.equal(writes,1)
+})
+
+test('spoken dataset and video choices stay bound to the displayed records and require confirmation',async()=>{
+    const selected=[]
+    const {send,writes}=fixture({getDataProject:async id=>{selected.push(id);return project},
+        getDataSample:async(p,id)=>{selected.push(id);return video}})
+    assert.match((await send('视频切图')).data.answer,/1\. 切图试验/)
+    assert.match((await send('第二个')).data.answer,/1\. 切图试验/)
+    assert.equal(selected.length,0)
+    assert.match((await send('第一个')).data.answer,/1\. 片段.mp4/)
+    assert.match((await send('选择第一项')).data.answer,/切图范围/)
+    assert.deepEqual(selected,[project.id,video.id])
+    assert.match((await send('默认参数')).data.answer,/确认执行/)
+    assert.equal(writes.length,0)
+    const renamed=fixture({getDataProject:async()=>({...project,annotationName:'新的项目名'})})
+    await renamed.send('视频切图')
+    await assert.rejects(renamed.send('第一个'),/名称已变化/)
 })

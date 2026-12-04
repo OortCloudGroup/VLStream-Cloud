@@ -9,12 +9,16 @@ export function assistantErrorMessage(error, fallback = '业务查询失败') {
     if (/SQLException|JDBC Connection|MyBatis|org\.springframework\.|### (?:SQL|Error querying database)|Communications link failure/i.test(message)) {
         return '业务数据库暂时不可用。请稍后查询原记录，核对这次操作的结果。'
     }
+    if (/Handler dispatch failed|nested exception is|java\.lang\.(?:NoSuchMethodError|LinkageError|NoClassDefFoundError)|com\.ruoyi\./i.test(message))
+        return '业务服务暂时无法返回结果。请先查询原记录，避免重复提交操作。'
     return redactCacheError(message)
 }
 
 // Tool responses use a blank line between queries and a single newline per list item.
 // Only translate report headings. Names and event details are business data.
 export function assistantAnswerParagraphs(result, translate = text => text) {
+    // The confirmation card already shows the complete impact and target ID.
+    if (result.preview?.id && result.preview.summary?.trim() === result.answer.trim()) return []
     return result.answer.split(/\r?\n\s*\r?\n/).map(paragraph => {
         const lines = paragraph.trimEnd().split(/\r?\n/)
         if (result.sources?.length && lines.length > 1 && /^(?:来源|sources?)\s*[:：]/i.test(lines.at(-1))) {
@@ -135,7 +139,7 @@ export function createAssistantConversation({ auth, query, loadMemory, eraseMemo
             }
             turns.value[turns.value.length - 1].result = response.data
             for (const tool of response.data.tools || []) {
-                if (!['device_list', 'dataset_list', 'category_list', 'event_list', 'work_order_claimable_list'].includes(tool)) continue
+                if (!['device_list', 'dataset_list', 'category_list', 'event_list', 'review_task_list', 'work_order_claimable_list'].includes(tool)) continue
                 if (response.data.listSnapshotId === requestId) referenceSnapshots[tool] = requestId
                 else delete referenceSnapshots[tool]
             }
@@ -143,7 +147,9 @@ export function createAssistantConversation({ auth, query, loadMemory, eraseMemo
             if (active !== controller || syncIdentity()) return
             const status = error?.response?.status
             turns.value[turns.value.length - 1].retryable = !status || status >= 500
-            turns.value[turns.value.length - 1].error = assistantErrorMessage(error)
+            const lastTurn = turns.value[turns.value.length - 1]
+            lastTurn.error = assistantErrorMessage(error)
+            if (error?.response?.headers?.['x-vls-assistant-recovery'] === 'model-settings') lastTurn.modelUnavailable = true
         } finally {
             if (active === controller) {
                 active = null

@@ -32,11 +32,22 @@ function intent(raw) {
     const text = clean(raw)
     const command = unquoted(text)
         .replace(/(?:关闭|取消|不要|无需|不|开启|启用|打开)自动(?:发布|保存)(?:模型)?/g, '')
+    if (/^(?:请问)?(?:当前|现在)?(?:训练目录[里中])?(?:有)?哪些训练任务(?:已经|已)?(?:有|生成了?|登记了?)?(?:可(?:以)?下载的?)?\s*OM\s*(?:文件|产物|模型)?(?:可以下载|可下载)?$/iu.test(command)) return 'omCatalog'
+    if (/^(?:请问)?(?:刚才|这个|本次|这次|原)?(?:的)?(?:训练任务|任务)?\s*(?:#\d+)?\s*(?:的)?\s*OM\s*(?:模型)?(?:转换)?(?:到哪一步了|好了吗|转好了吗|完成了吗|失败了吗|有人接单了吗|可以下载了吗)$/iu.test(command)) return 'conversionStatus'
+    if (/^(?:请问)?(?:这个|刚才的|原)?训练任务(?:\s*#\d{1,19}\s*)?[，,的\s]*(?:模型|产物)?(?:归档|回存)(?:失败|暂停|卡住|没完成)(?:了)?[，,\s]*(?:怎么办|怎么恢复|如何恢复)$/u.test(command)) return 'status'
+    const checkOnly = command.replace(/[，,、。\s]*(?:不要|不用|别|无需|禁止|不需要)\s*下载[。！!\s]*$/u,'')
+    if (checkOnly !== command && /^(?:请)?(?:只|仅)?(?:校验|验证|验一下)/u.test(checkOnly)
+        && !/不要|禁止|无需|怎么|如何|为什么|是否|如果|能否|吗|[?？]|下发|部署|重训|启动|删除|下载/u.test(checkOnly)
+        && trainingFileIntent(checkOnly)) return 'files'
+    if (/^(?:不要|不用|别|无需|禁止|不需要)\s*下载[，,、。\s]+(?:只|仅)(?:验证|校验)/.test(command) && trainingFileIntent(command)) return 'files'
     if (/^(?:别|不要|确认|同意)|(?:不要|禁止|无需|怎么|如何|为什么)/.test(command)) return null
     if (startsAnnotationFlow(command)) return null
     if (trainingFileIntent(command)) return 'files'
     return actions.find(([, pattern]) => pattern.test(command))?.[0]
 }
+// Both intents are complete, read-only questions with a dedicated business receipt.
+export const isConversionLookup = question => ['conversionStatus','omCatalog'].includes(intent(question))
+export const isTrainingFileCheck = question => intent(question) === 'files' && /^(?:请)?(?:仅|只)?(?:校验|验证|验一下)/u.test(question.trim())
 export const startsTrainingFlow = question => Boolean(intent(question))
 
 function explicit(text, key) {
@@ -127,13 +138,27 @@ function runConfig(task) {
     return config
 }
 
-function describeTask(task, status, publication) {
-    return ['训练任务「' + task.taskName + '」#' + task.id + '，状态 ' + (status.status || code(task.trainStatus) || '未知') +
-        (Number.isFinite(status.percentage) ? '，进度 ' + status.percentage + '%' : '') + '。',
+function describeTask(task, status, publication, conversionOnly = false) {
+    const states={completed:'已完成',failed:'失败',not_required:'无需转换',disabled:'未启用',pending:'待处理',running:'运行中',training:'训练中',published:'已发布',cancelled:'已取消',stop:'已停止'}
+    const display=value=>states[code(value)] || value?.code || value || '未知'
+    const phase = status.executionId && status.executionId===runConfig(task).cloudJobId ? status.omConversionPhase : null
+    const om = {QUEUED:'任务已入队，正在准备转换输入',WAITING_WORKER:'已提交，正在等待转换容器接单，尚无启动回执',
+        WORKER_STARTED:'转换容器已开始处理，尚无完成回执',ARCHIVING:'已生成转换结果，正在校验并回存',
+        COMPLETED:task.omModelOutputPath?'转换已完成，产物路径已登记':'队列报告完成，尚未核实产物路径',
+        FAILED:'本轮转换失败'}[phase]
+    if (conversionOnly) {
+        const fallback = {converting:'已登记转换请求，尚未收到可核实的接单或启动回执',
+            completed:task.omModelOutputPath?'已完成，转换产物已登记':'记录显示已完成，尚未核实转换产物',
+            failed:'转换失败',not_required:'无需转换',pending:'待处理'}[code(task.omConversionStatus)]
+        return '「' + task.taskName + '」的 OM 转换进度：' + (om || fallback || '暂时查不到可核实的转换进度') + '。'
+    }
+    return ['训练任务「' + task.taskName + '」#' + task.id + '，状态 ' + display(status.status || task.trainStatus) +
+        (Number.isFinite(status.percentage) ? '，训练进度 ' + status.percentage + '%' : '') + '。',
         status.executionId ? '执行轮次 ' + status.executionId + ' · ' + (status.executionState || '状态待核实') + (status.cancelRequested ? '，已请求停止。' : '。') : '',
         'PT ' + (task.modelOutputPath && code(task.trainStatus) === 'completed' ? '已登记归档' : '尚未确认回存') +
-        '，ONNX ' + (task.onnxConversionStatus || '未知') + '，OM ' + (task.omConversionStatus || '未知') + '。',
-        '自动发布 ' + (publication.publication_state || '未知') + (id(publication.model_id) ? '，模型 #' + id(publication.model_id) : '') + '。',
+        '，ONNX ' + display(task.onnxConversionStatus) + '，OM ' + (om ||
+            (code(task.omConversionStatus)==='converting'?'转换请求已登记，当前执行步骤待核实':display(task.omConversionStatus))) + '。',
+        '自动发布 ' + display(publication.publication_state) + (id(publication.model_id) ? '，模型 #' + id(publication.model_id) : '') + '。',
         status.message ? '执行服务回执：' + status.message : '',
         task.errorMessage || task.omConversionError,
         task.modelOutputPath && code(task.trainStatus) === 'completed' ? '回复“验证刚才的训练权重和类别文件”可从当前 VLS 读取并核对摘要。' : ''].filter(Boolean).join('\n')
@@ -167,7 +192,7 @@ function checkDeploymentDevice(detail, businessId, rowId) {
 
 async function handleExistingTask({ api, flow, owner, text, guard, done, receipt, task, taskId, signal }) {
     if (flow.op === 'files') return readTrainingFiles({api, flow, text, guard, done, reply:response, task, taskId, signal})
-    if (['status','watch','watchConversion'].includes(flow.op)) return done(await receipt(taskId, flow.op, runConfig(task).cloudJobId || ''))
+    if (['status','conversionStatus','watch','watchConversion'].includes(flow.op)) return done(await receipt(taskId, flow.op, runConfig(task).cloudJobId || ''))
     if (flow.op === 'stop' || flow.op === 'convert') {
         const stopping = flow.op === 'stop'
         if (stopping && ['completed','failed','stop','stopped','cancelled'].includes(code(task.trainStatus))) return done('原任务已处于 ' + code(task.trainStatus) + '。')
@@ -182,6 +207,8 @@ async function handleExistingTask({ api, flow, owner, text, guard, done, receipt
                 return done('该训练类型以 PT 保存，可用于模型管理和指定模型标注。转换服务只接受目标检测训练。')
             if (config?.cloudJobId && /ONNX|RKNN/i.test(flow.original.replace(/[「“"][^」”"]+[」”"]/g,'')))
                 return done('本轮云训练支持 PT 保存及 Hi3519DV500 OM 转换。原服务没有单独请求 ONNX 或 RKNN 的入口。')
+            if (config?.cloudJobId && ['converting','completed'].includes(code(task.omConversionStatus)))
+                return done('本轮已经有 OM 转换记录，未重复提交。\n'+await receipt(taskId,'status',config.cloudJobId))
             conversion = config?.cloudJobId ? '提交已回存 PT 的 Hi3519DV500 OM 转换。' : '启动原服务的 ONNX、OM 和 RKNN 顺序转换。'
         }
         const expected = stopping ? '确认停止训练' : '确认转换'
@@ -349,20 +376,35 @@ export function createAssistantTrainingFlow(loadApi, wait = ms => new Promise(re
             return task
         }
         const receipt = async (taskId, query, expectedExecution) => {
+            let polls=0
             for (;;) {
                 const task = await fetchTask(taskId)
                 const progress = (await api.getTrainingStatus(taskId)).data || {}
                 guard()
                 if (query !== 'status' && ((runConfig(task).cloudJobId || '') !== expectedExecution ||
                     (progress.executionId && progress.executionId !== expectedExecution)))
-                    return '训练任务 #' + taskId + ' 已切换执行轮次，请重新查询原轮次记录。'
+                    return '训练任务「' + task.taskName + '」已切换执行轮次，请重新查询。'
+                if (query === 'conversionStatus') {
+                    if (progress.taskId != null && id(progress.taskId) !== taskId) throw Error('收到的进度不属于这个训练任务。')
+                    return describeTask(task, progress, {}, true)
+                }
                 const publication = (await api.getTrainingPublication(taskId)).data || {}
                 guard()
                 if (progress.taskId != null && id(progress.taskId) !== taskId) throw Error('进度回执的任务编号不匹配。')
                 const message = describeTask(task, progress, publication)
+                if (code(progress.executionState) === 'archive_pending') {
+                    const job = progress.executionId
+                    if (typeof job !== 'string' || !job || job !== runConfig(task).cloudJobId)
+                        return '未核实原训练执行轮次，请重新查询。'
+                    return message + '\n原轮次已暂停回存，等待原付款人确认恢复。无需重新训练。回复“查询执行轮次 #' +
+                        job + ' 的归档恢复订单”可核对关联订单。'
+                }
                 if (query === 'status' || ['failed','stop','stopped','cancelled'].includes(code(task.trainStatus))) return message
+                if (query === 'watchConversion' && progress.omConversionPhase==='WAITING_WORKER' && expectedExecution &&
+                    progress.executionId===expectedExecution) return message+'\n可稍后再查本轮转换进度，无需重新提交。'
                 if (code(task.trainStatus) === 'completed' && task.modelOutputPath && (query === 'watch' ||
                     ['completed','failed','not_required'].includes(code(task.omConversionStatus)))) return message
+                if (query==='watchConversion' && ++polls>=12) return message+'\n本次跟踪尚未取得转换终态，请稍后查询。'
                 await wait(5000)
                 guard()
             }
@@ -373,11 +415,22 @@ export function createAssistantTrainingFlow(loadApi, wait = ms => new Promise(re
         try {
             if (deviceFlow) return await handleDeployment({ api, flow, owner, text, signal:body.signal, guard, done, select, wait })
             if (flow.op === 'modelDetail') return await modelDetail(api, flow, select, guard, done)
+            if (flow.op === 'omCatalog') {
+                const rows = await pages(params => api.getTrainingPage(params), guard)
+                const available = rows.filter(row => typeof row.omModelOutputPath === 'string' && row.omModelOutputPath.trim())
+                const inProgress = rows.filter(row => !row.omModelOutputPath && code(row.omConversionStatus) === 'converting').length
+                if (!available.length) return done('当前可见的 ' + rows.length + ' 个训练任务都没有登记 OM 文件。' +
+                    (inProgress ? '其中 ' + inProgress + ' 个已登记转换请求。' : ''))
+                return done('当前可见的训练任务中，有 ' + available.length + ' 个已登记 OM 文件。\n' +
+                    available.slice(0, 20).map(row => '· ' + row.taskName).join('\n') +
+                    (available.length > 20 ? '\n此处列出前 20 个。' : '') +
+                    '\n可以说“下载训练任务「任务名」的 OM 文件”。下载时会核验实际文件。')
+            }
             const creating = ['create','train'].includes(flow.op)
             let task
             if (!creating) {
                 if (!flow.task) {
-                    const previous = /刚才|上次|原任务|这个|本次/.test(flow.original) ? owner.lastTask : null
+                    const previous = /刚才|上次|原任务|这个|本次|这次/.test(flow.original) ? owner.lastTask : null
                     const requested = explicit(flow.original, 'task') || target || previous
                     if (requested && /^\d+$/.test(requested)) {
                         task = await fetchTask(requested)
@@ -466,12 +519,12 @@ export function createAssistantTrainingFlow(loadApi, wait = ms => new Promise(re
                 flow.confirm = true
                 flow.snapshot = snapshot
                 return response('即将' + (rerun || task?.modelOutputPath ? '重新训练并更新原任务产物' : '启动训练') + '「' + (task?.taskName || flow.name) +
-                    '」，数据集「' + dataset.annotationName + '」#' + dataset.id + '，算法「' + algorithm.name + '」#' + algorithm.id +
-                    '，算力「' + node.name + '」#' + node.id + '，' + (source === 'algorithm' ? '算法 PT 权重' : '系统基础权重') +
+                    '」，数据集「' + dataset.annotationName + '」，算法「' + algorithm.name +
+                    '」，算力「' + node.name + '」，' + (source === 'algorithm' ? '算法 PT 权重' : '系统基础权重') +
                     '，' + options.epochs + ' 轮，批大小 ' + options.batchSize + '，输入 ' + options.imgSize +
                     '，自动保存模型' + (JSON.parse(options.extraParams).autoPublish ? '开启' : '关闭') +
-                    '。' + (reference ? '使用已固定的训练包 ' + reference + '。' : '启动时冻结并校验本轮训练集和验证集。') +
-                    (rerun && previous.cloudJobId ? '原执行轮次 ' + previous.cloudJobId + '，确认后将创建新轮次。' : '') +
+                    '。' + (reference ? '使用已固定的训练包。' : '启动时冻结并校验本轮训练集和验证集。') +
+                    (rerun && previous.cloudJobId ? '确认后将创建新的执行轮次。' : '') +
                     (node.billingType === 'POINTS' ? '使用原付费订单中已开机的节点。' : '') + '回复“确认启动训练”执行。')
             }
             if (!['确认启动训练','确认执行','确认重训'].includes(text)) return response('请回复“确认启动训练”或“取消”。')
@@ -488,12 +541,11 @@ export function createAssistantTrainingFlow(loadApi, wait = ms => new Promise(re
             guard()
             if (proof && !api.isComputeAuthorizationCurrent(proof)) return done('任务 #' + taskId + ' 的算力授权已变化，请重新启动。')
             try {
-                const result = await api.startCloudTraining(taskId, { ...options, datasetId: flow.data.value, nodeId: flow.node.value, modelSource: source,
+                await api.startCloudTraining(taskId, { ...options, datasetId: flow.data.value, nodeId: flow.node.value, modelSource: source,
                     expectedExecutionId: previous.cloudJobId || '',
                     ...(reference ? { datasetArtifactRef: reference } : {}) }, proof?.platformToken)
-                return done('训练任务 #' + taskId + ' 已向算力 #' + node.id + ' 提交。' +
-                    (result?.data?.executionId ? '新执行轮次 ' + result.data.executionId + '。' : '') +
-                    '可回复“跟踪训练任务 #' + taskId + '”查看归档结果。')
+                const name = task?.taskName || flow.name
+                return done('训练任务「' + name + '」已向算力「' + node.name + '」提交。可回复“跟踪训练任务「' + name + '」”查看归档结果。')
             } catch (error) {
                 guard()
                 const detail = error?.data || error?.response?.data

@@ -49,7 +49,7 @@ for (const [question, reads, expected] of [
 }
 
 test('recognizes explicit model file actions, without treating negation, training or capability questions as downloads', () => {
-    for (const text of ['下载刚导入模型的 PT 和类别文件', '校验模型 #34 的类别文件', '仅校验模型 #34 的类别文件，不要下载']) {
+    for (const text of ['下载刚导入模型的 PT 和类别文件', '校验模型 #34 的类别文件', '仅校验模型 #34 的类别文件，不要下载', '校验模型「多租户外部分类PT验收1204」V1 的类别文件，不要下载']) {
         assert.equal(startsModelFiles(text), true, text)
     }
     for (const text of ['不要验证模型文件', '不要下载模型文件', '可以下载模型文件吗？', '能不能帮我下载模型文件', '验证训练产物，训练任务 #34 的 PT', '核对模型版本']) {
@@ -61,6 +61,7 @@ test('uses the verified imported ID, checks both actual byte streams and uses ID
     const f = fixture()
     const answer = await f.ask('下载刚导入模型的 PT 和类别文件', { requestId: 'r' })
     assert.match(answer, /版本 V1/)
+    assert.ok(!answer.includes(id))
     assert.ok(answer.includes(sha256))
     assert.match(answer, /计入下载次数/)
     assert.deepEqual(f.reads, [[id, 'pt'], [id, 'classes']])
@@ -76,6 +77,35 @@ test('checks without saving and chooses the explicit model over the previous imp
     assert.ok(answer.includes(sha256))
     assert.deepEqual(f.reads, [[id, 'classes']])
     assert.deepEqual(f.downloads, [])
+})
+
+test('name lookup checks every page, binds the selected version and reads real bytes only after selection',async()=>{
+    const name='夜巡', pages=[], other='2105232348458110979'
+    const f=fixture({getModelPage:async q=>{
+        pages.push(q.current);assert.equal(q.modelName,name)
+        return {data:{total:2,records:[{modelName:name,id:q.current===1?id:other,version:q.current}]}}
+    },getModelById:async key=>({data:{...stored,id:key,modelName:name,version:2}})})
+    const menu=await f.ask('校验模型「夜巡」的 OM 文件')
+    assert.match(menu,/夜巡 · V1/);assert.deepEqual(pages,[1,2]);assert.deepEqual(f.reads,[])
+    assert.match(await f.ask('选第二个',{resume:true}),/已核对 3 字节/)
+    assert.deepEqual(f.reads,[[other,'om']]);assert.deepEqual(f.downloads,[])
+})
+
+test('renamed objects and mismatching requested versions cannot trigger a named download',async()=>{
+    const f=fixture({getModelPage:async()=>({data:{total:1,records:[{id,modelName:'夜巡',version:1}]}})})
+    assert.match(await f.ask('下载模型「夜巡」版本 V2 的 PT'),/没有找到/)
+    assert.match(await f.ask('下载模型「夜巡」V2 的 PT'),/没有找到/)
+    assert.match(await f.ask('下载模型「夜巡」V1 和 V2 的 PT'),/指定一个有效/)
+    assert.match(await f.ask('下载模型「夜巡」的 PT'),/名称已经变化/)
+    assert.deepEqual(f.reads,[]);assert.deepEqual(f.downloads,[])
+})
+
+test('request replay includes the quoted model name',async()=>{
+    const f=fixture({getModelPage:async()=>({data:{total:1,records:[stored]}})})
+    const req={requestId:'same-request'}
+    assert.match(await f.ask('校验模型「'+stored.modelName+'」的 PT',req),/已核对/)
+    assert.match(await f.ask('校验模型「另一个模型」的 PT',req),/已经使用/)
+    assert.equal(f.reads.length,1)
 })
 
 test('clarifies object and format, never guesses after conflicting or unsafe IDs, and does not carry drafts to other users', async () => {
@@ -119,4 +149,33 @@ test('requires current permission and rechecks version, model storage and identi
     f.api.readModelArtifact = async () => { f.change(); return { blob: bytes, size: 3, sha256 } }
     await assert.rejects(f.ask('下载刚导入模型的 PT'), /identity/)
     assert.deepEqual(f.downloads, [])
+})
+
+test('version replies refer to the displayed version, even when the list is sorted newest first',async()=>{
+    const other='2105232348458110979', name='夜巡'
+    const f=fixture({getModelPage:async()=>({data:{total:2,records:[{id:other,modelName:name,version:2},{id,modelName:name,version:1}]}}),
+        getModelById:async key=>({data:{...stored,id:key,modelName:name,version:1}})})
+    await f.ask('校验模型「夜巡」的 PT 文件')
+    assert.match(await f.ask('选 V3',{resume:true}),/请选择列表中的版本/)
+    assert.deepEqual(f.reads,[])
+    assert.match(await f.ask('选 V1',{resume:true}),/已核对 3 字节/)
+    assert.deepEqual(f.reads,[[id,'pt']])
+})
+
+test('latest and earliest use numeric version within the offered records; a tied version still needs selection',async()=>{
+    const name='夜巡', other='2105232348458110979', third='2105232348458110980'
+    const records=[{id,modelName:name,version:2},{id:other,modelName:name,version:10}]
+    const f=fixture({getModelPage:async()=>({data:{total:records.length,records}}),
+        getModelById:async key=>({data:{...stored,...records.find(r=>r.id===key)}})})
+    const start=()=>f.ask('校验模型「夜巡」的 PT 文件')
+    await start()
+    assert.match(await f.ask('不要用最新的',{resume:true}),/请选择/)
+    assert.deepEqual(f.reads,[])
+    assert.match(await f.ask('用最新的那个版本',{resume:true}),/版本 V10/)
+    await start()
+    assert.match(await f.ask('最早的一版',{resume:true}),/版本 V2/)
+    records.push({id:third,modelName:name,version:10})
+    await start()
+    assert.match(await f.ask('最新版',{resume:true}),/多条记录/)
+    assert.deepEqual(f.reads,[[other,'pt'],[id,'pt']])
 })

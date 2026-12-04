@@ -40,6 +40,22 @@ import static org.mockito.Mockito.*;
 
 @Tag("dev")
 class VlsAssistantDataToolsTest {
+    @Test void humanReviewScopeIsDistinctFromModelQueueAndDoesNotExposeOpaqueIds() {
+        com.ruoyi.vlstream.test.vlstream.pojo.entity.LlmReviewTask row = new com.ruoyi.vlstream.test.vlstream.pojo.entity.LlmReviewTask();
+        row.setTenantId("tenant"); row.setReviewStatus("MANUAL_REVIEW"); row.setId(123456789012345678L);
+        row.setCreateTime(new java.util.Date(0));
+        row.setEventPayloadJson("{\"deviceName\":\"东门摄像机\",\"sourceMessageId\":\"not-for-display\"}");
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ruoyi.vlstream.test.vlstream.pojo.entity.LlmReviewTask> page =
+            new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1,20,1);
+        page.setRecords(Collections.singletonList(row));
+        String text = AssistantOperationalDirectory.reviewListing(page,"tenant","MANUAL_REVIEW");
+        assertTrue(text.contains("需要人工复核") && text.contains("1970-01-01 08:00:00"));
+        assertTrue(text.contains("东门摄像机"));
+        assertFalse(text.contains(row.getId().toString()) || text.contains("not-for-display"));
+        assertThrows(ServiceException.class, () -> AssistantOperationalDirectory.reviewListing(page,"another","MANUAL_REVIEW"));
+        assertTrue(VlsAssistantQuery.instructions().contains("manual_review"));
+    }
+
     private final ObjectMapper json = new ObjectMapper();
     private final AuthorizedVideoCatalog wvp = mock(AuthorizedVideoCatalog.class);
     private final AssistantDeviceDirectory devices = new AssistantDeviceDirectory(wvp);
@@ -175,6 +191,27 @@ class VlsAssistantDataToolsTest {
             SaManager.setStpInterface(oldPermissions);
             memory.endRefreshThread();
         }
+    }
+
+    @Test void lookupUsesTheSavedDirectoryIdEvenIfSameNamedRowsHaveMoved() {
+        when(wvp.page(1)).thenReturn(page(1,1,0,row("other","OFFLINE").put("deviceName","同名")));
+        when(wvp.page(2)).thenReturn(page(1,1,0,row("original","ONLINE").put("deviceName","同名")));
+        assertEquals("刚才列表的第 1 台是“同名”，当前在线。",devices.statusForReference("original",1));
+        assertThrows(ServiceException.class,()->devices.statusForReference("no-longer-visible",1));
+    }
+
+    @Test void continuationChecksVisiblePrefixAndRetainsTheOriginalKeyword() {
+        ObjectNode first=page(3,0,0,row("A","ONLINE").put("deviceName","北门"));
+        first.withArray("rows").add(row("B","ONLINE").put("deviceName","南门"));
+        first.withArray("rows").add(row("C","ONLINE").put("deviceName","北厂"));
+        when(wvp.page(1)).thenReturn(first);
+        java.util.List<String> cursor=Arrays.asList("all","北","0","1",org.apache.commons.codec.digest.DigestUtils.sha256Hex("\nA"));
+        String next=devices.nextPage(cursor);
+        assertTrue(next.contains("从第 2 台开始"));
+        assertTrue(next.contains("北厂（在线）"));
+        assertFalse(next.contains("南门"));
+        ((ObjectNode)first.path("rows").get(0)).put("id","replaced");
+        assertThrows(ServiceException.class,()->devices.nextPage(cursor));
     }
 
     private ObjectNode page(int online, int offline, int unknown, ObjectNode row) {

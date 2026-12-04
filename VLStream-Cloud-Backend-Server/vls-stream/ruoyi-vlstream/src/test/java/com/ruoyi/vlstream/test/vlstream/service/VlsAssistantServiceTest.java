@@ -128,6 +128,17 @@ class VlsAssistantServiceTest {
     }
 
     @Test
+    void onboardingPurposeDoesNotAddEquipmentToCatalogRequest() {
+        plan(calls(query("platform_thing_models","all"),query("platform_parsers","all")));
+        when(tools.execute("platform_thing_models","all")).thenReturn("物模型目录");
+        when(tools.execute("platform_parsers","all")).thenReturn("解析器目录");
+        assertEquals(2,assistant.query(request("我准备接入一种新设备，帮我分别列出我在平台能力中心能看到的物模型和协议解析器。")).getTools().size());
+        assertTrue(assistant.query(request("分别列出设备、物模型和协议解析器")).getTools().isEmpty());
+        plan(calls(query("platform_parsers","all")));
+        assertTrue(assistant.query(request("我准备接入一种新设备，帮我分别列出物模型和协议解析器")).getTools().isEmpty());
+    }
+
+    @Test
     void preservesLiteralNamesAuthorizedScopeAndPositiveEventExistence() {
         plan(calls(query("device_list", "offline").put("keyword", "杭州")));
         when(tools.execute("device_list", "offline", "杭州")).thenReturn("杭州一号");
@@ -234,6 +245,30 @@ class VlsAssistantServiceTest {
         assertEquals(Integer.valueOf(403), denied.getCode());
         assertFalse(denied.getMessage().contains("private"));
         verifyNoInteractions(client, providers);
+    }
+
+    @Test void unsupportedDurationDoesNotReturnAnEventCountOrClaimBusinessEvidence() {
+        plan(calls(query("clarify_query","event_duration")));
+        VlsAssistantService.Answer result=assistant.query(request("今天告警的平均处理时长是多少"));
+        assertTrue(result.getAnswer().contains("办结时间"));
+        assertTrue(result.getSources().isEmpty());
+        assertTrue(result.getTools().isEmpty());
+        verifyNoInteractions(tools);
+        plan(calls(query("event_stats","today")));
+        assertTrue(assistant.query(request("今天告警的平均处理时长是多少")).getTools().isEmpty());
+        verifyNoInteractions(tools);
+    }
+
+    @Test void malformedQueryPlanCanRecoverBeforeReadingAnyData() {
+        plan(calls(query("work_order_count", "awaiting_signature")));
+        when(client.planBusinessQuery(eq(provider), contains("重新选择查询"), anyString(), anyString(), eq(true), eq(false)))
+            .thenReturn(calls(query("work_order_count", "claimable")));
+        when(tools.execute("work_order_count", "claimable")).thenReturn("我可签收的工单共 2 条。");
+        VlsAssistantService.Request input = request("我有多少条待签收工单？");
+        input.setModelPlannedQuery(true);
+        assertEquals("我可签收的工单共 2 条。", assistant.query(input).getAnswer());
+        verify(tools).execute("work_order_count","claimable");
+        verifyNoMoreInteractions(tools);
     }
 
     private void plan(String raw) {

@@ -41,7 +41,8 @@ public class VlsAssistantActionService {
     private final ObjectMapper json;
 
     enum Action {
-        category_create(true, false, true), category_rename(true, false, false), category_delete(true, true, false),
+        category_create(true, false, true), category_create_child(true, false, true),
+        category_rename(true, false, false), category_delete(true, true, false),
         dataset_create(false, false, true), dataset_rename(false, false, false), dataset_delete(false, true, false);
 
         final boolean category;
@@ -70,10 +71,16 @@ public class VlsAssistantActionService {
         private final String expiresAt;
     }
 
-    @Data @NoArgsConstructor @AllArgsConstructor
+    @Data @NoArgsConstructor
     public static class Result {
         private String message;
         private String resourceId;
+        private String workOrderRecordId;
+
+        public Result(String message, String resourceId) {
+            this.message = message;
+            this.resourceId = resourceId;
+        }
     }
 
     @Data @NoArgsConstructor @AllArgsConstructor
@@ -119,7 +126,8 @@ public class VlsAssistantActionService {
         if (type != null && action != Action.dataset_create) throw invalid();
         StpUtil.checkPermission(action.permission());
         boolean hasTarget = StringUtils.isNotBlank(target);
-        if (action.destructive || (action.create && hasTarget) || (!action.create && !hasTarget)
+        boolean needsTarget = !action.create || action == Action.category_create_child;
+        if (action.destructive || hasTarget != needsTarget
             || (action != Action.dataset_create && StringUtils.isNotBlank(code))) throw invalid();
         String newName = checkedName(name, action.category ? 50 : 100);
         String projectCode = StringUtils.trimToNull(code);
@@ -150,6 +158,11 @@ public class VlsAssistantActionService {
         if (action.category) {
             AlgorithmRepository row = new AlgorithmRepository();
             row.setId(selected == null ? null : selected.id);
+            if (action == Action.category_create_child) {
+                Target parent = resolve(action, target);
+                row.setParentId(parent.id);
+                detail = "，父分类为“" + parent.name + "”（ID " + parent.id + "）";
+            }
             row.setName(newName);
             id = catalogs.saveCategory(row, selected == null ? null : selected.name).getId();
         } else if (action.create) {

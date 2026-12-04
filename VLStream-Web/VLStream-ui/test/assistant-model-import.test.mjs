@@ -55,7 +55,7 @@ test('an unrelated question, changed conversation, receipt or missing menu canno
 
 test('questions about imports, refusals, dataset upload, training and outward publishing are separate intents', () => {
     for (const text of ['拒绝导入这份 PT','把 PT 上传到设备','暂时没想导入模型','导入模型的步骤是什么',
-        '查询上次导入的模型','删除已导入的模型','将模型上传到开发广场','把 ZIP 导入数据集','导入并下发 PT 模型',
+        '校验刚导入的模型的 PT 和类别 YAML 文件','查询上次导入的模型','删除已导入的模型','将模型上传到开发广场','把 ZIP 导入数据集','导入并下发 PT 模型',
         '怎么把类别 YAML 和模型导入系统？','我只想了解「导入已有模型」']) assert.equal(startsModelImport(text), false, text)
     for (const text of ['导入已有模型','上传本地 PT 和类别文件','把图像分类模型「设备」导入算法「摄像机」']) {
         assert.equal(startsModelImport(text), true, text)

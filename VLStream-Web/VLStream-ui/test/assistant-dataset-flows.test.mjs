@@ -1,10 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { continuesTrainingReadiness, createAssistantDatasetFlows, remoteImportProgress, startsDatasetFlow } from '../src/utils/assistantDatasetFlows.mjs'
+import { checkVersionPackage, selectListedImport, isBoundImportResponse, continuesTrainingReadiness, createAssistantDatasetFlows, remoteImportProgress, startsDatasetFlow } from '../src/utils/assistantDatasetFlows.mjs'
 import { createNativeRouter } from '../src/utils/assistantNativeRouter.mjs'
 
 const project = { id: '9007199254740999', annotationName: '夜巡', projectCode: 'NIGHT' }
 const reference = 'vls-dataset://12345678-abcd-1234-abcd-123456789abc'
+test('training package status belongs to the frozen version and original dataset',async()=>{
+    const refs=[{number:2,dataset:'42',version:'700'}]
+    const check=async(rows,version=null)=> (await checkVersionPackage(refs,version,async d=>{assert.equal(d,'42');return rows},()=>true)).data.answer
+    const row={id:'700',annotationId:'42',versionNumber:2,trainingPackageReady:false}
+    assert.match(await check([row,{...row,id:'701',versionNumber:3,trainingPackageReady:true}]),/尚未登记/)
+    assert.match(await check([{...row,trainingPackageReady:true}]),/已登记就绪/)
+    assert.match(await check([{...row,annotationId:'99'}]),/未核实/)
+    assert.match(await check([{...row,trainingPackageReady:undefined}]),/未核实/)
+    assert.match(await check([row],1),/指定一个/)
+})
 function fixture(overrides = {}) {
     const actions = []
     const api = {
@@ -467,4 +477,83 @@ test('adding a manual box preserves existing regions, checks bounds and passes t
     assert.equal(annotation.revision,'old')
     assert.match((await send('确认执行')).data.answer,/2 条标注/)
     assert.equal(annotation.revision,'new')
+})
+
+test('trainable image minimum uses the actual checked working set and binds publication to that check',async()=>{
+    const calls=[]
+    const {send}=fixture({checkTrainingReadiness:async(id,gen)=>{calls.push(gen);return {data:checked}},
+        generateCheckedDataset:async(id,job)=>{calls.push(job);return {data:ready}}})
+    const ask=n=>'先检查数据集「夜巡」能不能训练，至少'+n+'张可训练图片才生成固定训练包'
+    assert.match((await send(ask(5))).data.answer,/4 张.*少于要求的 5 张.*还差 1 张.*未生成/)
+    assert.equal(await send('确认'),null)
+    assert.match((await send(ask(4))).data.answer,/已达到至少 4 张.*按这次检查生成/)
+    assert.deepEqual(calls,[false,false])
+    assert.match((await send('按这次检查生成')).data.answer,/已就绪/)
+    assert.deepEqual(calls,[false,false,checked.jobId])
+})
+
+test('a package comparison uses its receipted version even when someone has since created a newer version',async()=>{
+    const pairs=[]
+    const {send}=fixture({viewTrainingDatasetReport:async()=>({data:{...ready,versionId:'42'}}),
+        listDataVersions:async()=>[3,2,1].map(n=>({id:String(40+n),versionNumber:n,annotationId:project.id})),
+        compareDataVersion:async(...ids)=>{pairs.push(ids);return {added:[],removed:[],changed:[],configurationChanged:false,labelsChanged:false}}})
+    assert.equal((await send('查看数据集「夜巡」训练包报告')).data.packageVersion,true)
+    assert.match((await send('这版和上一版差了什么？')).data.answer,/V1 → V2.*新增 0/)
+    assert.deepEqual(pairs,[[project.id,'41','42']])
+})
+test('reports without a frozen version ID do not guess one from the newest list row',async()=>{
+    const {send}=fixture({viewTrainingDatasetReport:async()=>({data:ready})})
+    assert.equal((await send('查看数据集「夜巡」训练包报告')).data.packageVersion,undefined)
+    assert.equal(await send('这版和上一版差了什么？'),null)
+})
+
+test('import history separates live state from verified counts and rejects another project',async()=>{
+    const rows=[{datasetId:project.id,filename:'night.zip',jobState:'QUEUED',importedFiles:10,skippedFiles:0,failedFiles:0},
+        {datasetId:project.id,filename:'day.zip',jobState:'COMPLETED',importedFiles:0,skippedFiles:24,failedFiles:0},
+        {datasetId:project.id,filename:'lost.zip',jobState:'FAILED'}]
+    const {send}=fixture({listDatasetImports:async()=>rows})
+    const q='查询数据集「夜巡」的导入记录'
+    const answer=(await send(q)).data.answer
+    assert.match(answer,/night.zip · 等待导入。尚无最终处理数量/)
+    assert.match(answer,/day.zip · 导入完成。成功 0，跳过 24，失败 0/)
+    assert.match(answer,/lost.zip · 导入失败。本次处理数量尚未核实/)
+    assert.doesNotMatch(answer,/成功 10|9007199254740999/)
+    rows[0].datasetId='other'
+    await assert.rejects(send(q),/未能核对/)
+})
+
+test('abandoning a cancel preview leaves the upload intact; confirmation targets the same verified attempt',async()=>{
+    const calls=[]
+    const {job,send}=importRetryFixture({cancelConfirmedDatasetImport:async(...args)=>{calls.push(args);job.jobState='CANCELLED'}})
+    job.jobState='QUEUED'
+    const q='取消项目「夜巡」的导入任务 #'+job.id
+    assert.match((await send(q)).data.answer,/已入库的样本会保留/)
+    assert.match((await send('取消')).data.answer,/已取消本次办理/)
+    assert.deepEqual(calls,[])
+    await send(q);job.retryRevision++
+    assert.match((await send('确认执行')).data.answer,/已变化/)
+    await send(q)
+    assert.match((await send('确认执行')).data.answer,/已核实.*导入已取消/)
+    assert.deepEqual(calls,[[job.id,'QUEUED',1]])
+    assert.equal(await send('确认执行'),null)
+})
+
+test('file selection only continues a displayed choice from the current data workflow',()=>{
+    const previous={nativeFlow:'dataset',nativeContinuation:7,replyChoices:[{value:'#9123456789012345678'}]}
+    assert.ok(isBoundImportResponse(previous,'#9123456789012345678'))
+    assert.ok(!isBoundImportResponse(previous,'#13'))
+    assert.ok(!isBoundImportResponse({...previous,nativeFlow:'video'},'#9123456789012345678'))
+    assert.ok(!isBoundImportResponse(previous,'确认执行'))
+    assert.ok(isBoundImportResponse({...previous,pendingImportCancellation:true},'确认执行'))
+})
+
+test('spoken filenames and ordinals resolve only against the displayed import choices',()=>{
+    const previous={nativeFlow:'dataset',nativeContinuation:8,importChoiceNames:['day.zip','night.zip','day.zip'],
+        replyChoices:[{label:'day.zip（选项 1）',value:'#92'},{label:'night.zip',value:'#43'},{label:'day.zip（选项 3）',value:'#70'}]}
+    assert.deepEqual(selectListedImport(previous,'选第二个'),{value:'#43'})
+    assert.deepEqual(selectListedImport(previous,'night.zip'),{value:'#43'})
+    assert.match(selectListedImport(previous,'day.zip').prompt,/同名/)
+    assert.match(selectListedImport(previous,'第20项').prompt,/没有/)
+    assert.equal(selectListedImport(previous,'不要取消第二个'),null)
+    assert.equal(selectListedImport({...previous,nativeFlow:'video'},'选第二个'),null)
 })

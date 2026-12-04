@@ -83,3 +83,94 @@ test('reserves native management only for relevant commands',()=>{
     for(const q of ['查看算法数量','创建算法分类「夜巡」','删除算法库','创建算法训练任务','创建算法「火灾」需要什么？'])
         assert.equal(startsAlgorithmFlow(q),false)
 })
+
+test('auto-review needs confirmation of the original target and unchanged provider settings',async()=>{
+    const {rows,run,api}=fixture()
+    rows.push({id:originalId,name:'夜巡'})
+    let c={algorithmId:originalId,enabled:false,providerId:'42',maxRetries:2,decisionThreshold:'0.8',failureStrategy:'MANUAL_REVIEW',imageMode:'FULL',promptTemplate:'原提示'}
+    let writes=0,usable=true
+    api.getAlgorithmLlmReviewConfig=async()=>({data:{...c}})
+    api.getLlmProviders=async()=>({data:[{id:'42',name:'original',modelName:'vision',enabled:usable,apiKeyConfigured:true}]})
+    api.toggleAlgorithmLlmReviewConfig=async(id,enabled,expected,model)=>{assert.equal(id,originalId);assert.equal(expected.enabled,c.enabled);assert.equal(model,'vision');writes++;c={...c,enabled}}
+    const ask=async q=>(await run({question:q,conversationId:'one',resume:true},{allowed:()=>true,current:()=>true,lastAlgorithmId:()=>originalId})).data.answer
+    assert.match(await ask('开启它的自动复核'),/费用/)
+    c.maxRetries=4
+    assert.match(await ask('确认开启'),/费用/)
+    assert.equal(writes,0)
+    assert.match(await ask('确认开启'),/已开启/)
+    assert.equal(c.maxRetries,4)
+    assert.match(await ask('关闭算法「夜巡」的自动复核'),/不会取消/)
+    await ask('取消')
+    assert.equal(writes,1)
+    c.enabled=false;usable=false
+    assert.match(await ask('开启它的自动复核'),/不可用/)
+    assert.equal(writes,1)
+})
+
+test('reads scoped review settings, preserves large IDs and never submits inference',async()=>{
+    const {api,run,rows,writes}=fixture()
+    rows.push({id:originalId,name:'夜巡'})
+    let config={algorithmId:originalId,enabled:false,providerId:'9007199254740993',decisionThreshold:0.8,maxRetries:2}
+    api.getAlgorithmLlmReviewConfig=async id=>{assert.equal(id,originalId);return {data:config}}
+    api.getLlmProviders=async()=>({data:[{id:config.providerId,modelName:'vision',enabled:true,systemProvider:true,authorized:true,apiKeyConfigured:true}]})
+    const ask=async(q,ref)=>(await run({question:q,conversationId:'one',resume:true},{allowed:()=>true,current:()=>true,lastAlgorithmId:()=>ref})).data
+    assert.match((await ask('它开了自动复核吗？')).answer,/完整名称/)
+    assert.match((await ask('查看算法「夜巡」的视觉复核配置')).answer,/租户默认值/)
+    const previous=await ask('查看算法夜巡')
+    assert.match((await ask('它开了自动复核吗？',previous.algorithmRef)).answer,/关闭.*默认值[\s\S]*vision/)
+    config={...config,algorithmId:'22'}
+    assert.match((await ask('查看算法夜巡的自动复核配置')).answer,/未能核对/)
+    assert.deepEqual(writes,[])
+})
+
+test('removing the cover never deletes the algorithm, including with quoted names and after another edit',async()=>{
+    const {ask,rows,writes}=fixture()
+    rows.push({id:originalId,name:'夜巡',imageUrl:'old'})
+    assert.match(await ask('删除算法「夜巡」的封面'),/算法会保留/)
+    rows[0].imageUrl='new'
+    assert.match(await ask('确认保存'),/请回复/)
+    assert.deepEqual(writes,[])
+    assert.match(await ask('确认保存'),/恢复默认封面/)
+    assert.equal(rows[0].imageUrl,'')
+    assert.match(await ask('删除算法「夜巡」的封面和配置'),/没有修改/)
+    assert.match(await ask('删除算法「夜巡」的训练记录'),/没有删除算法/)
+    assert.deepEqual(writes,['update'])
+})
+
+test('file selection is local until save and only the current algorithm can receive the cover',async()=>{
+    const {run,api,rows,writes}=fixture()
+    rows.push({id:originalId,name:'夜巡',imageUrl:'old'})
+    let file,changeDuringUpload=false
+    const ask=async question=>(await run({question,conversationId:'one',resume:true},
+        {allowed:()=>true,current:()=>true,coverFile:()=>file})).data
+    api.uploadAlgorithmCover=async(id,actual)=>{assert.equal(id,originalId);assert.equal(actual,file);writes.push('upload')
+        if(changeDuringUpload) rows[0].imageUrl='another'
+        return {data:{imageUrl:'minio://test/image'}}}
+    for(const op of ['取消','保存','并发']) {
+        assert.equal((await ask('更换算法「夜巡」的封面')).chooseAlgorithmCover,true)
+        file={size:6*1024*1024,type:'image/png'}
+        assert.equal((await ask('使用所选封面')).chooseAlgorithmCover,true)
+        file={size:64,type:'image/png'}
+        assert.match((await ask('使用所选封面')).answer,/确认保存/)
+        if(op==='取消'){await ask('取消');assert.deepEqual(writes,[]);continue}
+        changeDuringUpload=op==='并发'
+        const result=await ask('确认保存')
+        assert.match(result.answer,changeDuringUpload?/未绑定/:/已更换/)
+    }
+    assert.deepEqual(writes,['upload','update','upload'])
+    assert.equal(rows[0].imageUrl,'another')
+})
+
+test('a stale ordinal cannot rename the remaining namesake after the chosen algorithm disappears',async()=>{
+    const {rows,writes,ask}=fixture()
+    rows.push({id:'101',name:'巡检',repositoryId:'8'},{id:'102',name:'巡检',repositoryId:'9'})
+    const prompt=await ask('将算法巡检改名为夜巡')
+    assert.match(prompt,/巡检 · 一号库 \(#101\)/)
+    assert.match(prompt,/巡检 · 二号库 \(#102\)/)
+    rows.shift()
+    assert.match(await ask('第1项'),/重新选择/)
+    assert.deepEqual(writes,[])
+    assert.equal(rows[0].name,'巡检')
+    assert.match(await ask('#102'),/已更新/)
+    assert.equal(rows[0].name,'夜巡')
+})

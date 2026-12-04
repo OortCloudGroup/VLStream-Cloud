@@ -7,6 +7,14 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Tag("dev")
 class AssistantOperationCommandTest {
+    @Test void childCreationKeepsParentAndChildSeparate() {
+        AssistantOperationCommand command = AssistantOperationCommand.parse("在算法分类「夜巡」下创建子分类「南门」");
+        assertEquals("category_create_child", command.operation);
+        assertEquals("夜巡", command.target);
+        assertEquals("南门", command.name);
+        assertNull(AssistantOperationCommand.parse("不要在算法分类「夜巡」下创建子分类「南门」"));
+        assertNull(AssistantOperationCommand.parse("在算法分类「夜巡」下创建子分类「南门」然后删除父分类"));
+    }
     @Test
     void immediateWritesRequireACompleteAffirmativeRequest() {
         assertNull(AssistantOperationCommand.parse("创建数据集项目"));

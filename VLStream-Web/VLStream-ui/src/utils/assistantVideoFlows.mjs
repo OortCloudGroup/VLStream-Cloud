@@ -1,8 +1,9 @@
-import { safeSharedDevice, shareAccessLabels } from './videoSquareSharing.mjs'
-import { requestSharedAccess, decideSharedAccess } from './assistantShareDecisions.mjs'
+import { shareRequestLabels } from './videoSquareSharing.mjs'
+import { isSharedPagePreview, pageSelection, previewSharedDevice, browseSharedDevices, requestSharedAccess, decideSharedAccess } from './assistantShareDecisions.mjs'
 import { configureRecording } from './assistantRecordingSettings.mjs'
 
 const operations = [
+    ['closePreview', /^(?:关闭|关掉|停止)(?:刚才(?:打开)?的|本次(?:打开)?的|刚打开的)?(?:实时)?(?:视频预览|预览|实时画面)$/],
     ['find', /^(?:查找|搜索)(?:摄像头|设备)$/],
     ['available', /^(?:查看|列出|查询|有哪些)(?:可用|可预览|可以预览)(?:的)?(?:设备|摄像头)$/],
     ['sources', /^(?:查看|查询|检查)(?:平台)?(?:录像通道|录像状态|录制状态)$/],
@@ -18,11 +19,13 @@ const operations = [
     ['playback', /^(?:打开|查看|播放)(?:视频回放|录像回放|历史录像)$/],
     ['preview', /^(?:预览|实时预览|预览设备|打开实时预览|查看实时画面)$/],
     ['firmware', /^(?:查看|查询|检查)(?:固件(?:版本|升级)|可用固件|OTA任务|升级进度)$/i],
+    ['ipcOpen', /^(?:打开|进入)(?:IPC)?(?:原厂页面|原厂后台|远程管理后台)$/i],
     ['ipc', /^(?:查看|检查|查询)(?:IPC)?(?:远程管理|隧道)状态$/i],
     ['upgrade', /^(?:升级固件|固件升级|下发固件升级|执行OTA升级)$/i],
     ['visibility', /^(?:查看|查询)(?:设备)?共享状态$/],
     ['public', /^(?:将设备设为公开|公开设备|设为公开共享)$/],
     ['private', /^(?:将设备设为私有|私有化设备|设为私有)$/],
+    ['sharedPreview', /^(?:播放|预览)(?:共享设备|共享摄像头|共享视频)$/],
     ['directory', /^(?:查看|列出|查询)(?:共享设备|共享目录)$/],
     ['applications', /^(?:查看|列出|查询)我的共享申请$/],
     ['apply', /^(?:申请查看共享设备|申请查看权限|申请共享视频)$/],
@@ -33,11 +36,12 @@ const operations = [
     ['revoke', /^(?:撤销|收回)(?:共享|查看)授权$/],
     ['runtime', /^(?:检查|查看|查询)(?:平台)?录像运行环境$/],
 ]
-const firmwareOps = new Set(['firmware','upgrade','ipc'])
+const reviewOps = new Set(['deviceReview','deviceReviewOn','deviceReviewOff'])
+const vlstreamDeviceOps = new Set(['firmware','upgrade','ipc','ipcOpen','ipcList',...reviewOps])
 const shareDecisions = new Set(['queue','grants','approve','reject','revoke'])
-const sharingOps = new Set(['visibility','public','private','directory','applications','apply',...shareDecisions])
-const pathFor = op => firmwareOps.has(op) ? '/vlstream/device' :
-    sharingOps.has(op) || ['preview','find','available'].includes(op) ? '/video-square' : '/video-playback'
+const sharingOps = new Set(['visibility','public','private','sharedPreview','directory','applications','apply',...shareDecisions])
+const pathFor = op => vlstreamDeviceOps.has(op) ? '/vlstream/device' :
+    sharingOps.has(op) || ['preview','closePreview','find','available'].includes(op) ? '/video-square' : '/video-playback'
 const yes = /^(?:确认(?:执行|办理)?|确定执行|同意执行|confirm)[。！!]?$/i
 const cancel = /^(?:取消(?:本次(?:办理|操作)?)?|停止办理|算了|cancel)[。！!]?$/i
 const stableId = id => (typeof id === 'string' || Number.isSafeInteger(id)) && String(id).length > 0 ? String(id) : ''
@@ -49,16 +53,68 @@ const channelName = row => row.source?.channelName || row.source?.name || row.st
 const today = (offset=0) => new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai'}).format(new Date(Date.now() + offset*86400000))
 const response = answer => ({ data: { answer, tools: [] } })
 
+function previewRequest(text) {
+    const listed = /^(?:请|麻烦)?(?:帮我)?(?:播放|预览|打开|查看)(?:刚才|上面|上次)(?:的)?(?:列表)?(?:里|中)?(?:的)?\s*第\s*([一二两三四五六七八九十\d]+)\s*台(?:设备|摄像头|摄像机)?(?:的(?:实时画面|实时视频|直播))?[。！!]?$/u.exec(text.trim())
+    if (listed && pageSelection('第'+listed[1]+'台')) return '预览第'+listed[1]+'台'
+    return text.replace(/^(?:请|麻烦)?(?:帮我|给我)?(?:打开|查看|看看|播放)\s*(.+?)\s*的(?:实时画面|实时视频|实时预览|直播)[。？！!?]?$/, '预览$1').trim()
+}
+function listedClipOrdinal(text) {
+    const match = /^(?:请|麻烦)?(?:帮我)?(?:播放|回放|打开)(?:刚才(?:列表(?:里|中))?的?)?(第[一二两三四五六七八九十\d]+)(?:段|个片段)(?:录像)?[。！!]?$/u.exec(text.trim())
+    return match ? pageSelection(match[1]) : 0
+}
+function reviewFollowup(text) {
+    const phrase=text.trim().replace(/^(?:那就|那|请|麻烦)?(?:帮我)?/, '')
+    const change=/^(?:把|将)(?:它|这个开关|这台设备的自动复核)(打开|开启|启用|关掉|关闭|停用)[。！!]?$/.exec(phrase)
+    const verb=change?.[1] || /^(打开|开启|启用|关掉|关闭|停用)(?:它|这个开关)[。！!]?$/.exec(phrase)?.[1]
+    if (verb) return /打开|开启|启用/.test(verb) ? 'deviceReviewOn' : 'deviceReviewOff'
+    if (/^(?:它|这个开关)(?:现在)?(?:开着吗|开了吗|关了吗|是否开启)[？?。]?$/.test(phrase)) return 'deviceReview'
+    if (/^(?:再查一下|再看看|查一下)(?:它|这台设备)(?:的)?(?:自动复核)?(?:状态|开关)[？?。]?$/.test(phrase)) return 'deviceReview'
+    return null
+}
+export const continuesVideoSelection = (text, previous) => previous?.nativeFlow === 'video' &&
+    (isSharedPagePreview(previewRequest(text)) || !!listedClipOrdinal(text) || previous.deviceReviewResult && !!reviewFollowup(text))
+
 function intent(question) {
-    let text = question.trim().replace(/^(?:请|麻烦)?(?:帮我|给我)?/, '').replace(/[。？?！!]$/, '').trim()
+    const spoken = question.trim().replace(/^(?:请|麻烦)?(?:帮我|给我)?/, '')
+    if (/^(?:查一下|看看|查询|列出)?(?:当前|现在)?(?:有)?哪些(?:设备|摄像机|摄像头)(?:能|可以)(?:打开|访问|进入)(?:IPC)?原厂(?:后台|页面)[？?。]?$/i.test(spoken)) return {operation:'ipcList'}
+    const deviceTerm = '设备(?:[「“"]([^」”"]+)[」”"])?'
+    const feature = '(?:的)?自动复核(?:开关|状态)?'
+    const inquiry = new RegExp('^(?:查一下|查看|查询|看看)?' + deviceTerm + feature +
+        '(?:是否(?:已)?开启|开了吗|开着吗|是否启用|是什么|怎么样)[？?。]?$').exec(spoken)
+    if (inquiry) return {operation:'deviceReview',target:inquiry[1]}
+    const review = new RegExp('^(查看|查询|查一下|看看|开启|打开|启用|关闭|关掉|停用)(?:这台)?' +
+        deviceTerm + feature + '([？?。]?)$').exec(spoken)
+    if (review) {
+        const read=/查看|查询|查一下|看看/.test(review[1])
+        if (!read && /[？?]/.test(review[3])) return null
+        return {operation:read?'deviceReview':/开启|打开|启用/.test(review[1])?'deviceReviewOn':'deviceReviewOff',target:review[2]}
+    }
+    if (listedClipOrdinal(question)) return {operation:'listedClip'}
+    let text = previewRequest(question.trim()).replace(/^(?:请|麻烦)?(?:帮我|给我)?/, '').replace(/[。？?！!]$/, '').trim()
+    if (isSharedPagePreview(text)) return null
     const quoted = text.match(/(?:为|给|对)?(?:设备|摄像头)?[「“"]([^」”"]+)[」”"](?:的)?/)
     if (quoted) text = text.replace(quoted[0], '').trim()
     const dateToken = text.match(/\d{4}-\d{2}-\d{2}|今天|昨天|前天/)?.[0]
     const offsets = {今天:0,昨天:-1,前天:-2}
     const date = Object.hasOwn(offsets,dateToken) ? today(offsets[dateToken]) : dateToken
+    const timed = /^(回放|播放|看看|查一下|查询)\s*([^，,;；？?]*?)\s*(今天|昨天|前天|\d{4}-\d{2}-\d{2})\s*(\d{1,2})[:：](\d{2})(?:[:：](\d{2}))?\s*(的录像|有没有录像)$/u.exec(text)
+    if (timed && timed[3]===dateToken && !/然后|不要|顺便|假如/.test(timed[2])) {
+        const point = new Date(date+'T'+timed[4].padStart(2,'0')+':'+timed[5]+':'+(timed[6]||'00')+'+08:00')
+        if (Number(timed[4])>=24 || !Number.isFinite(+point) || new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(point)!==date)
+            return {operation:'invalidTime'}
+        return {operation:/^(播放|回放)$/.test(timed[1])&&timed[7]==='的录像'?'playClip':'segments',
+            date,target:quoted?.[1]||timed[2].trim(),at:+point,clock:timed[4].padStart(2,'0')+':'+timed[5]+':'+(timed[6]||'00')}
+    }
+    // A question about recorded footage queries the archive only. Keep the day and
+    // exact device text together, rather than asking the model to reconstruct either.
+    if (dateToken && !/[，,；;\n]|然后|顺便|并且|如果|假如|不要|不用|别查|还是/.test(text)) {
+        const archive = /^(?:我想|想)?(?:看看|查查|看一下|查一下|查看|查询)?([^「」“”"？?]*?)(今天|昨天|前天|\d{4}-\d{2}-\d{2})(?:都录了哪些(?:录像)?片段|有没有(?:录下来(?:的)?|保存的)?录像|有哪些录像(?:片段)?|的录像(?:片段)?(?:有哪些)?)$/u.exec(text)
+        if (archive) return {operation:'segments',target:quoted?.[1] || archive[1].trim(),date}
+    }
     if (dateToken) text = text.replace(dateToken, '').replace('当天的','').replace('当天','').replace(/^(查看|查询|列出|播放|验证)的/,'$1').trim()
     let target = quoted?.[1]
     let operation = operations.find(([,regex]) => regex.test(text))
+    if (!operation && quoted && /^(?:预览|播放)共享$/.test(text)) operation=['sharedPreview']
     if (!operation && quoted && /^(查找|搜索)$/.test(text)) operation=['find']
     if (!operation && !quoted) {
         const named = /^(查看|查询|检查|验证|播放)(.+?)的(录像状态|录像片段|固件版本|共享状态)$/.exec(text)
@@ -68,27 +124,44 @@ function intent(question) {
         else if (record) { operation = [record[2]==='开始'?'start':'stop']; target=record[1] }
         else if (preview) { operation = [preview[1]==='预览'?'preview':'find']; target=preview[2] }
     }
-    if (!operation || (date && !['segments','verify','playClip'].includes(operation[0]))) return null
+    if (!operation || (operation[0] === 'closePreview' && quoted) || (date && !['segments','verify','playClip'].includes(operation[0]))) return null
     return { operation: operation[0], target:target?.trim(), date }
 }
+export function requestsVideoLookup(question) {
+    const request = intent(question)
+    return request?.operation === 'available' || request?.operation === 'segments' ||
+        request?.operation === 'playClip' || request?.operation === 'listedClip' || request?.operation === 'invalidTime'
+}
 export const startsVideoFlow = question => Boolean(intent(question))
+export const videoFlowPath = question => {
+    const request = intent(question)
+    return request && pathFor(request.operation)
+}
 
-// A session or stream URL may exist before the first frame. Verify the selected
-// full-size player's own advancing video clock, excluding thumbnails and other devices.
-export async function readPreviewFrame(id, current, kind = 'device') {
+// Dropped frames count towards totalVideoFrames but were never displayed.
+export function previewAdvanced(previous, sample) {
+    if (!previous) return false
+    if (sample.frames != null && previous.frames != null) return sample.frames > previous.frames
+    return sample.time > previous.time
+}
+
+// Use the selected full-size player, excluding thumbnails and other devices.
+export async function readPreviewFrame(id, current, kind = 'device', playRequest) {
     const before = new WeakMap()
     const until = Date.now() + 15000
     while (current() && Date.now() < until) {
         const players = [...document.querySelectorAll(kind === 'clip' ? '[data-playback-clip]' : '[data-preview-device]')].filter(p =>
-            (kind === 'clip' ? p.dataset.playbackClip : p.dataset.previewDevice) === id && p.getClientRects().length)
+            (kind === 'clip' ? p.dataset.playbackClip : p.dataset.previewDevice) === id && p.getClientRects().length &&
+            (!playRequest || p.dataset.playbackRequest === playRequest))
         for (const player of players) {
             for (const video of player.querySelectorAll('video')) {
                 if (video.paused || video.readyState < 2 || !video.videoWidth || !video.videoHeight) continue
-                const frames = video.getVideoPlaybackQuality?.().totalVideoFrames
-                const observed = before.get(video)
-                if (observed && (frames > observed.frames || video.currentTime > observed.time))
+                const quality = video.getVideoPlaybackQuality?.()
+                const sample = {frames:Number.isFinite(quality?.totalVideoFrames) && Number.isFinite(quality.droppedVideoFrames)
+                    ? quality.totalVideoFrames - quality.droppedVideoFrames : null, time:video.currentTime}
+                if (previewAdvanced(before.get(video), sample))
                     return {width:video.videoWidth,height:video.videoHeight}
-                if (!observed) before.set(video,{frames,time:video.currentTime})
+                before.set(video,sample)
             }
         }
         await new Promise(resolve=>setTimeout(resolve,250))
@@ -138,10 +211,10 @@ function optionsText(rows) {
 // IDs from the presented list bind ordinals, even if a subsequent catalog read is reordered.
 function choose(flow, stage, rows, text, allowSingle = true) {
     const offered = flow.options?.stage === stage ? flow.options.ids : []
-    const ordinal = /^第?(\d+)(?:个|条|项|台)?$/.exec(text || '')
-    const chosen = flow[stage] || (ordinal && offered[Number(ordinal[1]) - 1])
+    const ordinal = offered.length && /^(?:选(?:择)?)?第?([\d一二两三四五六七八九十]+)(?:个|条|项|台|段)?$/.exec(text || '')
+    const chosen = flow[stage] || (ordinal && offered[pageSelection(ordinal[1])-1])
     const exact = rows.filter(row => chosen ? row.id === chosen :
-        (text ? row.id === text || row.names.includes(text) : allowSingle && rows.length === 1))
+        !ordinal && (text ? row.id === text || row.names.includes(text) : allowSingle && rows.length === 1))
     if (exact.length === 1) {
         flow[stage] = exact[0].id
         if (flow.options?.stage === stage) flow.options = null
@@ -153,16 +226,56 @@ function choose(flow, stage, rows, text, allowSingle = true) {
 }
 
 export function createAssistantVideoFlows(loadApi) {
-    let active
-    return async function handle(body, { allowed, current, navigate, signal }) {
-        const text = body.question.trim()
+    let active, lastPreview
+    return async function handle(body, { allowed, current, identityCurrent, identity, navigate, closePreview, signal }) {
+        const text = previewRequest(body.question.trim())
         const start = intent(text)
         if (active && (body.resume === false || active.conversation !== body.conversationId || active.expires <= Date.now())) active = null
-        if (start) active = { ...start, conversation: body.conversationId, expires: Date.now() + 300000, stage:'device' }
+        if (active?.stage === 'reviewed') {
+            const op=reviewFollowup(text)
+            if (op && !start) {
+                if (!active.ownerCurrent?.()) { active=null; return response('登录身份已变化，请重新选择设备。') }
+                active.operation=op
+                active.stage='device'
+            } else active=null
+        }
+        const isListed = start?.operation === 'listedClip'
+        const offeredClips = active?.stage === 'listedClips' ? active.listedClipIds :
+            active?.stage === 'clip' && active.operation==='playClip' ? active.options?.ids : null
+        if (isListed && !offeredClips) {
+            active=null
+            return response('请先列出要查看的设备和日期的录像片段，再按列表序号回放。')
+        }
+        if (start && !isListed) {
+            if (start.operation !== 'closePreview') lastPreview = null
+            active = { ...start, conversation: body.conversationId, expires: Date.now() + 300000, stage:'device' }
+        }
         if (!active) return null
-        const flow = active, op = flow.operation
+        const pageStep = active.stage==='listedClips' && /^(?:下一页|上一页)[。！!]?$/.test(text) ? (text.startsWith('下')?1:-1) : 0
+        if (isListed) {
+            const id=offeredClips[listedClipOrdinal(text)-1]
+            if (!allowed('/video-playback') || !current()) { active=null; return response('当前无法访问录像回放。') }
+            if (!id) return response('请回复刚才录像列表中显示的片段序号。')
+            active.clip=id
+            active.operation='playClip'
+        } else if (active.stage === 'listedClips' && !pageStep && !cancel.test(text)) {
+            active=null
+            return null
+        }
+        const flow = active
+        let op = flow.operation
         const finish = message => { if (active === flow) active = null; return response(message) }
         if (!allowed(pathFor(op))) return finish('当前账号没有对应业务页面的访问权限。')
+        if (reviewOps.has(op) && !allowed('/llm-review-tasks')) return finish('当前账号没有大模型复核权限。')
+        if (op==='invalidTime') return finish('请提供有效的北京时间，例如“回放东门昨天 20:15:30 的录像”。')
+        if (op === 'closePreview') {
+            const target = lastPreview
+            if (!target || target.conversation !== body.conversationId || !target.identity() || !current())
+                return finish('本次对话没有可关闭的实时预览。')
+            lastPreview = null
+            return finish(await closePreview?.(target) ? '已关闭「' + target.name + '」的预览窗口。' :
+                '刚才的预览窗口已关闭或已变化，未关闭其他画面。')
+        }
         if (cancel.test(text)) return finish('已取消本次办理。')
         const confirming = !start && flow.stage === 'confirm'
         if (confirming && !yes.test(text)) { active = null; return null }
@@ -181,66 +294,179 @@ export function createAssistantVideoFlows(loadApi) {
             return false
         }
         try {
+            if (op === 'queue') {
+                const permissions = await api.sharePermissions(identity?.token,signal)
+                check()
+                if (!Array.isArray(permissions)) return finish('未能核对设备共享审批权限，本次未查询待审申请。')
+                if (!permissions.includes('vlstream:device:share:approve'))
+                    return finish('当前账号没有设备共享审批权限，无法查看待审申请。请联系设备所属租户的共享审批人员。')
+            }
             if (op === 'apply') return await requestSharedAccess({flow,api:api.sharing,text,start,choose,optionsText,check,approve,finish})
             if (op === 'runtime') {
                 const runtime = await api.recording.runtime()
                 return finish(runtime?.ready === true ? '平台录像运行环境已就绪。' : '平台录像运行环境未就绪。' + (runtime?.message || ''))
             }
-            if (op === 'directory') {
-                const page = (await api.sharing.directory({ keyword: flow.target || '', pageSize:20 }))?.data
-                if (!Array.isArray(page?.rows) || !Number.isInteger(page.total)) throw Error('共享目录响应无效。')
-                const rows = page.rows.map(safeSharedDevice)
-                return finish('匹配 ' + page.total + ' 台共享设备。' + (rows.length ? '\n' + rows.map(d => d.deviceName + ' · ' + shareAccessLabels[d.viewerAccess]).join('\n') : ''))
+            if (op === 'directory' || op === 'sharedPreview') {
+                const result = await browseSharedDevices({flow,api:api.sharing,text,start,check,finish})
+                if (!result && flow.operation === 'sharedPreview' && flow.sharedDevice) return await previewSharedDevice({flow,api:api.sharing,check,finish})
+                if (!result && flow.operation === 'apply') return await requestSharedAccess({flow,api:api.sharing,text,start,check,approve,finish})
+                if (!result) active = null
+                return result
             }
             if (op === 'applications') {
                 const rows = (await api.sharing.mine())?.data
                 if (!Array.isArray(rows)) throw Error('共享申请响应无效。')
-                return finish('我的共享申请共 ' + rows.length + ' 条。\n' + rows.slice(0,20).map(r => [r.requestId,r.deviceName,r.status].filter(Boolean).join(' · ')).join('\n'))
+                check()
+                const result = finish('我的共享申请共 ' + rows.length + ' 条。\n' + rows.slice(0,20).map((r,i) => (i+1)+'. '+(r.deviceName || '未命名设备')+' · '+(shareRequestLabels[r.status] || '状态未识别')).join('\n'))
+                result.data.sharedApplicationRefs = rows.slice(0,20).map(r => /^[a-f0-9]{32}$/i.test(r.deviceRef) ? r.deviceRef : null)
+                return result
             }
             const catalog = await api.catalog({ signal, silentError:true })
             check()
-            const devices = catalog.devices.filter(d => !firmwareOps.has(op) && !sharingOps.has(op) || d.sources.some(s => s.protocol === 'VLSTREAM'))
+            const devices = catalog.devices.filter(d => !vlstreamDeviceOps.has(op) && !sharingOps.has(op) || d.sources.some(s => s.protocol === 'VLSTREAM'))
             const rows = devices.map(d => ({ id:stableId(d.id), names:[d.deviceName,d.deviceId], label:d.deviceName + ' · ' + (d.deviceId || d.id) +
                 ' · ' + ({ONLINE:'在线',OFFLINE:'离线',UNKNOWN:'状态未知'}[d.status] || '状态未知'), item:d })).filter(r => r.id)
+            if (op === 'ipcList') {
+                if (!flow.ipcIds) {
+                    flow.ipcOwner=identityCurrent || current
+                    flow.ipcIds=rows.map(row=>row.id)
+                    flow.ipcPage=0
+                } else if (!flow.ipcOwner()) {
+                    return finish('登录身份已变化，请重新查询设备目录。')
+                } else if (/^(?:下一页|上一页)[。！!]?$/u.test(text)) {
+                    flow.ipcPage=Math.max(0,Math.min(Math.ceil(flow.ipcIds.length/20)-1,flow.ipcPage+(text.startsWith('下')?1:-1)))
+                } else {
+                    const index=pageSelection(text)
+                    if (!index) { active=null;return null }
+                    const picked=flow.ipcReady?.[index-1]
+                    if (!picked) return response('请选择当前页已就绪设备的序号。')
+                    if (!rows.some(r=>r.id===picked.id && r.item.deviceId===picked.deviceId)) return finish('设备目录已变化，请重新查询。')
+                    flow.operation='ipcOpen'
+                    flow.device=picked.id
+                    flow.stage='device'
+                    op=flow.operation
+                }
+                if (op==='ipcList') {
+                    if (!flow.ipcIds.length) return finish('当前授权目录没有支持 IPC 远程管理的设备。')
+                    const reasons=new Map(), ready=[]
+                    const add=reason=>reasons.set(reason,(reasons.get(reason)||0)+1)
+                    const page=flow.ipcIds.slice(flow.ipcPage*20,flow.ipcPage*20+20)
+                    for (const key of page) {
+                        check()
+                        const row=rows.find(r=>r.id===key)
+                        if (!row) {add('目录已变化');continue}
+                        if (row.item.status==='OFFLINE') {add('目录显示离线');continue}
+                        try {
+                            const id=row.item.deviceId, sources=row.item.sources.filter(s=>s.protocol==='VLSTREAM' && stableId(s.rowId))
+                            if (!id || sources.length!==1) {add('设备来源待核实');continue}
+                            const d=(await api.detail(sources[0].rowId,{silentError:true}))?.data?.device
+                            check()
+                            if (!d || d.deviceId!==id || stableId(d.id)!==stableId(sources[0].rowId)) {add('设备详情待核实');continue}
+                            const status=(await api.ipcStatus(id))?.data
+                            check()
+                            if (status?.deviceId!==id || typeof status.featureEnabled!=='boolean' || typeof status.configured!=='boolean') {add('远程管理状态待核实');continue}
+                            const reason=ipcBlockReason(d,status)
+                            if (reason) add(reason.replace(/。$/,''))
+                            else if (!status.endpointId || status.configGeneration==null) add('远程管理配置待核实')
+                            else ready.push(row)
+                        } catch {check();add('状态读取未成功')}
+                    }
+                    check()
+                    flow.ipcReady=ready.map(r=>({id:r.id,deviceId:r.item.deviceId}))
+                    const pages=Math.ceil(flow.ipcIds.length/20)
+                    const lines=['第 '+(flow.ipcPage+1)+' / '+pages+' 页，已检查 '+page.length+' 台设备。具备原厂后台访问条件的有 '+ready.length+' 台。',
+                        ...ready.map((r,i)=>(i+1)+'. '+r.item.deviceName), ...[...reasons].map(([reason,n])=>reason+'：'+n+' 台。')]
+                    if (ready.length) lines.push('回复“第一台”等序号可核对设备并打开访问确认。')
+                    if (pages>1) lines.push('可回复“下一页”或“上一页”。')
+                    return response(lines.join('\n'))
+                }
+            }
             if (op === 'find' || op === 'available') {
                 const matches = rows.filter(r => (!flow.target || api.matches(r.item,flow.target)) &&
                     (op === 'find' || r.item.status === 'ONLINE' && r.item.sources.some(api.canPreview)))
-                return finish('授权目录中匹配 ' + matches.length + ' 台设备。\n' + optionsText(matches))
+                const answer = '授权目录中匹配 ' + matches.length + ' 台设备。' + (matches.length>20?'以下显示前 20 台。':'') + '\n' + optionsText(matches)
+                if (!matches.length) return finish(answer)
+                flow.operation='preview'
+                flow.stage='listedDevices'
+                flow.listedIds=matches.slice(0,20).map(row=>row.id)
+                return response(answer + '\n可回复“预览第几台”查看所列设备的实时画面。')
+            }
+            if (flow.stage === 'listedDevices') {
+                const index = pageSelection(text)
+                if (!index) {active=null;return null}
+                const id = flow.listedIds[index-1]
+                if (!id) return response('请回复刚才列表中显示的序号。')
+                const match = rows.find(row=>row.id===id)
+                if (!match) return finish('刚才列出的设备已不在当前授权目录，请重新查询。')
+                flow.device=id
             }
             if (!rows.length) return finish('当前授权目录中没有符合条件的设备。')
             const device = choose(flow,'device',rows,start ? flow.target : flow.stage === 'device' ? text : null, false)
             if (!device) return response('请选择设备，可回复完整名称、设备 ID 或下列序号。\n' + optionsText(rows))
             if (op === 'preview') {
                 check()
-                await navigate({path:'/video-square',query:{assistantPreview:stableId(device.id)}})
+                await navigate({path:'/video-square',query:{assistantPreview:stableId(device.id),assistantPreviewRequest:body.requestId}})
+                check()
+                lastPreview = {id:stableId(device.id),request:body.requestId,name:device.deviceName,
+                    conversation:body.conversationId,identity:identityCurrent || current}
                 const frame = await api.previewFrame(stableId(device.id),current)
                 return finish(frame ? '「' + device.deviceName + '」的实时画面正在播放，分辨率 ' + frame.width + '×' + frame.height + '。'
-                    : '已在视频广场打开「' + device.deviceName + '」的预览，尚未核实连续出画。')
+                    : '已请求在视频广场预览「' + device.deviceName + '」，尚未核实连续出画。')
             }
-            const sources = device.sources.filter(s => !firmwareOps.has(op) && !sharingOps.has(op) || s.protocol === 'VLSTREAM')
+            const sources = device.sources.filter(s => !vlstreamDeviceOps.has(op) && !sharingOps.has(op) || s.protocol === 'VLSTREAM')
                 .filter(s => stableId(s.rowId)).map(s => ({id:s.protocol + ':' + s.rowId,names:[s.protocol],label:s.protocol,item:s}))
             if (!sources.length) return finish('该设备没有可用的视频来源。')
             const source = choose(flow,'source',sources,!start && flow.stage === 'source' ? text : null)
             if (!source) return response('请选择设备来源。\n' + optionsText(sources))
             const { protocol, rowId } = source
             const target = device.deviceName + '（' + protocol + ':' + rowId + '）'
-            if (firmwareOps.has(op) || sharingOps.has(op)) {
+            if (vlstreamDeviceOps.has(op) || sharingOps.has(op)) {
                 const detail = (await api.detail(rowId, {silentError:true}))?.data
                 check()
                 if (!detail?.device || stableId(detail.device.id) !== stableId(rowId)) throw Error('未能核对设备详情。')
-                if (op === 'ipc') {
+                if (reviewOps.has(op)) {
+                    const id=detail.device.deviceId
+                    if (!id || id!==device.deviceId) return finish('目录与设备详情的业务编号无法对应，请重新选择。')
+                    if ((flow.reviewId && flow.reviewId!==id) || (flow.ownerCurrent && !flow.ownerCurrent()))
+                        return finish('原设备或登录身份已变化，请重新选择设备。')
+                    flow.reviewId=id
+                    flow.ownerCurrent ||= identityCurrent
+                    const guard=()=>{check();if(!allowed('/llm-review-tasks')) throw Error('大模型复核权限已变化。')}
+                    const read=async()=>{guard();const r=await api.getReviewScope('DEVICE',id,identity);guard()
+                        if (r?.code!==200 || typeof r.data!=='boolean') throw Error('未取得设备复核设置。')
+                        return r.data}
+                    const old=await read(), next=op==='deviceReviewOn'
+                    const label=device.deviceName+'（'+id+'）'
+                    const outcome=enabled=>label+' 的设备级自动复核已'+(enabled?'开启':'关闭')+'。算法、分类的开关仍独立生效。'
+                    const report=enabled=>{
+                        flow.stage='reviewed'
+                        flow.expires=Date.now()+300000
+                        return {data:{...response(outcome(enabled)).data,deviceReviewResult:true}}
+                    }
+                    if (op==='deviceReview' || old===next) return report(old)
+                    if (!approve(JSON.stringify([rowId,id,old,next]),'将'+(next?'开启':'关闭')+label+'的设备级自动复核。'+
+                        (next?'此后该设备新上报的结构化告警可能发送抓拍给视觉模型，并产生用量费用。':'不会取消已有任务。算法和分类的复核规则仍独立生效。'))) return response(flow.prompt)
+                    guard();const saved=await api.setReviewScope('DEVICE',id,next,identity);guard()
+                    if (saved?.code!==200 || saved.data!==next || await read()!==next) throw Error('未核实设备复核开关的保存结果，请先查询。')
+                    return report(next)
+                }
+                if (op === 'ipc' || op === 'ipcOpen') {
                     const id = detail.device.deviceId
-                    if (!id) throw Error('未取得远程管理所需的业务设备 ID。')
+                    if (!id || id !== device.deviceId) throw Error('设备目录与详情不一致，请重新选择。')
                     const status = (await api.ipcStatus(id))?.data
-                    if (!status || status.deviceId !== id) throw Error('未取得匹配的 IPC 状态。')
-                    return finish(target + ' · ' + (status.featureEnabled ? '远程管理已启用' : '远程管理未启用') +
-                        (status.configured ? '\n设备配置 ' + status.desiredState + ' · 隧道 ' + status.tunnelStatus +
-                            ' · 本地服务 ' + status.localWebStatus + ' · 路由 ' + status.routeStatus : ' · 尚未激活'))
+                    check()
+                    if (status?.deviceId !== id) throw Error('未取得匹配的 IPC 状态。')
+                    const reason = ipcBlockReason(detail.device, status)
+                    const name = '「' + device.deviceName + '」'
+                    if (reason || op === 'ipc') return finish(name + (reason ? '暂时不能打开原厂后台：' + reason : '的原厂后台已具备访问条件。'))
+                    if (!status.endpointId || status.configGeneration == null) return finish('未取得远程管理配置版本，请刷新后重试。')
+                    return { data: {...finish('确认打开' + name + '的原厂后台后，将建立临时访问会话。原厂登录仍需使用设备自己的账号。').data,
+                        ipcOpenTarget:{id,rowId,endpoint:status.endpointId,generation:status.configGeneration}} }
                 }
                 if (sharingOps.has(op)) {
                     const old = detail.device.visibility, next = op === 'public' ? 'PUBLIC' : 'PRIVATE'
                     if (!['PUBLIC','PRIVATE'].includes(old)) throw Error('未取得该设备的共享状态。')
-                    if (shareDecisions.has(op)) return await decideSharedAccess({flow,api:api.sharing,text,start,rowId,target,visibility:old,choose,optionsText,check,approve,finish})
+                    if (shareDecisions.has(op)) return await decideSharedAccess({flow,api:api.sharing,text,start,rowId,target,visibility:old,choose,check,approve,finish})
                     if (op === 'visibility' || old === next) return finish(target + ' 当前为' + (old === 'PUBLIC' ? '公开' : '私有') + '。')
                     const impact = next === 'PUBLIC' ? '其他已登录租户将可查看此设备的视频。' : '将结束依赖公开权限的共享预览。'
                     if (!approve(JSON.stringify([source.rowId,old,next]),target + ' · ' + impact)) return response(flow.prompt)
@@ -291,19 +517,27 @@ export function createAssistantVideoFlows(loadApi) {
                 return await configureRecording({flow,text,api:api.recording,source,channel,target,check,approve,finish})
             if (op === 'segments' || op === 'verify' || op === 'playClip') {
                 const day = flow.date ||= today()
-                const segments = await api.recording.segments(channel.record.id,day,signal)
+                const indexed = await api.recording.segments(channel.record.id,day,signal)
                 check()
+                const segments = flow.at==null ? indexed : indexed.filter(s=>s.start_ms!=null && s.end_ms!=null &&
+                    Number(s.start_ms)<=flow.at && flow.at<Number(s.end_ms))
+                if (flow.at!=null && !segments.length) return finish(target+' 在北京时间 '+day+' '+flow.clock+' 没有覆盖该时刻的已封装录像。')
+                if (isListed && (stableId(channel.record.id)!==flow.listedSource || !segments.some(s=>stableId(s.id)===flow.clip)))
+                    return finish('刚才列出的录像片段已变化或已不可见，请重新查询。')
                 if (op !== 'segments' && segments.length) {
                     const clips = segments.map(s=>({id:stableId(s.id),names:[],label:new Intl.DateTimeFormat('zh-CN',{
                         timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',second:'2-digit',
                     }).format(Number(s.start_ms)),item:s})).filter(r=>r.id)
                     const clip = choose(flow,'clip',clips,!start && flow.stage === 'clip' ? text : null)
-                    if (!clip) return response((op === 'playClip' ? '请选择要播放的录像片段。' : '请选择要解码验证的录像片段。') + '\n' + optionsText(clips))
+                    if (!clip) {
+                        flow.listedSource=stableId(channel.record.id)
+                        return response((op === 'playClip' ? '请选择要播放的录像片段。' : '请选择要解码验证的录像片段。') + '\n' + optionsText(clips))
+                    }
                     if (op === 'playClip') {
                         const clipId = stableId(clip.id)
                         await navigate({path:'/video-playback',query:{protocol,rowId:String(rowId),sourceId:stableId(channel.record.id),
-                            day,clip:clipId,playRequest:body.requestId}})
-                        const frame = await api.previewFrame(clipId,current,'clip')
+                            day,clip:clipId,playRequest:body.requestId,...(flow.at==null?{}:{at:String(flow.at)})}})
+                        const frame = await api.previewFrame(clipId,current,'clip',body.requestId)
                         return finish(target + ' 的片段 ' + clipId + (frame ? ' 正在回放，分辨率 ' + frame.width + '×' + frame.height + '。' : ' 已在回放页选中，尚未核实连续播放。'))
                     }
                     const file = await api.recording.file(clip.id,signal)
@@ -318,8 +552,24 @@ export function createAssistantVideoFlows(loadApi) {
                     return finish(target + ' 的片段 ' + clip.id + ' 已读取并解码视频帧，分辨率 ' +
                         info.width + '×' + info.height + '，时长 ' + info.seconds.toFixed(1) + ' 秒。')
                 }
-                return finish(target + ' 在北京时间 ' + day + ' 共查到 ' + segments.length + ' 个已封装片段。\n' +
-                    segments.slice(0,10).map(s => s.id + ' · ' + (Number(s.size_bytes)/1048576).toFixed(2) + ' MiB').join('\n'))
+                const summary = target + ' 在北京时间 ' + day + (flow.clock?' '+flow.clock:'') + ' 共查到 ' + segments.length + ' 个已封装片段。'
+                if (pageStep && flow.listedSource!==stableId(channel.record.id))
+                    return finish('录像通道已变化，请重新查询。')
+                const byId = new Map(segments.filter(s=>stableId(s.id)).map(s=>[stableId(s.id),s]))
+                if (!pageStep) { flow.archiveIds=[...byId.keys()]; flow.archivePage=0 }
+                const pages=Math.ceil(flow.archiveIds.length/20)
+                if (!pages) return finish(summary)
+                flow.archivePage=Math.max(0,Math.min(pages-1,flow.archivePage+pageStep))
+                const shown=flow.archiveIds.slice(flow.archivePage*20,flow.archivePage*20+20).map(id=>byId.get(id))
+                if (shown.some(s=>!s)) return finish('原列表中的录像片段已变化或已不可见，请重新查询。')
+                const clock = ms => ms != null && Number.isFinite(Number(ms)) ?
+                    new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(Number(ms)) : '时间未知'
+                flow.stage='listedClips'
+                flow.listedSource=stableId(channel.record.id)
+                flow.listedClipIds=shown.map(s=>stableId(s.id))
+                return response(summary + (pages>1?' 第 '+(flow.archivePage+1)+' / '+pages+' 页，可回复“上一页”或“下一页”。':'') + '\n' +
+                    shown.map((s,i)=>(i+1)+'. '+clock(s.start_ms)+' – '+clock(s.end_ms)+' · '+s.id).join('\n') +
+                    '\n回复“播放第一段”等指令可回放对应片段。')
             }
             const enable = op === 'start', rec = channel.record
             if (on(rec?.manual_enabled) === enable) return finish(target + (enable ? ' 已有手动录像请求。' : ' 已停止手动录像。'))
@@ -345,4 +595,32 @@ export function createAssistantVideoFlows(loadApi) {
             throw error
         }
     }
+}
+
+export function ipcBlockReason(device, status) {
+    if (status?.featureEnabled !== true) return '平台未启用远程管理。'
+    if (status.configured !== true) return '设备尚未激活远程管理。'
+    if (status.desiredState !== 'ENABLED') return status.desiredState === 'REVOKED' ? '设备授权已吊销。' : '设备远程管理未启用。'
+    if (device?.online !== true) return '设备未确认在线。'
+    if (status.agentOnline !== true) return '设备端代理未连接。'
+    if (status.routeStatus !== 'APPLIED') return status.routeStatus === 'FAILED' ? '路由配置失败。' : '路由配置尚未生效。'
+    if (status.tunnelStatus !== 'ONLINE') return '远程管理隧道未连接。'
+    return status.localWebStatus === 'AVAILABLE' ? '' : '设备原厂 Web 服务不可用。'
+}
+
+export async function openVerifiedIpc(target, api, current, popup) {
+    const guard=()=>{ if (!current() || popup.closed) throw Error('页面、身份或操作已变化，请重新查询。') }
+    guard()
+    const device=(await api.detail(target.rowId))?.data?.device
+    guard()
+    const status=(await api.status(target.id))?.data
+    guard()
+    if (!device || String(device.id)!==String(target.rowId) || device.deviceId!==target.id ||
+        !status || status.deviceId!==target.id || status.endpointId!==target.endpoint || status.configGeneration!==target.generation ||
+        ipcBlockReason(device,status)) throw Error('设备或远程管理配置已变化，请重新查询。')
+    const session=(await api.open(target.id))?.data
+    guard()
+    const url=new URL(session?.accessUrl)
+    if (!['http:','https:'].includes(url.protocol) || url.username || url.password) throw Error('平台未返回可用的远程管理地址。')
+    popup.location.replace(url.href)
 }

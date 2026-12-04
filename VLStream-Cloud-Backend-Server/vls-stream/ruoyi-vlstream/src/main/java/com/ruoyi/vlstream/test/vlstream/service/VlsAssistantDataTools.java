@@ -112,6 +112,7 @@ public class VlsAssistantDataTools {
             case "user_count":
             case "role_count":
             case "department_count":
+            case "work_order_list":
             case "work_order_count":
                 return administration.execute(tool, scope);
             default:

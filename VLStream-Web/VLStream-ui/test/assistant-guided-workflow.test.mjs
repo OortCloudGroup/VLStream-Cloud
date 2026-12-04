@@ -116,13 +116,14 @@ test('an explicit local model import starts only the authorized parameter collec
     const context = {
         current: () => true,
         available: item => item === entry,
-        start: (request, current) => {
+        start: (request, current, pickerMode) => {
             requests.push(request)
-            return router(request, null, {current, allowed: path => path === '/algorithm-model'})
+            return router(request, null, {current, pickerMode, allowed: path => path === '/algorithm-model'})
         },
     }
     for (const question of [
         '把手头的 PT 和类别文件放进模型库',
+        '把模型 ZIP 压缩包放进模型库',
         '我要导入已经训好的模型',
         '麻烦上传模型权重 best.pt 和 classes.yaml',
         '把 PT 权重以及类别 YAML 上传到模型库',
@@ -131,7 +132,7 @@ test('an explicit local model import starts only the authorized parameter collec
         const result = await startSuggestedWorkflow(suggest(entry), {...query, question}, context)
         assert.equal(result.data.nativeFlow, 'model-import', question)
         assert.match(result.data.answer, /请选择本地 PT/)
-        assert.deepEqual(result.data.modelImport, {})
+        assert.deepEqual(result.data.modelImport, /zip/i.test(question) ? {mode:'zip'} : /类别|yaml/i.test(question) ? {mode:'files'} : {})
         assert.deepEqual(requests.at(-1), {question: entry, conversationId: query.conversationId, requestId: query.requestId})
     }
     const noGrant = await startSuggestedWorkflow(suggest(entry), {...query, question: '我要导入模型'}, {

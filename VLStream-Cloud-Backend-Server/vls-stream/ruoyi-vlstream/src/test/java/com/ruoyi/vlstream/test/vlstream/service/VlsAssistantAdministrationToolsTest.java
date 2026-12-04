@@ -13,6 +13,8 @@ import cn.dev33.satoken.servlet.model.SaStorageForServlet;
 import cn.dev33.satoken.stp.StpInterface;
 import cn.dev33.satoken.stp.StpUtil;
 import com.ruoyi.common.core.domain.model.LoginUser;
+import com.ruoyi.common.core.domain.entity.SysUser;
+import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.core.page.TableDataInfo;
 import com.ruoyi.common.helper.LoginHelper;
 import com.ruoyi.system.service.ISysDeptService;
@@ -64,6 +66,33 @@ class VlsAssistantAdministrationToolsTest {
         storage.set(LoginHelper.LOGIN_USER_KEY, actor);
     }
 
+    @Test
+    void personalListsRequireScopeAndShowTitlesWithoutInternalIdentifiers() {
+        com.ruoyi.workorder.domain.vo.WorkOrderVo row = new com.ruoyi.workorder.domain.vo.WorkOrderVo();
+        row.setTitle("现场核实"); row.setTaskName("处置节点"); row.setProcInsId("private-process");
+        row.setWorkorderStatus("processing"); row.setCreateTime(new java.util.Date(0));
+        when(workOrders.selectPageTodoWorkOrderList(any(),any(),argThat(p -> p.getPageSize()==20),
+            argThat(a -> "user-42".equals(a.getUserId()) && "tenant-1".equals(a.getTenantId()))))
+            .thenReturn(new TableDataInfo<>(Collections.singletonList(row), 21));
+        String answer=tools.execute("work_order_list","pending");
+        assertTrue(answer.contains("共 21 条")); assertTrue(answer.contains("列出 1 项"));
+        assertTrue(answer.contains("现场核实 · 处置节点 · 处理中 · 1970-01-01 08:00:00")); assertFalse(answer.contains("private-process"));
+        assertThrows(NotPermissionException.class,()->tools.execute("work_order_list","my"));
+    }
+
+    @Test void ownOrderStatusUsesTheInitiatorsDirectoryAndItsBusinessStatusFilter() {
+        assertThrows(NotPermissionException.class,()->tools.execute("work_order_count","my_finished"));
+        verifyNoInteractions(workOrders);
+        when(SaManager.getStpInterface().getPermissionList(any(),anyString())).thenReturn(Collections.singletonList("active-safety:workorder:my"));
+        for (String[] pair : new String[][] {{"my_finished","completed"},{"my_processing","processing"}}) {
+            when(workOrders.selectPageOwnWorkOrderList(any(),any(),any(),any())).thenReturn(new TableDataInfo<>(Collections.emptyList(), 8));
+            assertTrue(tools.execute("work_order_count",pair[0]).contains("8 条"));
+            verify(workOrders).selectPageOwnWorkOrderList(any(),argThat(bo -> pair[1].equals(bo.getWorkorderStatus())),any(),
+                argThat(actor -> "user-42".equals(actor.getUserId()) && "tenant-1".equals(actor.getTenantId())));
+        }
+        verify(workOrders,never()).selectPageFinishedWorkOrderList(any(),any(),any(),any());
+    }
+
     @AfterEach
     void restore() {
         SaTokenContextForThreadLocalStorage.clearBox();
@@ -89,5 +118,21 @@ class VlsAssistantAdministrationToolsTest {
             .thenReturn(new TableDataInfo<>(Collections.emptyList(), 3));
         assertTrue(tools.execute("work_order_count", "pending").contains("3 条"));
         assertThrows(NotPermissionException.class, () -> tools.execute("work_order_count", "completed"));
+    }
+
+    @Test void claimableCountsKeepCandidateGroupsAndRejectMismatchedSessions() {
+        LoginUser login = LoginHelper.getLoginUser();
+        SysUser candidate = new SysUser();
+        candidate.setUserId(login.getUserId());
+        candidate.setTenantId(login.getTenantId());
+        candidate.setDeptId("dispatch");
+        candidate.setJobId("duty");
+        assertSame(candidate, VlsAssistantAdministrationTools.requireCandidate(login, candidate));
+        candidate.setTenantId("other");
+        assertThrows(ServiceException.class, () -> VlsAssistantAdministrationTools.requireCandidate(login, candidate));
+        candidate.setTenantId(login.getTenantId());
+        candidate.setUserId("other");
+        assertThrows(ServiceException.class, () -> VlsAssistantAdministrationTools.requireCandidate(login, candidate));
+        assertThrows(ServiceException.class, () -> VlsAssistantAdministrationTools.requireCandidate(login, null));
     }
 }

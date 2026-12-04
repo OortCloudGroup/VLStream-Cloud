@@ -26,14 +26,15 @@ function fixture() {
     state.rows = rows
     const flow = createPredictionReview(async () => api, () => { state.expired = true })
     const native = createNativeRouter([{id:'annotation',starts:startsAnnotationFlow,run:()=>assert.fail('wrong handler')},
+        {id:'video',starts:q=>q==='预览检测框平移',run:()=>assert.fail('box move entered a device preview')},
         {id:'predictions',starts:startsPredictionList,continues:continuesPredictionList,run:flow.run}])
     const context = () => {
         const owner = state.identity
         return {allowed:path=>path===state.permitted,current:()=>true,identityCurrent:()=>state.identity===owner}
     }
     let last
-    async function send(question) {
-        const response = await native({question,conversationId:'chat'},last,context())
+    async function send(question,extra={}) {
+        const response = await native({question,conversationId:'chat',...extra},last,context())
         last = response?.data
         return last
     }
@@ -83,7 +84,7 @@ test('refuses wrong menu, cross-account continuation, a changed round and a cand
     state.permitted='/smart-annotation'
     await assert.rejects(send(list),/无权/)
     state.mode='active'
-    assert.match((await send('查看智能标注任务 #42 的待审核候选')).answer,/当前共有 2/)
+    assert.match((await send('查看智能标注任务 #42 的待审核候选')).answer,/当前任务共有 2/)
     const {predictionPreview} = await send('查看候选 #9007199254740999')
     state.identity='user-b'
     await assert.rejects(preview(predictionPreview),/失效/)
@@ -126,6 +127,56 @@ async function viewFirst(f) {
     return predictionPreview
 }
 
+test('spoken relabel requires a visible detection, a unique label and explicit save, and verifies the receipt',async()=>{
+    const f=fixture()
+    const origTask=f.api.getSmartTask
+    f.api.getSmartTask=async()=>({...await origTask(),labels:[{id:'5',name:'纸箱'},{id:'6',name:'箱包'}]})
+    const origSave=f.api.reviewSmartPrediction
+    f.api.reviewSmartPrediction=async(...args)=>{const ok=await origSave(...args);f.state.boxes=args[2].boxes;return ok}
+    await viewFirst(f)
+    assert.match((await f.send('把第二个目标改成箱包')).answer,/没有找到/)
+    assert.match((await f.send('把第一个目标改成木箱')).answer,/已有类别/)
+    assert.match((await f.send('把第一个目标改成箱包')).answer,/纸箱.*箱包/)
+    await f.send('取消类别修改')
+    assert.match((await f.send('确认保存类别修改')).answer,/没有待保存/)
+    await f.send('第一个框改为「箱包」')
+    assert.equal(f.state.writes.length,0)
+    assert.match((await f.send('确认这张的标注')).answer,/尚未保存/)
+    assert.match((await f.send('确认保存类别修改')).answer,/已核对每个目标/)
+    assert.deepEqual(f.state.writes[0].body,{skip:false,expectedRevision:f.state.revision,boxes:[{labelId:'6',x:4,y:2,width:7,height:8}]})
+    f.flow.clear()
+})
+
+test('moving a viewed detection requires an in-bounds preview and matching confirmation',async()=>{
+    const f=fixture(), save=f.api.reviewSmartPrediction
+    f.api.reviewSmartPrediction=async(...args)=>{const result=await save(...args);f.state.boxes=args[2].boxes;return result}
+    await viewFirst(f)
+    const move=dx=>f.send('预览检测框平移',{boxMove:{index:1,dx,dy:0}})
+    assert.match((await move(-5)).answer,/超出原图/)
+    assert.match((await move(5)).answer,/从 \(4, 2\) 移到 \(9, 2\)/)
+    assert.match((await f.send('确认这张的标注')).answer,/尚未保存的位置/)
+    await f.send('取消位置修改')
+    assert.match((await f.send('确认保存位置修改')).answer,/没有待保存/)
+    assert.equal(f.state.writes.length,0)
+    await move(5)
+    assert.match((await f.send('确认保存位置修改')).answer,/已核对/)
+    assert.deepEqual(f.state.writes[0].body.boxes,[{labelId:'5',x:9,y:2,width:7,height:8}])
+    f.flow.clear()
+})
+
+test('spoken edits never save a stale preview or report success when the service kept the old labels',async()=>{
+    for (const changed of [true,false]) {
+        const f=fixture(),get=f.api.getSmartTask
+        f.api.getSmartTask=async()=>({...await get(),labels:[{id:'5',name:'纸箱'},{id:'6',name:'箱包'}]})
+        await viewFirst(f)
+        await f.send('把第一个目标改成箱包')
+        if (changed) f.state.revision='b'.repeat(64)
+        await assert.rejects(f.send('确认保存类别修改'),changed?/已变化/:/回读的类别或检测框/)
+        assert.equal(f.state.writes.length,changed?0:1)
+        f.flow.clear()
+    }
+})
+
 test('requires a displayed candidate and an explicit single-image decision, then checks the saved state', async () => {
     const f = fixture()
     await f.send(list)
@@ -138,7 +189,7 @@ test('requires a displayed candidate and an explicit single-image decision, then
         assert.match((await f.send(ambiguous)).answer, /请明确/)
     }
     assert.equal(f.state.writes.length, 0)
-    assert.match((await f.send('请帮我确认这张的标注')).answer, /ACCEPTED/)
+    assert.match((await f.send('请帮我确认这张的标注')).answer, /正式标注已保存/)
     assert.deepEqual(f.state.writes, [{task:'42',id:predictionPreview.id,body:{skip:false, boxes:f.state.boxes, expectedRevision:f.state.revision}}])
     assert.match((await f.send('跳过这张')).answer, /先列出/)
     assert.equal(f.state.writes.length, 1)
@@ -153,11 +204,11 @@ test('submits only the editor changes or an explicit skip and never reuses a pre
     reopened.markViewed()
     await assert.rejects(f.review(target, {skip:true}), /先列出/)
     const boxes = [{...f.state.boxes[0], width:9}]
-    assert.match(await f.review(predictionPreview, {skip:false,boxes}), /ACCEPTED/)
+    assert.match(await f.review(predictionPreview, {skip:false,boxes}), /正式标注已保存/)
     assert.deepEqual(f.state.writes[0].body.boxes, boxes)
     f.state.review = 'PENDING'
     await viewFirst(f)
-    assert.match((await f.send('跳过这张')).answer, /SKIPPED/)
+    assert.match((await f.send('跳过这张')).answer, /图片已跳过/)
     assert.deepEqual(f.state.writes.at(-1).body, {skip:true, boxes:[], expectedRevision:f.state.revision})
     f.flow.clear()
 })
@@ -170,7 +221,7 @@ test('passes edited classification and pixel-mask regions through the original r
         const boxes = kind === 'image_classification' ? [{labelId:'5',confidence:null}]
             : [{labelId:'5',x:2,y:3,width:1,height:1,maskData}]
         const target = await viewFirst(f)
-        assert.match(await f.review(target, {skip:false,boxes}), /ACCEPTED/)
+        assert.match(await f.review(target, {skip:false,boxes}), /正式标注已保存/)
         assert.deepEqual(f.state.writes[0].body.boxes, boxes)
         f.flow.clear()
     }
@@ -185,13 +236,13 @@ test('requires a correction before adopting an incomplete semantic mask but allo
     view.markViewed('请为剩余像素指定类别后再确认。')
     await assert.rejects(f.review(predictionPreview,{skip:false}), /剩余像素/)
     assert.deepEqual(f.state.writes, [])
-    assert.match((await f.send('把当前候选先跳过吧')).answer, /SKIPPED/)
+    assert.match((await f.send('把当前候选先跳过吧')).answer, /图片已跳过/)
     f.flow.clear()
 })
 
 test('strict review rejects pilot, legacy, revised, concurrent, expired and unauthorized previews', async () => {
     for (const [change, afterView, failure] of [
-        [{phase:'PILOT_REVIEW'},false,/仅支持预览/], [{revision:undefined},false,/当前服务/],
+        [{phase:'PILOT_REVIEW'},false,/试标预览，不会写入正式标注/], [{revision:undefined},false,/当前服务/],
         [{phase:'CONFIRMING'},true,/只允许查看/], [{revision:'b'.repeat(64)},true,/已变化/],
         [{review:'ACCEPTED'},true,/已变化/], [{round:'52'},true,/轮次已变化/],
         [{identity:'other'},true,/失效/], [{permitted:null},true,/无权/],
@@ -225,4 +276,42 @@ test('does not double submit or claim success after ambiguous POST or contrary r
         assert.equal(requests, 1)
         f.flow.clear()
     }
+})
+
+test('spot checks use the service filter and refuse a candidate returned outside that filter', async () => {
+    const {send,state,api,flow,preview} = fixture()
+    const question = '查看大模型标注任务 #42 的待抽检图片'
+    api.smartPredictions = async (id, query) => {
+        assert.deepEqual([id,query],['42',{state:'PENDING',page:1,reviewKind:'SPOT_CHECK'}])
+        return {records:[state.rows[0]],total:1}
+    }
+    assert.match((await send(question)).answer,/1 张待抽检图片/)
+    const target = (await send('打开第一张')).predictionPreview
+    assert.equal(target.id,state.rows[0].candidate.id)
+    state.rows[0].candidate.llmReviewKind = 'PILOT'
+    await assert.rejects(preview(target))
+    await assert.rejects(send(question),/归属或状态/)
+    assert.equal(state.writes.length,0)
+    flow.clear()
+})
+test('named pending-image lookup resolves authorized tasks and asks before opening a duplicate', async () => {
+    const read=[], looked=[]
+    const llm={id:'21',mode:'llm',taskName:'烟雾火焰'}, compute={id:'22',mode:'model',taskName:'烟雾火焰'}
+    const api={async listSmartTasks({mode,taskName}) {assert.equal(taskName,'烟雾');looked.push(mode);return {records:[mode==='llm'?llm:compute],total:1}},
+        async getSmartTask(id){read.push(id);return {task:id==='21'?llm:compute,round:{id:'31',taskId:id}}},
+        async smartPredictions(){return {records:[],total:0}}}
+    const f=createPredictionReview(async()=>api)
+    const ctx={allowed:()=>true,current:()=>true,identityCurrent:()=>true}
+    const body={conversationId:'chat',question:'查看大模型标注的待审候选',namedPredictionTask:'烟雾'}
+    const choose=await f.run(body,ctx)
+    assert.match(choose.data.answer,/多个标注任务/)
+    assert.deepEqual(read,[])
+    const second=await f.run({conversationId:'chat',question:'第二个',resume:true},ctx)
+    assert.match(second.data.answer,/0 个待审候选/)
+    assert.deepEqual(read,['22','22'])
+    looked.length=0
+    const only=await f.run(body,{...ctx,allowed:path=>path==='/llm-smart-annotation'})
+    assert.match(only.data.answer,/0 个待审候选/)
+    assert.deepEqual(looked,['llm'])
+    f.clear()
 })

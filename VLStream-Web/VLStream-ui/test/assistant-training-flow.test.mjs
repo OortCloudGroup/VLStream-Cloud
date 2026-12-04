@@ -58,7 +58,7 @@ test('creates a draft without queueing; an explicit training start binds the exa
     assert.match(await a.send('创建训练任务「冒烟」，数据集「夜巡」，算法「物体检测」'), new RegExp(taskId))
     assert.deepEqual(a.calls.map(c => c[0]), ['create'])
     assert.match(await a.send('启动训练任务 #' + taskId + '，算力「免费 99」，1 轮'), /确认启动训练/)
-    assert.match(await a.send('确认启动训练'), /已向算力 #-99 提交/)
+    assert.match(await a.send('确认启动训练'), /训练任务「冒烟」已向算力「免费 99」提交/)
     assert.deepEqual(a.calls[1].slice(0,2), ['start', taskId])
     assert.equal(a.calls[1][2].datasetId, dataId)
     assert.equal(a.calls[1][2].datasetArtifactRef, a.dataset.datasetPath)
@@ -70,6 +70,7 @@ test('new training plus execution requires confirmation; rounds and publish opti
     const a = fixture()
     const preview = await a.send(createAndTrain)
     assert.match(preview, /1 轮.*自动保存模型关闭/)
+    assert.doesNotMatch(preview, /1950000000000000001|vls-dataset:|#-99|#42/)
     assert.equal(a.calls.length, 0)
     assert.match(await a.send('确认启动训练'), /已向算力/)
     assert.deepEqual(a.calls.map(c => c[0]), ['create','start'])
@@ -315,5 +316,124 @@ test('resuming the same submission reads the original receipt; following convers
     a.task.trainStatus='completed'
     a.task.modelOutputPath='pt'
     a.task.omConversionStatus='converting'
-    assert.match(await a.send('跟踪OM转换，训练任务 #' + taskId), /OM completed/)
+    assert.match(await a.send('跟踪OM转换，训练任务 #' + taskId), /OM 已完成/)
+})
+
+test('an OM queue waiting for a worker returns its own round without polling or resubmitting',async()=>{
+    const a=fixture()
+    Object.assign(a.task,{trainStatus:'completed',modelOutputPath:'best.pt',omConversionStatus:'converting',configParams:{cloudJobId:'round-a'}})
+    let reads=0
+    a.api.getTrainingStatus=async()=>{assert.equal(++reads,1);return wrapped({taskId,executionId:'round-a',omConversionPhase:'WAITING_WORKER'})}
+    assert.match(await a.send('跟踪OM转换，训练任务 #'+taskId),/等待转换容器接单.*尚无启动回执/s)
+    assert.equal(a.calls.length,0)
+})
+
+test('a spoken OM progress question or repeat conversion reads the existing record without writes',async()=>{
+    const a=fixture()
+    Object.assign(a.task,{trainStatus:'completed',modelOutputPath:'best.pt',omConversionStatus:'converting',configParams:{cloudJobId:'round-a'}})
+    a.api.getTrainingStatus=async()=>wrapped({taskId,executionId:'round-a',omConversionPhase:'WAITING_WORKER'})
+    assert.match(await a.send('训练任务「冒烟」的OM转换到哪一步了？'),/等待转换容器接单/)
+    assert.match(await a.send('转换模型，训练任务 #'+taskId),/未重复提交/)
+    assert.deepEqual(a.calls,[])
+})
+
+test('a two-file download identifies a partial delivery and reports only the verified file as downloaded',async()=>{
+    const a=fixture(),sha256='b'.repeat(64)
+    Object.assign(a.task,{trainStatus:'completed',modelOutputPath:'output/best.pt'})
+    a.api.hashArtifact=async()=>sha256
+    a.api.readTrainingArtifact=async(_id,type)=>{
+        if(type==='classes')throw Object.assign(Error('internal storage endpoint'),{response:{status:500}})
+        return {blob:new Blob(['PT']),size:2,sha256}
+    }
+    const delivered=[]
+    a.api.download=(_blob,name)=>delivered.push(name)
+    const result=await a.send('下载训练任务 #'+taskId+' 的 PT 和类别文件')
+    assert.match(result,/PT 已从当前 VLS 实际读取 2 字节/)
+    assert.match(result,/类别文件：下载服务返回 HTTP 500/)
+    assert.match(result,/所选文件未全部交付/)
+    assert.deepEqual(delivered,[taskId+'-best.pt'])
+    assert.doesNotMatch(result,/internal storage endpoint/)
+})
+
+test('tracking a paid archive pause returns a read-only order lookup instead of polling for an unattended restart',async()=>{
+    const a=fixture()
+    Object.assign(a.task,{trainStatus:'training',configParams:{cloudJobId:'job-100'}})
+    let reads=0
+    a.api.getTrainingStatus=async()=>{assert.equal(++reads,1);return wrapped({taskId,executionId:'job-100',executionState:'ARCHIVE_PENDING'})}
+    const result=await a.send('跟踪训练任务 #'+taskId)
+    assert.match(result,/查询执行轮次 #job-100 的归档恢复订单/)
+    assert.deepEqual(a.calls,[])
+})
+
+test('an archive recovery question requests the original job status and never starts another training',async()=>{
+    const a=fixture()
+    Object.assign(a.task,{trainStatus:'training',configParams:{cloudJobId:'old-job'}})
+    a.api.getTrainingStatus=async()=>wrapped({taskId,executionId:'old-job',executionState:'ARCHIVING',message:'产物回存暂未完成，将自动重试'})
+    const answer=await a.send('训练任务 #'+taskId+' 的模型回存失败了，怎么办？')
+    assert.match(answer,/old-job.*ARCHIVING/)
+    assert.match(answer,/将自动重试/)
+    assert.doesNotMatch(answer,/付费恢复归档/)
+    assert.deepEqual(a.calls,[])
+})
+
+test('conversion questions report only the named conversion and follow the same task across turns',async()=>{
+    const a=fixture()
+    Object.assign(a.task,{trainStatus:'completed',omConversionStatus:'converting',configParams:{cloudJobId:'round-a'}})
+    a.api.getTrainingPublication=async()=>{throw Error('not relevant to conversion')}
+    a.api.getTrainingStatus=async()=>wrapped({taskId,percentage:100})
+    const first=await a.send('训练任务「冒烟」的 OM 转换到哪一步了？')
+    assert.match(first,/已登记转换请求，尚未收到可核实的接单或启动回执/)
+    assert.doesNotMatch(first,/100%|已完成|自动发布|#|round-a/)
+    a.api.getTrainingStatus=async()=>wrapped({taskId,executionId:'round-a',omConversionPhase:'WORKER_STARTED'})
+    assert.match(await a.send('这次OM转换有人接单了吗？'),/已开始处理/)
+    a.api.getTrainingStatus=async()=>wrapped({taskId,executionId:'another-round',omConversionPhase:'COMPLETED'})
+    assert.match(await a.send('这次OM转换完成了吗？'),/已切换执行轮次/)
+    assert.deepEqual(a.calls,[])
+})
+
+test('a conversion download follow-up checks the same named task and never fetches a pending OM',async()=>{
+    const a=fixture()
+    Object.assign(a.task,{trainStatus:'completed',modelOutputPath:'best.pt',omConversionStatus:'converting'})
+    a.api.getTrainingStatus=async()=>wrapped({taskId})
+    await a.send('训练任务「冒烟」的 OM 转换到哪一步了？')
+    let reads=0
+    a.api.readTrainingArtifact=async()=>{reads++;throw Error('unexpected')}
+    assert.match(await a.send('帮我下载这次转换的 OM 文件'),/还没有可下载的 OM 文件/)
+    assert.equal(reads,0)
+    assert.deepEqual(a.calls,[])
+})
+
+test('a verify-only request does not hand a training artifact to the browser',async()=>{
+    const a=fixture(),digest='a'.repeat(64)
+    Object.assign(a.task,{trainStatus:'completed',modelOutputPath:'best.pt'})
+    a.api.hashArtifact=async()=>digest
+    a.api.readTrainingArtifact=async()=>({blob:new Blob(['ok']),size:2,sha256:digest})
+    a.api.download=()=>assert.fail('download was explicitly declined')
+    assert.match(await a.send('不要下载，只验证训练任务「冒烟」的 PT'),/实际读取 2 字节/)
+})
+
+test('OM catalog counts only registered files from the authorized directory without triggering conversion',async()=>{
+    const a=fixture()
+    a.api.getTrainingPage=async()=>wrapped({records:[{taskName:'等待中',omConversionStatus:'converting'},{taskName:'未生成'}],total:2})
+    const question='哪些训练任务有可以下载的 OM 文件？'
+    assert.match(await a.send(question),/2 个训练任务都没有登记 OM 文件。其中 1 个已登记转换请求/)
+    a.api.getTrainingPage=async()=>wrapped({records:[{taskName:'夜巡',omModelOutputPath:'private/key.om'}],total:1})
+    const reply=await a.send(question)
+    assert.match(reply,/1 个已登记 OM 文件。\n· 夜巡/)
+    assert.doesNotMatch(reply,/private|已下载/)
+    assert.deepEqual(a.calls,[])
+})
+
+test('conversion lookups only route fully specified read questions to the training service',async()=>{
+    const {isConversionLookup}=await import('../src/utils/assistantTrainingFlow.mjs')
+    assert.equal(isConversionLookup('训练任务「VLS助手GPU验收1202」的 OM 转换到哪一步了？'),true)
+    assert.equal(isConversionLookup('哪些训练任务有可下载的 OM 文件？'),true)
+    for(const text of ['把模型转换成OM','重新训练','下发模型','这个 OM 完成了吗，然后下发模型']) assert.equal(isConversionLookup(text),false)
+})
+
+test('a trailing no-download instruction preserves an explicit training file verification request', async()=>{
+    const {isTrainingFileCheck}=await import('../src/utils/assistantTrainingFlow.mjs')
+    assert.equal(isTrainingFileCheck('校验训练任务 #123 的 PT 和类别文件，不要下载'),true)
+    for(const text of ['不要校验训练任务的 PT 文件','如何校验训练任务的 PT 文件，不要下载','启动训练后校验 PT，不要下载'])
+        assert.equal(isTrainingFileCheck(text),false)
 })

@@ -162,6 +162,8 @@ public class VlsAssistantMemory {
             if (references.containsKey(tool)) {
                 if (turn.references.isEmpty()) turn.references = new HashMap<>();
                 turn.references.put(tool, references.get(tool));
+                if ("device_list".equals(tool) && references.containsKey("device_page"))
+                    turn.references.put("device_page",references.get("device_page"));
             }
         }
         return append(id, turn);
@@ -241,8 +243,14 @@ public class VlsAssistantMemory {
         for (Turn turn : turns) {
             if (seenRequestId == null || !seenRequestId.equals(turn.requestId) || !turn.tools.contains(listTool)) continue;
             List<String> ids = turn.references.get(listTool);
-            if (ids == null || ordinal < 1 || ordinal > ids.size()) throw missingSnapshot();
-            String candidate = ids.get(ordinal - 1);
+            List<String> page = "device_list".equals(listTool) ? turn.references.get("device_page") : null;
+            int index = ordinal;
+            if (page != null) {
+                if (page.size()!=5 || ordinal<=0) throw missingSnapshot();
+                index -= Integer.parseInt(page.get(2));
+            }
+            if (ids == null || index < 1 || index > ids.size()) throw missingSnapshot();
+            String candidate = ids.get(index - 1);
             if (resolved != null && !resolved.equals(candidate)) throw missingSnapshot();
             resolved = candidate;
         }
@@ -264,6 +272,25 @@ public class VlsAssistantMemory {
             request.setAttribute(ATTRIBUTE, refs, RequestAttributes.SCOPE_REQUEST);
         }
         return refs;
+    }
+
+    public List<String> devicePage(String conversation, String seen) {
+        if (seen == null || !UUID.matcher(seen).matches()) throw missingSnapshot();
+        List<String> found=null;
+        for (Turn turn:read(conversation)) {
+            if (!seen.equals(turn.requestId) || !turn.tools.contains("device_list")) continue;
+            List<String> page=turn.references.get("device_page");
+            if (page==null || page.size()!=5 || found!=null && !found.equals(page)) throw missingSnapshot();
+            found=page;
+        }
+        if (found==null) throw missingSnapshot();
+        return found;
+    }
+
+    static void captureDevicePage(List<String> page) {
+        if (RequestContextHolder.getRequestAttributes()==null) return;
+        Map<String,List<String>> refs=captured();
+        refs.put("device_page", refs.containsKey("device_page") ? Collections.emptyList() : page);
     }
 
     public static void capture(String tool, List<String> ids) {

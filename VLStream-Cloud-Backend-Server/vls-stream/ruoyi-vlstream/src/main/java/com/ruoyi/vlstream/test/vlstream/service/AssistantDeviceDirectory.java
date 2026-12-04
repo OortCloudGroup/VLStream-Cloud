@@ -41,9 +41,25 @@ public class AssistantDeviceDirectory {
                 ids.add(row.path("id").asText());
             });
             VlsAssistantMemory.capture("device_list", ids);
+            int total = stats.path("all".equals(scope) ? "total" : scope).asInt();
+            rememberPage(scope, "", 0, "", ids);
+            if (total > ids.size()) summary += " 可说“继续列出设备”查看余下设备。";
             if (!names.isEmpty()) summary += "\n列出 " + names.size() + " 台\n" + String.join("\n", names);
         }
         return summary + "\n来源：WVP 授权设备目录";
+    }
+
+    public String statusForReference(String id, int ordinal) {
+        List<String> matches = new ArrayList<>();
+        scan(catalog.page(1), "all", Integer.MAX_VALUE, row -> {
+            if (id.equals(row.path("id").asText())) {
+                String name = VlsAssistantDataTools.display(row.path("deviceName").asText(null));
+                String state = label(row.path("status").asText().toLowerCase(Locale.ROOT));
+                matches.add("刚才列表的第 " + ordinal + " 台是“" + name + "”，当前" + state + "。");
+            }
+        });
+        if (matches.size() != 1) throw new ServiceException("这台设备已不在当前可见目录中，请重新列出设备。", 404);
+        return matches.get(0);
     }
 
     public List<String> offlineEventIds() {
@@ -78,12 +94,50 @@ public class AssistantDeviceDirectory {
                     + label(status.toLowerCase(Locale.ROOT)) + "）");
             }
         });
-        if (list) VlsAssistantMemory.capture("device_list", ids);
+        if (list) {
+            VlsAssistantMemory.capture("device_list", ids);
+            rememberPage(scope, term, 0, "", ids);
+        }
         String answer = "名称或编号包含“" + VlsAssistantDataTools.display(keyword) + "”的"
             + ("all".equals(scope) ? "" : label(scope)) + "设备共 " + (counts[0] + counts[1] + counts[2]) + " 台。";
         if ("all".equals(scope)) answer += "在线 " + counts[0] + " 台、离线 " + counts[1] + " 台、状态未知 " + counts[2] + " 台。";
+        if (list && counts[0]+counts[1]+counts[2]>ids.size()) answer += " 可说“继续列出设备”查看余下设备。";
         if (!names.isEmpty()) answer += "\n列出 " + names.size() + " 台\n" + String.join("\n", names);
         return answer + "\n来源：WVP 授权设备目录";
+    }
+
+    private static String extend(String hash, String id) {
+        return org.apache.commons.codec.digest.DigestUtils.sha256Hex(hash + "\n" + id);
+    }
+
+    private static void rememberPage(String scope, String term, int start, String hash, List<String> ids) {
+        for (String id : ids) hash = extend(hash, id);
+        VlsAssistantMemory.captureDevicePage(java.util.Arrays.asList(scope,term,String.valueOf(start),String.valueOf(start+ids.size()),hash));
+    }
+
+    public String nextPage(List<String> cursor) {
+        String scope=cursor.get(0), term=cursor.get(1);
+        int start=Integer.parseInt(cursor.get(3));
+        String[] prefix={""};
+        int[] matched={0};
+        List<String> names=new ArrayList<>(), ids=new ArrayList<>();
+        scan(catalog.page(1),scope,Integer.MAX_VALUE,row -> {
+            if (!term.isEmpty() && !matches(row,term)) return;
+            String id=row.path("id").asText();
+            if (++matched[0]<=start) { prefix[0]=extend(prefix[0],id); return; }
+            if (ids.size()>=VlsAssistantDataTools.LIST_LIMIT) return;
+            ids.add(id);
+            names.add(VlsAssistantDataTools.display(row.path("deviceName").asText(null))+"（"
+                +label(row.path("status").asText().toLowerCase(Locale.ROOT))+"）");
+        });
+        if (matched[0]<start || !prefix[0].equals(cursor.get(4)))
+            throw new ServiceException("可见设备或排列顺序已经变化，请重新列出设备。",409);
+        if (ids.isEmpty()) return "这份设备列表已经显示完毕。";
+        VlsAssistantMemory.capture("device_list",ids);
+        rememberPage(scope,term,start,prefix[0],ids);
+        String answer="继续上一份设备列表，从第 "+(start+1)+" 台开始。";
+        if (matched[0]>start+ids.size()) answer+=" 可说“继续列出设备”查看更多。";
+        return answer+"\n列出 "+ids.size()+" 台\n"+String.join("\n",names)+"\n来源：WVP 授权设备目录";
     }
 
     private static boolean matches(JsonNode row, String term) {

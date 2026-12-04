@@ -26,7 +26,16 @@ public class VlsAssistantService {
     private final VlsAssistantDataTools data;
     private final LlmSystemProviderService providers;
     private final OpenAiVisionClient model;
-    private static final String NO_QUERY = "这个请求暂时没有可执行的业务结果。可以查业务数据，或输入“创建数据集「名称」”“把数据集「旧名」改为「新名」”“删除算法分类「名称」”。其他业务可说“打开”加菜单名，再问“当前页可以做什么”。";
+    private static final String NO_QUERY = "当前可用的查询无法核实这个问题，尚未取得业务结果。你最想核对哪项数据？";
+    private static String clarification(String scope) {
+        switch (scope) {
+            case "target": return "你想查哪一个对象？可以提供名称，或先让我列出可见记录，再按序号选择。";
+            case "period": return "你想查哪个时间范围？例如今天、昨天或最近七天。";
+            case "work_order_scope": return "你想查自己发起、待你办理、已办理，还是可签收的工单？";
+            case "event_duration": return "计算处理时长需要同一条告警的上报时间和办结时间。当前查询工具无法核实办结时间，因此没有计算结果。你可以先查告警列表和处理状态。";
+            default: return NO_QUERY;
+        }
+    }
     private static final Pattern DEVICE_COUNT = Pattern.compile("(?:我|我们|当前账号|当前租户|平台|系统)?(?:现在|目前|当前)?(?:一共|总共|共有|可见)?"
         + "(?:(?:有|共有|总共|共)?(?:多少|几)(?:个|台)?(在线|离线|未知)?(?:的)?(?:设备|摄像头|摄像机)"
         + "|(?:有|共)?(?:多少|几)(?:个|台)?(?:设备|摄像头|摄像机)(?:目前|现在|当前)?(?:是|处于)?(在线|离线|未知)(?:状态)?"
@@ -40,10 +49,12 @@ public class VlsAssistantService {
     @Data
     public static class Request {
         private String question;
+        private Integer reviewResultOrdinal, deviceStatusOrdinal, eventDetailOrdinal, eventDeliveryOrdinal, eventReviewCheckOrdinal;
         private List<String> history;
         private String conversationId;
         private String requestId;
         private String clarificationId;
+        private boolean modelPlannedQuery, deviceNextPage;
         private java.util.Map<String,String> referenceSnapshots;
     }
 
@@ -60,6 +71,10 @@ public class VlsAssistantService {
         private final VlsAssistantActionService.Preview preview;
         @lombok.Setter private String listSnapshotId;
         @lombok.Setter private String clarificationId;
+        @lombok.Setter private String reviewTaskId;
+        @lombok.Setter private String workOrderRecordId;
+        @lombok.Setter private String feedbackEvent;
+        @lombok.Setter private String deliveryEventId;
         @lombok.Setter private List<String> workflowStarts;
         @lombok.Setter private Boolean workflowMemoryHandled;
     }
@@ -68,7 +83,10 @@ public class VlsAssistantService {
         if (request == null || !validQuestion(request.question)) throw new ServiceException("问题须为 1 到 1000 字", 400);
         List<String> history = request.history == null ? Collections.emptyList() : request.history;
         if (history.size() > 6 || history.stream().anyMatch(value -> !validQuestion(value))) throw new ServiceException("对话上下文无效", 400);
-        List<Call> calls = plan(request.question.trim(), history);
+        List<Call> calls = plan(request.question.trim(), history, request.modelPlannedQuery);
+        if (!calls.isEmpty() && calls.get(0).tool == VlsAssistantQuery.clarify_query)
+            return new Answer(clarification(calls.get(0).scope), Collections.emptySet(), Instant.now().toString(),
+                Collections.emptyList(), null, null, false, null);
         if (!calls.isEmpty() && calls.get(0).tool == VlsAssistantQuery.guide_workflow) {
             Answer response = new Answer("这项业务可以从以下步骤办理。", Collections.emptySet(), Instant.now().toString(),
                 Collections.emptyList(), "guide_workflow", null, false, null);
@@ -111,15 +129,34 @@ public class VlsAssistantService {
             Instant.now().toString(), tools, sceneMode == null ? null : "edit_scene", sceneMode, selectDevices, null);
     }
 
-    private List<Call> plan(String question, List<String> history) {
+    private List<Call> plan(String question, List<String> history, boolean modelPlannedQuery) {
         Call common = commonQuery(normalize(question), history);
-        if (common != null) return Collections.singletonList(common);
+        if (!modelPlannedQuery && common != null) return Collections.singletonList(common);
         ObjectNode input = VlsAssistantQuery.JSON.createObjectNode();
         input.set("previous_user_questions", VlsAssistantQuery.JSON.valueToTree(history));
         input.put("question", question);
-        String raw = model.planBusinessQuery(providers.requireAuthorized(), VlsAssistantQuery.instructions(),
-            input.toString(), VlsAssistantQuery.functionSchema());
-        List<Call> calls = VlsAssistantQuery.parse(raw);
+        List<Call> calls = null;
+        String rules = VlsAssistantQuery.instructions();
+        String schema = VlsAssistantQuery.functionSchema();
+        String inputJson = input.toString();
+        String raw = null;
+        try {
+            raw = model.planBusinessQuery(providers.requireAuthorized(), rules, inputJson, schema);
+        } catch (ServiceException failure) {
+            if (!OpenAiVisionClient.TOOL_PLAN_LENGTH_LIMIT.equals(failure.getMessage())) throw failure;
+        }
+        if (raw != null) {
+            try { calls = VlsAssistantQuery.parse(raw); }
+            catch (ServiceException invalidPlan) {
+                if (!Integer.valueOf(422).equals(invalidPlan.getCode())) throw invalidPlan;
+            }
+        }
+        if (calls == null) {
+            // Retry only planning, before executing any business tools. Never replay raw model output.
+            String retryRules = rules + " 上次未得到完整有效的查询计划。请重新选择查询，每个 scope 必须属于所选工具。";
+            calls = VlsAssistantQuery.parse(model.planBusinessQuery(providers.requireAuthorized(),
+                retryRules, inputJson, schema, true, false));
+        }
         for (Call call : calls) {
             if (call.keyword != null && !question.contains(call.keyword)) {
                 boolean fromPriorSelection = !NAMED_FILTER.matcher(question).find() && REFERS_TO_SELECTION.matcher(question).find()
@@ -132,7 +169,8 @@ public class VlsAssistantService {
 
     // Fail closed if a model silently drops a common filter which these reporting APIs cannot express.
     private static boolean coversFilters(String question, List<Call> calls) {
-        if (calls.isEmpty() || calls.get(0).tool == VlsAssistantQuery.open_scene_editor || calls.get(0).tool == VlsAssistantQuery.guide_workflow) return true;
+        if (calls.isEmpty() || calls.get(0).tool == VlsAssistantQuery.clarify_query || calls.get(0).tool == VlsAssistantQuery.open_scene_editor || calls.get(0).tool == VlsAssistantQuery.guide_workflow) return true;
+        if (question.matches(".*(?:告警|事件|报警).*") && question.matches(".*(?:时长|平均.*分钟|平均用时|耗时).*")) return false;
         boolean explicitName = NAMED_FILTER.matcher(question).find();
         if (explicitName && calls.stream().noneMatch(call -> call.keyword != null)) return false;
         // Strip only an explicitly named identifier. A place in the question is not evidence that
@@ -149,11 +187,14 @@ public class VlsAssistantService {
         if (question.matches(".*(?:近[7七]天|过去[7七]天).*") && calls.stream().noneMatch(call -> "week".equals(call.scope))) return false;
         if (question.matches(".*(?:今天|今日|today).*") && question.matches(".*(?:告警|事件|报警|alerts?).*")
             && calls.stream().noneMatch(call -> "today".equals(call.scope) || "today_offline".equals(call.scope))) return false;
-        if (question.matches(".*(?:和|以及|分别|另外|同时|还有).*")) {
-            if (question.matches(".*(?:设备|摄像头|摄像机).*") && calls.stream().noneMatch(call ->
+        // An onboarding purpose is not a request to count the device inventory.
+        // Strip only this complete purpose clause. Filter and date checks above still see the entire request.
+        String requestedTopics = question.replaceFirst("^(?:我|我们)?(?:准备|打算|计划)(?:接入|接入到平台|接入到系统)(?:一种|一类|一台|一批)?新?(?:设备|摄像机|摄像头)[，,。]\\s*(?=(?:请|帮我|分别|查询|列出|查看))", "");
+        if (requestedTopics.matches(".*(?:和|以及|分别|另外|同时|还有).*")) {
+            if (requestedTopics.matches(".*(?:设备|摄像头|摄像机).*") && calls.stream().noneMatch(call ->
                 call.tool.name().startsWith("device_") || "today_offline".equals(call.scope))) return false;
             for (String[] topic : COMPOUND_TOPICS) {
-                if (question.matches(topic[0]) && calls.stream().noneMatch(call -> call.tool.name().startsWith(topic[1]))) return false;
+                if (requestedTopics.matches(topic[0]) && calls.stream().noneMatch(call -> call.tool.name().startsWith(topic[1]))) return false;
             }
         }
         return true;

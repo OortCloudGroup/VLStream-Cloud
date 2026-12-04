@@ -5,7 +5,7 @@ import java.util.regex.Pattern;
 
 /** Match complete user instructions only. IDs are kept as text, including composite alarm IDs. */
 final class AssistantIncidentCommand {
-    enum Kind { CLAIM, CLAIMABLE, TRANSFER_ORDER, COMPLETE_ORDER, CREATE_ORDER, REVIEW, REVIEW_RESULT, DECISION, STATUS, FEEDBACK }
+    enum Kind { DETAIL, CLAIM, CLAIMABLE, TRANSFER_ORDER, COMPLETE_ORDER, CREATE_ORDER, REVIEW, REVIEW_CHECK, REVIEW_RESULT, DECISION, STATUS, FEEDBACK, DELIVERY }
 
     // Local event IDs can begin with a camera's Chinese display name, followed by a date and sequence.
     private static final String ID = "(?:[\\p{L}\\p{N}]{1,100}-[0-9]{8}(?:-[0-9]{1,18})?|[A-Za-z0-9][A-Za-z0-9_.-]{0,127})";
@@ -21,6 +21,8 @@ final class AssistantIncidentCommand {
         "\\s*(?:创建|新建|转成|转为|转)一?(?:张|个)?工单(?:[，,]\\s*(?:使用|选择|流程[：:])\\s*([^，,\\r\\n]{1,75})[，,]\\s*(真实告警|误报))?");
     private static final Pattern ORDER_REPLY = Pattern.compile("(?:使用|选择)?\\s*([^，,\\r\\n]{1,75})[，,]\\s*(真实告警|误报)");
     private static final Pattern REVIEW = Pattern.compile("(?:提交|发起|立即)?(?:AI|大模型|视觉)?复核(?:一下)?(?:事件|告警)" + IDENTIFIER);
+    private static final Pattern REVIEW_CHECK = Pattern.compile("(?:这条|该)?(?:事件|告警)" + IDENTIFIER
+        + "\\s*(?:能否|能不能|可以|能|是否可以|为什么不能)(?:做|进行|发起)?(?:视觉|大模型|AI)?复核(?:吗)?[？?。]?");
     private static final Pattern RESULT = Pattern.compile("(?:查看|查询|跟踪|看看)(?:大模型|视觉)?复核任务" + IDENTIFIER + "\\s*(?:的)?(?:结果|状态|进度)?");
     private static final Pattern DECISION = Pattern.compile("(?:把|将)?复核任务" + IDENTIFIER +
         "\\s*(?:人工)?(?:判定为|确认为|改判为|标记为)\\s*(真实告警|确认事件|误报)");
@@ -30,6 +32,8 @@ final class AssistantIncidentCommand {
         "\\s*(?:反馈为|确认为)\\s*(真实告警|维保|误报)[，,]\\s*(待处理|已完成)(?:[，,]\\s*(?:反馈说明|处理结果|说明)[：:]\\s*(.{1,500}))?");
     private static final Pattern REPLY = Pattern.compile("(?:(?:事件|告警|工单|任务)?(?:编号|ID)\\s*[是为:：#]?\\s*)?(" + ID + ")");
     private static final Pattern POSITION = Pattern.compile("(?:刚才(?:列表(?:里|中)?)?的?)?第([0-9一二两三四五六七八九十]+)(?:个|张|条)(工单|事件|告警)");
+    private static final Pattern DETAIL = Pattern.compile("(?:看一下|看看|查看|查一下|打开|查询)?(?:刚才(?:列表(?:里|中)?)?的?)?第([0-9一二两三四五六七八九十]+)(?:条|个)(?:告警|事件)(?:的)?(?:详情|详细信息|具体情况)[？?]?");
+    private static final Pattern DELIVERY = Pattern.compile("(?:查一下|看看|查询|查看)?(?:这条|该)?(?:事件|告警)\\s*(?:编号|ID)?\\s*[:：#]?\\s*([0-9]{1,19}|LOOKUP)?\\s*(?:的)?(?:外部)?(?:上报状态|上报进度|上报回执|上报结果|投递状态|上报成功了吗|上报了吗|有没有上报成功|是否已上报|是否上报成功)[？?。]?");
 
     final Kind kind;
     final String id, state, classification, note;
@@ -40,8 +44,52 @@ final class AssistantIncidentCommand {
         this.kind = kind; this.id = id; this.state = state; this.classification = classification; this.note = note;
     }
 
+    static AssistantIncidentCommand detail(int ordinal) {
+        AssistantIncidentCommand result = new AssistantIncidentCommand(Kind.DETAIL, null, null, null, null);
+        result.ordinal = ordinal > 0 ? ordinal : -1;
+        return result;
+    }
+
+    static AssistantIncidentCommand forRequest(String text, Integer detailOrdinal, Integer deliveryOrdinal) {
+        AssistantIncidentCommand parsed = parse(text);
+        if (detailOrdinal == null && deliveryOrdinal == null) return parsed;
+        if (detailOrdinal != null && deliveryOrdinal != null)
+            throw new com.ruoyi.common.exception.ServiceException("请分别查询告警详情或上报回执。",422);
+        // A semantic read may not turn into a write. Explicit read intent and its ordinal win.
+        if (parsed != null) {
+            if (parsed.kind == Kind.DELIVERY || parsed.kind == Kind.DETAIL || parsed.kind == Kind.REVIEW_CHECK) return parsed;
+            throw new com.ruoyi.common.exception.ServiceException("请单独说明要查询的告警信息。",422);
+        }
+        if (deliveryOrdinal == null) return detail(detailOrdinal);
+        AssistantIncidentCommand delivery = new AssistantIncidentCommand(Kind.DELIVERY,null,null,null,null);
+        delivery.ordinal = deliveryOrdinal > 0 ? deliveryOrdinal : -1;
+        return delivery;
+    }
+
     static AssistantIncidentCommand parse(String input) {
         String question = input.trim().replaceFirst("^(?:(?:麻烦|请|帮我|给我)\\s*)+", "").replaceFirst("[。！]$", "").trim();
+        Matcher detail = DETAIL.matcher(question);
+        if (detail.matches()) {
+            return detail(AssistantOperationCommand.ordinal(detail.group(1)));
+        }
+        Matcher position = POSITION.matcher(question);
+        if (position.find() && !"工单".equals(position.group(2))) {
+            if (REVIEW_CHECK.matcher(question.substring(0,position.start()) + "事件 LOOKUP " + question.substring(position.end())).matches()) {
+                AssistantIncidentCommand result = new AssistantIncidentCommand(Kind.REVIEW_CHECK,null,null,null,null);
+                result.ordinal = AssistantOperationCommand.ordinal(position.group(1));
+                return result;
+            }
+            Matcher delivery = DELIVERY.matcher(question.substring(0,position.start()) + "事件 LOOKUP " + question.substring(position.end()));
+            if (delivery.matches()) {
+                AssistantIncidentCommand result = new AssistantIncidentCommand(Kind.DELIVERY,null,null,null,null);
+                result.ordinal = AssistantOperationCommand.ordinal(position.group(1));
+                return result;
+            }
+        }
+        Matcher delivery = DELIVERY.matcher(question);
+        if (delivery.matches()) return simple(Kind.DELIVERY,delivery);
+        Matcher check = REVIEW_CHECK.matcher(question);
+        if (check.matches()) return simple(Kind.REVIEW_CHECK, check);
         if (question.matches("(?s).*(?:可以吗|好吗|是否|能否|[?？])$")) return null;
         Matcher ordinal = POSITION.matcher(question);
         if (ordinal.find()) {

@@ -51,7 +51,7 @@
 
         <div class="header-right" :class="{ 'header-right--platform': tenantMode === 'multi' }">
           <LocaleSwitcher v-if="tenantMode !== 'multi' || rightInfoStatus !== 'ready'" />
-          <OortCloudPopover v-if="(tenantMode === 'multi' && rightInfoStatus === 'failed') || (tenantMode === 'single' && menuIsSystemAdmin)" :tenant-mode="tenantMode" />
+          <OortCloudPopover v-if="tenantMode === 'multi' || (tenantMode === 'single' && menuIsSystemAdmin)" :tenant-mode="tenantMode" />
 
           <RightInfoBar v-if="tenantMode === 'multi'" @ready-change="rightInfoStatus = $event ? 'ready' : 'failed'" />
 
@@ -80,8 +80,8 @@
         </div>
       </div>
     </el-header>
-    <AssistantOrb ref="assistantOrb" v-model="assistantDraft" v-model:anchor="assistantAnchor"
-      :visible="assistantCompactVisible" :expanded="businessAssistantOpen"
+    <AssistantOrb ref="assistantOrb" :model-value="assistantDraft" @update:model-value="editCapsuleDraft" v-model:anchor="assistantAnchor"
+      :visible="assistantCompactVisible && !scenePanelOpen" :expanded="businessAssistantOpen"
       :compact-mode="assistantCompactMode" :orb-state="assistantOrbVisualState"
       :pending="assistantPending || !!capsuleSubmission" :placeholder="assistantPlaceholder"
       @activate-orb="activateAssistantOrb" @open-panel="openBusinessAssistant"
@@ -90,8 +90,8 @@
 
     <BusinessAssistant v-if="assistantVisited" ref="assistantPanel" v-model="assistantDraft"
       v-model:anchor="assistantAnchor" :panel-origin="panelTransformOrigin"
-      :placeholder="assistantPlaceholder" :take-initial-question="takeCapsuleQuestion"
-      :visible="businessAssistantOpen" :scene-editor="sceneEditor"
+      :placeholder="assistantPlaceholder" :take-initial-question="takeCapsuleQuestion" :has-current-submission="hasCurrentSubmission"
+      :visible="businessAssistantOpen" :scene-editor="sceneEditor" :scene-mode="sceneMode" :close-preview="closeSquarePreview"
       :tenant-mode="tenantMode" :menu-groups="assistantMenuGroups"
       @close="closeBusinessAssistantToCapsule" @minimize-orb="minimizeBusinessAssistantToOrb"
       @open-scene="startSceneDraft" @ready="onAssistantPanelReady"
@@ -210,6 +210,7 @@ import SidebarMenuNode from './SidebarMenuNode.vue'
 import OortCloudPopover from './OortCloudPopover.vue'
 import { syncLlmAuthorization } from '@/utils/llmAuthorization'
 import { getOortCloudLoginIntent } from '@/utils/oortCloudLoginIntent.mjs'
+import { captureAssistantScope } from '@/utils/assistantPlatformScope.mjs'
 import { getOortCloudSession } from '@/utils/oortCloudSession'
 import PlatformHeaderRight from './PlatformHeaderRight.vue'
 import RightInfoBar from './RightInfoBar.vue'
@@ -274,8 +275,13 @@ function updatePanelOriginFromTrigger(triggerEl) {
 
 const assistantPlaceholder = computed(() => translatePhrase(assistantPromptExample(
   path => menuContainsPath(assistantMenuGroups.value, path), narrowViewport.value)))
+const sceneMode = shallowRef(null)
 const sceneEditor = shallowRef(null)
+const closeSquarePreview = shallowRef(null)
+const scenePanelOpen = ref(false)
 const sceneDraft = shallowRef(null)
+const sceneScope = ref(0)
+const sceneAllowed = () => menuContainsPath(assistantMenuGroups.value, '/video-square')
 let assistantTrigger
 
 function restoreAssistantTriggerFocus() {
@@ -324,17 +330,6 @@ function activateAssistantOrb(event) {
   }
 }
 
-function toggleBusinessAssistant(event) {
-  if (assistantShell.getState().mode === 'panel') {
-    capsuleSubmission.value = ''
-    assistantShell.togglePanel()
-    syncAssistantShellState()
-    restoreAssistantTriggerFocus()
-    return
-  }
-  openBusinessAssistant(event)
-}
-
 function onAssistantPanelReady() {
   updatePanelOriginFromTrigger(assistantTrigger)
   assistantShell.markPanelReady()
@@ -346,26 +341,42 @@ function onAssistantPendingChange(value) {
   syncAssistantShellState()
 }
 
+let capsuleScope
+function editCapsuleDraft(value) {
+  const session = getOortCloudSession(tenantMode.value)
+  if (assistantDraft.value && capsuleScope && !capsuleScope(session) && session.accessToken) {
+    clearAssistantDraft()
+    return
+  }
+  capsuleScope = captureAssistantScope(session)
+  assistantDraft.value = value
+}
+function hasCurrentSubmission() {
+  return Boolean(capsuleSubmission.value && capsuleSubmission.value === assistantDraft.value &&
+    authManager.isIdentityCurrent(draftIdentity) && capsuleScope?.(getOortCloudSession(tenantMode.value)))
+}
 function submitFromCapsule() {
   if (assistantShell.getState().mode === 'panel' || assistantPending.value || !assistantDraft.value.trim() || syncDraftIdentity()) return
   capsuleSubmission.value = assistantDraft.value
   openBusinessAssistant()
 }
 function takeCapsuleQuestion() {
-  const question = capsuleSubmission.value
+  const question = hasCurrentSubmission() ? capsuleSubmission.value : ''
   capsuleSubmission.value = ''
   return businessAssistantOpen.value && !syncDraftIdentity() && question === assistantDraft.value ? question : ''
 }
 async function startSceneDraft(draft) {
+  if (!sceneAllowed()) return
+  const scope = sceneScope.value
   const identity = authManager.getIdentitySnapshot()
   if (route.path !== '/video-square') await router.push('/video-square')
-  if (route.path !== '/video-square' || !authManager.isIdentityCurrent(identity)) return
-  sceneDraft.value = { ...draft, identity }
+  if (route.path !== '/video-square' || scope !== sceneScope.value || !sceneAllowed() || !authManager.isIdentityCurrent(identity)) return
+  sceneDraft.value = { ...draft, identity, scope }
   assistantShell.togglePanel()
   syncAssistantShellState()
 }
 watch(() => route.path, path => { if (path !== '/video-square') sceneDraft.value = null })
-provide(assistantKey, { visible: businessAssistantOpen, toggle: toggleBusinessAssistant, sceneEditor, sceneDraft })
+provide(assistantKey, { visible: businessAssistantOpen, restoreFocus: restoreAssistantTriggerFocus, sceneMode, sceneEditor, sceneDraft, sceneScope, sceneAllowed, scenePanelOpen, closeSquarePreview })
 const localEventRoute = computed(() => isLocalEventRoute(route.meta))
 
 //
@@ -373,6 +384,8 @@ const authManager = new AuthManager()
 let draftIdentity = authManager.getIdentitySnapshot()
 const draftEvents = ['vls-identity-changed', 'storage', 'focus', 'tokenUpdated', 'userTokenUpdated', 'crossSystemTokenUpdated', 'autoCrossSystemTokenUpdated']
 function clearAssistantDraft() {
+  sceneDraft.value = null
+  sceneScope.value++
   assistantDraft.value = ''
   capsuleSubmission.value = ''
   assistantShell.resetIdentityState()
@@ -425,9 +438,11 @@ const syncDefaultLlmAuthorization = () => {
   void syncLlmAuthorization(mode, {
     isCurrent: () => layoutActive && generation === llmSyncGeneration
       && tenantMode.value === mode && !localEventRoute.value
-  }).catch(() => {
+  }).catch(error => {
     if (loginIntent && layoutActive && generation === llmSyncGeneration) {
-      ElMessage.warning(uiText('OortCloud 登录后的模型授权未完成，请在大模型管理中重试。'))
+      ElMessage.warning(error?.code === 'LLM_AUTH_STATUS_UNAVAILABLE'
+        ? uiText('暂时无法读取大模型授权状态，请稍后重试。')
+        : uiText('OortCloud 登录后的模型授权未完成，请在大模型管理中重试。'))
     }
   })
 }

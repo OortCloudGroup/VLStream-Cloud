@@ -32,7 +32,10 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class AssistantIncidentOperations {
-    public interface LocalFeedback { void feedback(String id, String classification, String status, String note); }
+    public interface LocalFeedback {
+        void feedback(String id, String classification, String status, String note);
+        default String detail(String id) { throw new ServiceException("无法读取主动安全事件详情。", 503); }
+    }
     public interface EventOrders {
         List<String> choices(String eventId);
         VlsAssistantActionService.Result create(String eventId, String workflow, String classification, String requestId);
@@ -62,9 +65,32 @@ public class AssistantIncidentOperations {
 
     public VlsAssistantService.Answer handle(VlsAssistantService.Request request, VlsAssistantMemory memory) {
         String question = request.getQuestion().trim();
-        AssistantIncidentCommand command = AssistantIncidentCommand.parse(question);
+        if (request.getEventReviewCheckOrdinal() != null) {
+            requireReview();
+            String seen = request.getReferenceSnapshots() == null ? null : request.getReferenceSnapshots().get("event_list");
+            String id = memory.resolve(request.getConversationId(), "event_list", request.getEventReviewCheckOrdinal(), seen);
+            return inspectReview(id, true, "列表中第 " + request.getEventReviewCheckOrdinal() + " 条告警");
+        }
+        if (request.getReviewResultOrdinal() != null) {
+            StpUtil.checkPermission("vls:menu:llm-review-tasks");
+            String seen = request.getReferenceSnapshots() == null ? null : request.getReferenceSnapshots().get("review_task_list");
+            String id;
+            try {
+                id = memory.resolve(request.getConversationId(), "review_task_list", request.getReviewResultOrdinal(), seen);
+            } catch (ServiceException failure) {
+                if (!Integer.valueOf(422).equals(failure.getCode())) throw failure;
+                return answer("在刚才的复核列表中找不到这一项。请重新查询队列，再按显示的序号选择。", "视觉复核队列", null);
+            }
+            return reviewResult(id);
+        }
+        AssistantIncidentCommand command = AssistantIncidentCommand.forRequest(question, request.getEventDetailOrdinal(), request.getEventDeliveryOrdinal());
         if (command == null && request.getClarificationId() != null) command = resume(request);
         if (command == null) return null;
+        if (command.kind == AssistantIncidentCommand.Kind.DELIVERY) {
+            StpUtil.checkPermission("active-safety:events:list");
+            if (!mode.isMultiTenant()) return answer("当前是单租户环境，主动安全事件使用本地处置流程。", "事件管理", null);
+        }
+        if (command.kind == AssistantIncidentCommand.Kind.DETAIL) StpUtil.checkPermission("active-safety:events:list");
         if (command.ordinal != 0) {
             boolean order = command.kind == AssistantIncidentCommand.Kind.CLAIM || command.kind == AssistantIncidentCommand.Kind.COMPLETE_ORDER;
             if (command.kind == AssistantIncidentCommand.Kind.COMPLETE_ORDER || command.kind == AssistantIncidentCommand.Kind.TRANSFER_ORDER)
@@ -79,7 +105,27 @@ public class AssistantIncidentOperations {
                 command.taskId = pair[1];
             } else command = command.withId(target);
         }
+        if (command.kind == AssistantIncidentCommand.Kind.DETAIL) {
+            if (!mode.isMultiTenant()) return answer(local.detail(command.id), "主动安全事件", null);
+            EventManagement event = events.getOne(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<EventManagement>()
+                .eq("id", numericId(command.id)).eq("tenant_id", CloudAiService.tenant()).eq("is_deleted", 0)
+                .apply(com.ruoyi.vlstream.test.vlstream.mapper.VlsEventManagementMapper.EXCLUDE_REJECTED_REVIEWS));
+            if (event == null) throw new ServiceException("这条告警已无法查看，请重新查询列表。", 404);
+            String time = event.getReportTime() == null ? "未记录时间" : java.time.format.DateTimeFormatter
+                .ofPattern("yyyy-MM-dd HH:mm:ss").withZone(java.time.ZoneId.of("Asia/Shanghai")).format(event.getReportTime().toInstant());
+            return answer(time + " · " + StringUtils.defaultIfBlank(event.getEventType(), "未记录类型")
+                + (event.getEventStatus() == null ? "" : " · " + event.getEventStatus().getDescription())
+                + (StringUtils.isBlank(event.getReportLocation()) ? "" : "\n地点：" + event.getReportLocation())
+                + (StringUtils.isBlank(event.getEventDesc()) ? "" : "\n说明：" + event.getEventDesc()), "VLS 事件管理", null);
+        }
         boolean workOrder = command.kind == AssistantIncidentCommand.Kind.CLAIM || command.kind == AssistantIncidentCommand.Kind.CLAIMABLE;
+        if (command.kind == AssistantIncidentCommand.Kind.DELIVERY) {
+            if (command.id == null) return clarify(request, question, "请提供多租户事件编号，我会核对它的外部上报记录。", "事件上报记录");
+            long id = numericId(command.id);
+            VlsAssistantService.Answer result = answer(mode.deliveryProgress(CloudAiService.tenant(), id), "事件上报记录", null);
+            result.setDeliveryEventId(Long.toString(id));
+            return result;
+        }
         String source = workOrder ? "我的可签收工单" : "事件管理与复核";
         if (workOrder) {
             if (mode.isMultiTenant()) throw new ServiceException("当前租户模式不提供本地工单", 403);
@@ -123,8 +169,7 @@ public class AssistantIncidentOperations {
         }
         if (command.kind == AssistantIncidentCommand.Kind.REVIEW_RESULT) {
             StpUtil.checkPermission("vls:menu:llm-review-tasks");
-            LlmReviewTask task = reviews.detail(numericId(command.id));
-            return answer(reviewReceipt(task), source, null);
+            return reviewResult(command.id);
         }
         if (command.kind == AssistantIncidentCommand.Kind.CREATE_ORDER) {
             if (mode.isMultiTenant()) throw new ServiceException("本地事件转工单流程适用于单租户主动安全事件。", 422);
@@ -137,12 +182,12 @@ public class AssistantIncidentOperations {
                     + String.join("、", models) + "。例如“" + models.get(0) + "，真实告警”或“" + models.get(0) + "，误报”。", source);
             }
             VlsAssistantActionService.Result created = eventOrders.create(command.id, command.state, command.classification, request.getRequestId());
-            return answer(created.getMessage(), "事件工单", null);
+            VlsAssistantService.Answer receipt = answer(created.getMessage(), "事件工单", null);
+            receipt.setWorkOrderRecordId(created.getResourceId());
+            return receipt;
         }
-        if (command.kind == AssistantIncidentCommand.Kind.REVIEW) {
-            requireReview();
-            String summary = "对事件 " + command.id + " 的抓拍图片发起视觉复核，将使用已授权的视觉模型。";
-            return reviewPreview(command.id, summary);
+        if (command.kind == AssistantIncidentCommand.Kind.REVIEW || command.kind == AssistantIncidentCommand.Kind.REVIEW_CHECK) {
+            return inspectReview(command.id, command.kind == AssistantIncidentCommand.Kind.REVIEW_CHECK);
         }
         if (command.kind == AssistantIncidentCommand.Kind.DECISION) {
             StpUtil.checkPermission("vls:menu:llm-review-tasks");
@@ -151,6 +196,8 @@ public class AssistantIncidentOperations {
             boolean reject = "误报".equals(command.classification);
             String decision = reject ? "REJECTED" : "CONFIRMED";
             if (decision.equals(task.getReviewStatus())) return answer(current, source, null);
+            if (!manualReviewAllowed(task.getReviewStatus()))
+                return answer(current + "\n当前状态不开放人工判定。", source, null);
             String summary = current + "\n人工改判为" + command.classification + "。"
                 + (reject ? "主动安全列表将过滤此次误报。" : "将按业务流程关联或生成正式事件。");
             return reviewPreview("decision:" + command.id + ":" + task.getReviewStatus() + ":" + decision, summary);
@@ -172,7 +219,10 @@ public class AssistantIncidentOperations {
         String fingerprint = DigestUtils.sha256Hex(namespace(command.kind.name()) + "\n" + command.id + "\n"
             + command.classification + "\n" + command.state + "\n" + command.taskId + "\n" + command.note + "\n" + question);
         VlsAssistantActionService.Result receipt = actions.executeOnce(request.getRequestId(), fingerprint, () -> execute(selected));
-        return answer(receipt.getMessage(), source, null);
+        VlsAssistantService.Answer response = answer(receipt.getMessage(), source, null);
+        if (selected.kind == AssistantIncidentCommand.Kind.FEEDBACK) response.setFeedbackEvent(receipt.getResourceId());
+        if (selected.kind == AssistantIncidentCommand.Kind.STATUS && mode.isMultiTenant()) response.setDeliveryEventId(receipt.getResourceId());
+        return response;
     }
 
     private VlsAssistantService.Answer clarify(VlsAssistantService.Request request, String pending, String prompt, String source) {
@@ -291,7 +341,9 @@ public class AssistantIncidentOperations {
             task = reviews.manualDecisionIfUnchanged(numericId(args[1]), args[2], args[3]);
         } else {
             requireReview();
-            task = reviews.reviewExistingEvent(target);
+            String[] args = target.split("\n", -1);
+            if (args.length != 3 || !"event".equals(args[0])) throw new ServiceException("复核预览已失效，请重新核对。", 409);
+            task = reviews.reviewExistingEvent(args[1], args[2]);
         }
         return new VlsAssistantActionService.Result(reviewReceipt(task), String.valueOf(task.getId()));
     }
@@ -321,8 +373,51 @@ public class AssistantIncidentOperations {
     private static String reviewReceipt(LlmReviewTask task) {
         if (task == null || !CloudAiService.tenant().equals(task.getTenantId()))
             throw new ServiceException("当前租户没有此复核任务。", 404);
-        return "复核任务 " + task.getId() + "，当前状态 " + task.getReviewStatus() + "。" +
-            (StringUtils.isBlank(task.getReason()) ? "" : "\n判断依据：" + task.getReason());
+        return describeReview(task);
+    }
+
+    static boolean manualReviewAllowed(String state) {
+        return "MANUAL_REVIEW".equals(state) || "ERROR".equals(state) || "RETRY".equals(state) || "REJECTED".equals(state);
+    }
+
+    static String describeReview(LlmReviewTask task) {
+        String prefix = "复核任务 " + task.getId() + "：";
+        String verdict;
+        switch (StringUtils.defaultString(task.getReviewStatus())) {
+            case "PENDING": return prefix + "已受理，等待复核。";
+            case "PROCESSING": return prefix + "复核中，尚无最终结论。";
+            case "RETRY": return prefix + "本次复核未完成，正在等待后台重试。";
+            case "ERROR": return prefix + "复核失败，尚无最终结论。";
+            case "MANUAL_REVIEW": return prefix + "需要人工复核，尚无最终结论。";
+            case "CONFIRMED": verdict = "确认为真实告警"; break;
+            case "REJECTED": verdict = "判定为误报"; break;
+            default: return prefix + "当前状态未识别，请到复核详情核对。";
+        }
+        boolean manual = StringUtils.isNotBlank(task.getReviewedBy());
+        return prefix + (manual ? "人工复核" : "视觉复核") + verdict + "。"
+            + (!manual && task.getConfidence() != null ? "\n模型置信度：" +
+                task.getConfidence().movePointRight(2).stripTrailingZeros().toPlainString() + "%" : "")
+            + (StringUtils.isBlank(task.getReason()) ? "" : "\n判断依据：" + task.getReason())
+            + (StringUtils.isBlank(task.getFormalEventId()) ? "" : "\n关联正式事件：" + task.getFormalEventId());
+    }
+
+    VlsAssistantService.Answer inspectReview(String eventId, boolean checkOnly) {
+        return inspectReview(eventId, checkOnly, "这条告警");
+    }
+
+    private VlsAssistantService.Answer inspectReview(String eventId, boolean checkOnly, String label) {
+        requireReview();
+        LlmReviewTaskService.ReviewInput input = reviews.inspectExistingEvent(eventId);
+        if (input.existing != null) {
+            VlsAssistantService.Answer result = answer(reviewReceipt(input.existing), "大模型复核", null);
+            result.setReviewTaskId(String.valueOf(input.existing.getId()));
+            return result;
+        }
+        String summary = label + "有与原上报绑定的抓拍，已配置视觉模型 "
+            + input.provider.getModelName() + "。提交后会将图片发送给该模型，可能产生用量费用。";
+        if (checkOnly)
+            return answer(summary + " 本次仅检查条件，未提交复核。", "大模型复核", null);
+        return reviewPreview("event\n" + eventId + "\n" + input.fingerprint(), summary);
     }
 
     private static void requireReview() {
@@ -339,6 +434,13 @@ public class AssistantIncidentOperations {
     }
 
     private String namespace(String key) { return (mode.isMultiTenant() ? "incident-multi-" : "incident-single-") + key; }
+
+    private VlsAssistantService.Answer reviewResult(String id) {
+        LlmReviewTask task = reviews.detail(numericId(id));
+        VlsAssistantService.Answer result = answer(reviewReceipt(task), "视觉复核队列", null);
+        result.setReviewTaskId(String.valueOf(task.getId()));
+        return result;
+    }
 
     private static VlsAssistantService.Answer answer(String message, String source, VlsAssistantActionService.Preview preview) {
         return new VlsAssistantService.Answer(message, Collections.singleton(source), Instant.now().toString(),

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { assistantAnswerParagraphs, createAssistantConversation } from '../src/utils/assistantConversation.mjs'
-import { sceneDeviceIds } from '../src/utils/videoSquareScenes.mjs'
+import { isCurrentSceneEdit, sceneDeviceIds, sceneNeedsDeviceSelection } from '../src/utils/videoSquareScenes.mjs'
 
 function fixture(query, options = {}) {
     let identity = 'session-a'
@@ -9,6 +9,13 @@ function fixture(query, options = {}) {
     return { ...createAssistantConversation({ auth, query, ...options }), switchTenant() { identity = 'session-b' } }
 }
 const result = tools => ({ data: { answer: 'Fixture answer', tools, sources: [] } })
+
+test('shows the impact once while preserving distinct confirmation instructions', () => {
+    const preview = { id:'approval', summary:'删除分类（ID 123）。' }
+    assert.deepEqual(assistantAnswerParagraphs({answer:preview.summary,preview}), [])
+    assert.deepEqual(assistantAnswerParagraphs({answer:'请核对办理节点。',preview}), ['请核对办理节点。'])
+    assert.deepEqual(assistantAnswerParagraphs({answer:preview.summary}), [preview.summary])
+})
 
 test('connection failures expose a recoverable business message without raw database errors', async () => {
     const chat = fixture(async () => { throw Error('Failed to obtain JDBC Connection; ### SQL: SELECT private_table') })
@@ -57,6 +64,19 @@ test('follow-ups send only opaque conversation and request IDs; uncertain retrie
     await chat.send('denied')
     await chat.send('denied')
     assert.equal(sent.at(-2).requestId, sent.at(-1).requestId)
+})
+
+test('review queue follow-ups carry only the displayed request reference', async () => {
+    const sent = []
+    const chat = fixture(req => {
+        sent.push(req)
+        const receipt = result(['review_task_list'])
+        if (req.question === 'queue') receipt.data.listSnapshotId = req.requestId
+        return receipt
+    })
+    for (const q of ['queue','第二项的结果呢？','再看看']) await chat.send(q)
+    assert.deepEqual(sent[1].referenceSnapshots,{review_task_list:sent[0].requestId})
+    assert.deepEqual(sent[2].referenceSnapshots,{})
 })
 
 test('ordinal references are bound to the exact list displayed, and are cleared on missing receipts', async () => {
@@ -141,4 +161,40 @@ test('reset discards late requests and failure results even without an identity 
     await request
     assert.equal(chat.pending.value, false)
     assert.deepEqual(chat.turns.value, [])
+})
+
+test('only explicit edits to the visible scene go directly to the draft editor', () => {
+    const labelEdit = '修改当前 BIM 页面，把界面上显示的「实时预览」四个字改为「园区摄像头预览」，保留楼层按钮、已有点位和绑定，其余保持不变。'
+    assert.equal(isCurrentSceneEdit(labelEdit, 'bim'), true)
+    assert.equal(sceneNeedsDeviceSelection(labelEdit), false)
+    assert.equal(sceneNeedsDeviceSelection(labelEdit + '再把这些摄像头加进去'), true)
+    assert.equal(sceneNeedsDeviceSelection('保留原有绑定，再绑定「东门摄像头」'), true)
+    assert.equal(isCurrentSceneEdit('请把当前场景改为白天', 'bim'), true)
+    assert.equal(isCurrentSceneEdit('把当前 BIM 场景改为白天', 'bim'), true)
+    assert.equal(isCurrentSceneEdit('在本 bim 页面上增加楼层按钮', 'bim'), true)
+    assert.equal(isCurrentSceneEdit('把当前 BIM 场景改为白天', 'topology'), false)
+    assert.equal(isCurrentSceneEdit('在当前拓扑图中高亮离线设备', 'topology'), true)
+    for (const [q, mode] of [['把当前场景改为白天', 'video'], ['将当前时序图改成蓝色','bim'],
+        ['怎么把当前场景改为白天？','bim'], ['当前场景有多少设备','topology'],
+        ['不要把当前场景改为白天','bim'], ['把当前场景改为白天，然后查询设备','bim']])
+        assert.equal(isCurrentSceneEdit(q, mode), false)
+})
+
+test('internal dispatch details stay out of user-facing errors',async()=>{
+    const {assistantErrorMessage}=await import('../src/utils/assistantConversation.mjs')
+    const message=assistantErrorMessage(Error('Handler dispatch failed; nested exception is java.lang.NoSuchMethodError: com.ruoyi.internal'))
+    assert.match(message,/查询原记录/)
+    assert.doesNotMatch(message,/java|ruoyi|Handler/)
+})
+
+test('offers model settings only for the dedicated server signal', async () => {
+    for (const marker of [undefined, '/untrusted', 'model-settings']) {
+        const chat = fixture(async () => {
+            const error = new Error('model-settings')
+            error.response = { status: 503, headers: {'x-vls-assistant-recovery':marker} }
+            throw error
+        })
+        await chat.send('你能做什么？')
+        assert.equal(Boolean(chat.turns.value[0].modelUnavailable), marker === 'model-settings')
+    }
 })

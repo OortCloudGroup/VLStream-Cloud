@@ -4,14 +4,15 @@ import { createAssistantAnnotationFlow } from '../src/utils/assistantAnnotationF
 import { bulkAnnotationReceipt } from '../src/utils/assistantAnnotationReceipt.mjs'
 
 function taskView(mode, state, roundId = '981', roundNumber = 1) {
-    return {task:{id:'42',datasetId:'71',taskName:'抽检',taskState:state,mode,roundNumber,llmPrompt:'原要求'},
+    return {task:{id:'42',datasetId:'71',computeNodeId:'-99',taskName:'抽检',taskState:state,mode,roundNumber,llmPrompt:'原要求'},
         round:{id:roundId,taskId:'42',roundNumber,predictedCount:4}, counts:{ACCEPTED:1,PENDING:3},
-        canContinueLlm:true, roundActionGuards:true, maxRounds:4, pendingHard:0}
+        canContinueLlm:true, finishReviewRevision:'a'.repeat(64), roundActionGuards:true, maxRounds:4, pendingHard:0}
 }
 
 function fixture(extra = {}) {
     const writes = []
     const api = {
+        listComputeSelection: async()=>({data:[{id:'-99',schedulable:true}]}),
         listDataProjects: async () => ({total:1,records:[{id:'9007199254740999',annotationName:'夜巡'}]}),
         smartOptions: async () => ({labelCounts:[{count:3}],unlabeled:6,llmQualitySupported:true}),
         listSmartLlmProviders: async () => [{id:'17',name:'测试提供商'}], listSmartLlmModels: async () => ['vision'],
@@ -129,7 +130,7 @@ test('binds a vision annotation task to the selected project, provider and model
 test('rejects a changed review round and clears the pending action when access changes',async()=>{
     let round = 1
     const {send} = fixture({
-        getSmartTask:async()=>({task:{id:'42',mode:'llm',taskName:'验收',taskState:'REVIEW',roundNumber:round++}}),
+        getSmartTask:async()=>taskView('llm','REVIEW','981',round++),
         finishSmartTask:async()=>assert.fail('a changed round cannot finish'),
     })
     assert.match((await send('完成大模型标注任务 #42')).data.answer,/确认执行/)
@@ -185,4 +186,133 @@ test('a user-selected imported model can run on an admitted private node and nev
     }
     assert.equal(writes[0].sourceId,model.id)
     assert.equal(writes[0].computeNodeId,'567')
+})
+
+test('fractional epoch and image counts prompt for correction before choosing compute', async () => {
+    for (const option of ['训练 2.5 轮', 'epochs 2.5', '难例 1.5 张', '1.5 张难例']) {
+        const {send,writes} = fixture()
+        assert.match((await send('创建主动学习任务，' + option)).data.answer, /请按.*格式填写/)
+        assert.equal(writes.length,0)
+    }
+})
+
+test('finish routes pending spot checks to review both before preview and when confirming', async () => {
+    const view = {...taskView('llm','REVIEW'),pendingSpotChecks:1}
+    const {send} = fixture({getSmartTask:async()=>view,finishSmartTask:async()=>assert.fail('must review first')})
+    const command = '完成大模型标注任务 #42'
+    assert.equal((await send(command)).data.spotCheckTaskId,'42')
+    view.pendingSpotChecks = 0
+    assert.match((await send(command)).data.answer,/确认执行/)
+    view.pendingSpotChecks = 2
+    assert.match((await send('确认执行')).data.answer,/2 张待抽检图片/)
+})
+
+test('finish preview explains the effect on unreviewed model predictions', async () => {
+    const {send} = fixture({getSmartTask:async()=>taskView('model','REVIEW')})
+    assert.match((await send('完成指定模型标注任务 #42')).data.answer,/3 张候选待审核。这些预测不会写入正式标注/)
+})
+
+test('finish verifies the returned version in the original dataset even when a newer version exists',async()=>{
+    for (const found of [true,false]) {
+        const view=taskView('model','REVIEW'), receipt={id:'700',annotationId:'71',versionNumber:3,sampleCount:7,versionName:'夜巡复核'}
+        const {send}=fixture({getSmartTask:async()=>view,finishSmartTask:async()=>{view.task.taskState='COMPLETED';return receipt},
+            listDataVersions:async dataset=>{assert.equal(dataset,'71');return [{...receipt,id:'900',versionNumber:4},...(found?[receipt]:[])]}})
+        await send('完成指定模型标注任务 #42')
+        const result=await send('确认执行')
+        assert.match(result.data.answer,found?/V3「夜巡复核」，包含 7 个样本/:/没有核实对应的数据集版本/)
+    }
+})
+
+test('finish refuses an obsolete review summary and sends the newly approved revision', async () => {
+    const view = taskView('model','REVIEW'), calls = []
+    const {send} = fixture({getSmartTask:async()=>view,finishSmartTask:async(...args)=>calls.push(args)})
+    const command = '完成指定模型标注任务 #42'
+    await send(command)
+    view.finishReviewRevision = 'b'.repeat(64)
+    assert.match((await send('确认执行')).data.answer,/审核进度已变化/)
+    assert.deepEqual(calls,[])
+    await send(command)
+    await send('确认执行')
+    assert.deepEqual(calls,[['42',view.finishReviewRevision]])
+})
+
+test('an ineligible active learning dataset explains actual gaps and allows another choice in the same dialog',async()=>{
+    const {send,writes}=fixture({
+        getDataProject:async key=>({id:key,annotationName:'项目'+key}),
+        smartOptions:async key=>({datasetGenerated:key==='72',unlabeled:key==='72'?15:2,minUnlabeledImages:10,
+            minBoxesPerLabel:5,labelCounts:[{name:'烟雾',count:key==='72'?5:1}],sources:[{type:'system',id:'0',name:'基础模型'}]}),
+    })
+    await send('创建主动学习任务')
+    const denied=(await send('#71')).data.answer
+    for(const msg of ['训练包尚未就绪','未标图片 2 张','至少需要 10 张','烟雾','已有 1 个','至少需要 5 个'])assert.ok(denied.includes(msg))
+    assert.match((await send('#72')).data.answer,/基础模型/)
+    assert.deepEqual(writes,[])
+})
+
+test('dataset-first creation does not report missing labels when ungenerated packages omit statistics',async()=>{
+    const {send,writes}=fixture({smartOptions:async()=>({datasetGenerated:false})})
+    const answer=(await send('为数据集「夜巡」创建主动学习任务')).data.answer
+    assert.match(answer,/夜巡.*暂不能/)
+    assert.match(answer,/训练包尚未就绪/)
+    assert.doesNotMatch(answer,/没有可用标签|未标图片/)
+    assert.deepEqual(writes,[])
+})
+
+test('later rounds check remaining images without requiring a new training package',async()=>{
+    let writes=0
+    const {send}=fixture({getSmartTask:async()=>taskView('active','REVIEW'),smartOptions:async(id,first)=>{
+        assert.equal(id,'71');assert.equal(first,false);return {datasetGenerated:false,unlabeled:0}
+    },nextSmartRound:async()=>{writes++}})
+    assert.match((await send('开始下一轮主动学习 #42')).data.answer,/没有未标图片.*未启动.*完成主动学习任务 #42/)
+    assert.equal(await send('确认执行'),null)
+    assert.equal(writes,0)
+})
+
+test('vision pilot with only failed images reports the failed count and no usable predictions',async()=>{
+    const view=taskView('llm','PILOT_REVIEW')
+    view.round.predictedCount=0;view.round.llmFailedCount=1;view.counts={FAILED:1}
+    const {send}=fixture({getSmartTask:async()=>view})
+    const result=await send('查询大模型标注任务 #42')
+    assert.match(result.data.answer,/已预测 0 张/)
+    assert.match(result.data.answer,/本轮处理失败 1 张。.*没有生成可审核的预测/)
+})
+
+test('status explains only failures belonging to the selected task and round, without resubmission',async()=>{
+    const view=taskView('llm','PILOT_REVIEW')
+    view.round.llmFailedCount=1
+    const row={imageName:'bus.jpg',candidate:{taskId:'42',roundId:'981',reviewState:'FAILED',reviewError:'服务超时：内部跟踪信息'}}
+    const {send,writes}=fixture({getSmartTask:async()=>view,smartPredictions:async(id,params)=>{
+        assert.equal(id,'42');assert.deepEqual(params,{page:1,state:'FAILED'})
+        return {records:[row]}
+    }})
+    const answer=(await send('查询大模型标注任务 #42')).data.answer
+    assert.match(answer,/bus\.jpg：请求超时/);assert.doesNotMatch(answer,/内部跟踪信息/)
+    row.candidate.reviewError='标注失败步骤：读取原图'
+    assert.match((await send('查询大模型标注任务 #42')).data.answer,/bus\.jpg：在「读取原图」时失败/)
+    row.candidate.roundId='982'
+    assert.doesNotMatch((await send('查询大模型标注任务 #42')).data.answer,/bus\.jpg/)
+    assert.deepEqual(writes,[])
+})
+
+test('task choice uses the page that was shown, guides duplicate names and reads the selected task again',async()=>{
+    const calls=[]
+    const rows=['41','42','43'].map((id,i)=>({id,taskName:i?'夜巡':'早班',mode:'llm',createTime:'09:0'+i}))
+    const {send}=fixture({listSmartTasks:async({page})=>{calls.push(page);return {total:21,records:page===1?rows:[{id:'51',taskName:'晚班',mode:'llm'}]}},
+        getSmartTask:async key=>{calls.push(key);return {...taskView('llm','REVIEW'),task:{...taskView('llm','REVIEW').task,id:key}}}})
+    const answer=await send('查询大模型标注任务')
+    assert.match(answer.data.replyChoices[1].label,/2\. 夜巡 · 09:01/)
+    assert.match((await send('夜巡')).data.answer,/同名任务/)
+    rows.reverse()
+    await send('选第二个');assert.deepEqual(calls,[1,'42'])
+    await send('查询大模型标注任务');await send('下一页')
+    assert.match((await send('第二个')).data.answer,/不在本页/)
+    await send('晚班');assert.deepEqual(calls,[1,'42',1,2,'51'])
+})
+
+test('quoted task name resolves directly only on a complete unambiguous status lookup',async()=>{
+    let fetched=0
+    const {send}=fixture({listSmartTasks:async()=>({total:1,records:[{id:'42',taskName:'夜巡',mode:'llm'}]}),
+        getSmartTask:async()=>{fetched++;return taskView('llm','REVIEW')}})
+    await send('查询大模型标注任务「夜巡」');assert.equal(fetched,1)
+    await send('取消大模型标注任务「夜巡」');assert.equal(fetched,1)
 })

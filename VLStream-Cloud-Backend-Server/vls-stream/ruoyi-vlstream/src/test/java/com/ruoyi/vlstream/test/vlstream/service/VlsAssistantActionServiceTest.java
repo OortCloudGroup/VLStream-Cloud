@@ -97,6 +97,23 @@ class VlsAssistantActionServiceTest {
         row.setAnnotationName(name);
         return row;
     }
+    @Test void deliveryQuestionsRequireTheEventGrantAndUseOnlyTheSignedInTenant() {
+        VlsEventReportApplicationService mode = mock(VlsEventReportApplicationService.class);
+        AssistantIncidentOperations incidents = new AssistantIncidentOperations(service, mode, null, null, null, null, null, null, null);
+        VlsAssistantService.Request request = new VlsAssistantService.Request();
+        request.setQuestion("这条告警上报成功了吗？");
+        assertThrows(NotPermissionException.class, () -> incidents.handle(request,null));
+        verifyNoInteractions(mode);
+        permissions.add("active-safety:events:list");
+        request.setQuestion("事件 123 上报成功了吗？");
+        assertNull(incidents.handle(request,null).getDeliveryEventId());
+        verify(mode,never()).deliveryProgress(anyString(),anyLong());
+        when(mode.isMultiTenant()).thenReturn(true);
+        when(mode.deliveryProgress("tenant-1",123L)).thenReturn("等待重试");
+        assertEquals("123", incidents.handle(request,null).getDeliveryEventId());
+        verify(mode).deliveryProgress("tenant-1",123L);
+    }
+
     @Test void localFeedbackCollectsMissingClassificationAndWritesTheAuthoritativeReceipt() {
         permissions.add("active-safety:events:list");
         AssistantIncidentOperations.LocalFeedback local = mock(AssistantIncidentOperations.LocalFeedback.class);
@@ -108,17 +125,63 @@ class VlsAssistantActionServiceTest {
         request.setQuestion("把事件 alarm-101-1 改为已完成，处理结果：已修复");
         VlsAssistantService.Answer clarified = incidents.handle(request, null);
         assertTrue(clarified.getAnswer().contains("请补充判定"));
+        assertNull(clarified.getFeedbackEvent());
         verifyNoInteractions(local);
         request.setQuestion("真实告警");
         request.setRequestId(UUID.randomUUID().toString());
         assertNull(incidents.handle(request, null));
         request.setClarificationId(clarified.getClarificationId());
-        assertTrue(incidents.handle(request, null).getAnswer().contains("alarm-101-1"));
+        assertEquals("alarm-101-1", incidents.handle(request, null).getFeedbackEvent());
         assertTrue(incidents.handle(request, null).getAnswer().contains("alarm-101-1"));
         verify(local).feedback("alarm-101-1", "真实告警", "已完成", "已修复");
         request.setRequestId(UUID.randomUUID().toString());
         request.setQuestion("误报");
         assertThrows(ServiceException.class, () -> incidents.handle(request, null));
+    }
+
+    @Test void reviewQueueOrdinalReadsOnlyDisplayedTaskAndChecksCurrentPermissionAndTenant() {
+        LlmReviewTaskService reviews = mock(LlmReviewTaskService.class);
+        AssistantIncidentOperations incidents = new AssistantIncidentOperations(service,null,reviews,null,null,null,null,null,null);
+        VlsAssistantMemory memory = mock(VlsAssistantMemory.class);
+        VlsAssistantService.Request req = new VlsAssistantService.Request();
+        String conversation=UUID.randomUUID().toString(), seen=UUID.randomUUID().toString();
+        req.setConversationId(conversation); req.setQuestion("第二项有结果了吗？"); req.setReviewResultOrdinal(2);
+        req.setReferenceSnapshots(java.util.Collections.singletonMap("review_task_list",seen));
+        when(memory.resolve(conversation,"review_task_list",2,seen)).thenReturn("52");
+        assertThrows(cn.dev33.satoken.exception.NotPermissionException.class,()->incidents.handle(req,memory));
+        verifyNoInteractions(memory,reviews);
+        permissions.add("vls:menu:llm-review-tasks");
+        com.ruoyi.vlstream.test.vlstream.pojo.entity.LlmReviewTask task=new com.ruoyi.vlstream.test.vlstream.pojo.entity.LlmReviewTask();
+        task.setId(52L);task.setReviewStatus("RETRY");task.setTenantId("tenant-1");
+        when(reviews.detail(52L)).thenReturn(task);
+        VlsAssistantService.Answer result=incidents.handle(req,memory);
+        assertTrue(result.getAnswer().contains("等待后台重试"));assertEquals("52",result.getReviewTaskId());assertNull(result.getPreview());
+        task.setTenantId("another-tenant");assertThrows(ServiceException.class,()->incidents.handle(req,memory));
+        req.setReviewResultOrdinal(3);
+        when(memory.resolve(conversation,"review_task_list",3,seen)).thenThrow(new ServiceException("missing",422));
+        assertTrue(incidents.handle(req,memory).getAnswer().contains("找不到这一项"));
+        verify(reviews,times(2)).detail(52L);verifyNoMoreInteractions(reviews);
+    }
+
+    @Test void ordinalReviewCheckUsesDisplayedEventWithoutCreatingAPreviewOrSubmitting() {
+        LlmReviewTaskService reviews = mock(LlmReviewTaskService.class);
+        AssistantIncidentOperations incidents = new AssistantIncidentOperations(service,null,reviews,null,null,null,null,null,null);
+        VlsAssistantMemory memory = mock(VlsAssistantMemory.class);
+        VlsAssistantService.Request req = new VlsAssistantService.Request();
+        String conversation=UUID.randomUUID().toString(), snapshot=UUID.randomUUID().toString();
+        req.setQuestion("第二条能不能视觉复核？"); req.setConversationId(conversation); req.setEventReviewCheckOrdinal(2);
+        req.setReferenceSnapshots(java.util.Collections.singletonMap("event_list",snapshot));
+        assertThrows(NotPermissionException.class, () -> incidents.handle(req,memory));
+        verifyNoInteractions(reviews,memory);
+        permissions.addAll(Arrays.asList("active-safety:events:list", "vls:menu:llm-review-tasks"));
+        when(memory.resolve(conversation,"event_list",2,snapshot)).thenReturn("alarm-002");
+        com.ruoyi.vlstream.test.vlstream.pojo.entity.LlmProvider provider=new com.ruoyi.vlstream.test.vlstream.pojo.entity.LlmProvider();
+        provider.setModelName("test-vision");
+        when(reviews.inspectExistingEvent("alarm-002")).thenReturn(new LlmReviewTaskService.ReviewInput(null,null,provider,null));
+        VlsAssistantService.Answer answer=incidents.handle(req,memory);
+        assertTrue(answer.getAnswer().contains("第 2 条")); assertFalse(answer.getAnswer().contains("alarm-002"));
+        assertNull(answer.getPreview());
+        verify(reviews).inspectExistingEvent("alarm-002"); verifyNoMoreInteractions(reviews);
     }
 
     @Test void submittingAReviewRequiresTheOriginalGrantsAndReturnsTheRealPendingTask() {
@@ -128,17 +191,29 @@ class VlsAssistantActionServiceTest {
             reviews, null, null, null, null, null, null);
         VlsAssistantService.Request request = new VlsAssistantService.Request();
         request.setQuestion("立即复核事件 alarm-101-1");
+        com.ruoyi.vlstream.test.vlstream.pojo.entity.LlmProvider provider = new com.ruoyi.vlstream.test.vlstream.pojo.entity.LlmProvider();
+        provider.setModelName("test-vision");
+        LlmReviewTaskService.ReviewInput checked = new LlmReviewTaskService.ReviewInput(
+            new cn.hutool.json.JSONObject().set("mqttPayload",new cn.hutool.json.JSONObject().set("algorithmId","11")),
+            new com.ruoyi.vlstream.test.vlstream.pojo.entity.AlgorithmLlmReviewConfig(),provider,null);
+        when(reviews.inspectExistingEvent("alarm-101-1")).thenReturn(checked);
         String previewId = incidents.handle(request, null).getPreview().getId().substring(7);
-        verifyNoInteractions(reviews);
+        verify(reviews,never()).reviewExistingEvent(anyString(),anyString());
         permissions.remove("vls:menu:llm-review-tasks");
         assertThrows(NotPermissionException.class, () -> incidents.confirmReview(previewId));
         permissions.add("vls:menu:llm-review-tasks");
         com.ruoyi.vlstream.test.vlstream.pojo.entity.LlmReviewTask task = new com.ruoyi.vlstream.test.vlstream.pojo.entity.LlmReviewTask();
         task.setTenantId("tenant-1"); task.setId(51L); task.setReviewStatus("PENDING");
-        when(reviews.reviewExistingEvent("alarm-101-1")).thenReturn(task);
-        assertTrue(incidents.confirmReview(previewId).getMessage().contains("PENDING"));
+        when(reviews.reviewExistingEvent("alarm-101-1",checked.fingerprint())).thenReturn(task);
+        VlsAssistantActionService.Result receipt = incidents.confirmReview(previewId);
+        assertEquals("51", receipt.getResourceId());
+        assertEquals("复核任务 51：已受理，等待复核。", receipt.getMessage());
         assertThrows(ServiceException.class, () -> incidents.confirmReview(previewId));
-        verify(reviews).reviewExistingEvent("alarm-101-1");
+        verify(reviews).reviewExistingEvent("alarm-101-1",checked.fingerprint());
+        when(reviews.inspectExistingEvent("alarm-101-1")).thenReturn(new LlmReviewTaskService.ReviewInput(null,null,null,task));
+        VlsAssistantService.Answer existing = incidents.handle(request, null);
+        assertNull(existing.getPreview());
+        assertEquals("51", existing.getReviewTaskId());
     }
     @Test void createReturnsSameReceiptAndRejectsChangedReplay() {
         String id = UUID.randomUUID().toString();

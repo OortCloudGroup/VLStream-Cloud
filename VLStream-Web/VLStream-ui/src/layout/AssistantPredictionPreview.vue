@@ -4,7 +4,7 @@
         <button v-if="!selection && !loading" type="button" class="preview-button" @click="open">{{ $tp('查看原图与标注') }}</button>
         <small v-if="hint && !selection && !message">{{ $tp(hint) }}</small>
         <SmartAnnotationReview v-if="selection" :item="selection.item" :labels="selection.labels"
-            :annotation-type="selection.item.annotationType" :llm="selection.llm" :read-only="Boolean(selection.readOnlyReason) || !displayed" :saving="saving"
+            :annotation-type="selection.item.annotationType" :llm="selection.llm" :read-only="Boolean(selection.readOnlyReason) || !displayed" :saving="saving" :read-only-reason="selection.readOnlyReason"
             :title="$tp('待审候选') + ' · ' + $tp(selection.review)" @preview-ready="markDisplayed" @close="close" @save="save" />
     </div>
 </template>
@@ -71,7 +71,8 @@ function markDisplayed({url:source, acceptHint}) {
     try {
         selection.value.markViewed(acceptHint)
         displayed.value = true
-        hint.value = selection.value.readOnlyReason || acceptHint || '可回复“确认这张的标注”或“跳过这张”。'
+        hint.value = selection.value.readOnlyReason || acceptHint || (selection.value.item.annotationType==='object_detection'
+            ? '可回复“把第一个目标改成……”修改类别，也可以确认或跳过这张图。' : '可回复“确认这张的标注”或“跳过这张”。')
     } catch (error) {
         close()
         message.value = error.message

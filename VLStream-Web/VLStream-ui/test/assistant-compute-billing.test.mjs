@@ -135,3 +135,19 @@ test('the account grant is requested explicitly before any balance API and never
     assert.match(await f.send('同意查询余额'), /1000 quota（10 CNY），已冻结 200 quota/)
     assert.deepEqual(f.history, ['account'])
 })
+
+test('a paused training job finds its own original order without requesting a quote or reserving funds',async()=>{
+    const f=fixture(),target='job-100',question='查询执行轮次 #job-100 的归档恢复订单'
+    Object.assign(f.run,{state:'COMPLETED',archiveRecoveryAvailable:true,recoverableJobIds:[target]})
+    const older={...f.run,runId:'prior-attempt',archiveRecoverySourceRunId:f.run.runId}
+    const other={...f.run,runId:'another-order',recoverableJobIds:['job-1000']}
+    f.api.listComputePaidRuns=async()=>({data:[older,other,f.run]})
+    assert.match(await f.send(question),/付费恢复归档「order-1」/)
+    assert.deepEqual(f.history,['get:order-1'])
+    f.api.listComputePaidRuns=async()=>({data:[older,{...other,recoverableJobIds:[target]}]})
+    assert.match(await f.send(question),/未能.*唯一/)
+    f.run.recoverableJobIds=[]
+    f.api.listComputePaidRuns=async()=>({data:[older]})
+    assert.match(await f.send(question),/已变化/)
+    assert.deepEqual(f.history,['get:order-1','get:order-1'])
+})

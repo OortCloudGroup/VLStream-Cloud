@@ -22,6 +22,25 @@ public class VlsAssistantController {
     private final VlsAssistantEntryService assistant;
     private final VlsAssistantPagePlanner pagePlanner;
 
+    private final com.ruoyi.vlstream.test.vlstream.service.AssistantTurnPlanner turns;
+
+    @org.springframework.web.bind.annotation.GetMapping("/access")
+    public R<Boolean> access(HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return R.data(true);
+    }
+
+    @PostMapping("/turn")
+    public R<java.util.Map<String,String>> turn(@RequestBody com.ruoyi.vlstream.test.vlstream.service.AssistantTurnPlanner.Input input, HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        java.util.Map<String,String> plan = turns.plan(input);
+        if (plan.containsKey("checkReviewEvent")) {
+            CloudAiService.tenant();
+            return R.data(java.util.Collections.singletonMap("answer",assistant.checkReviewEligibility(plan.get("checkReviewEvent"))));
+        }
+        return R.data(plan);
+    }
+
     @PostMapping("/page-plan")
     public R<VlsAssistantPagePlanner.Step> plan(@RequestBody VlsAssistantPagePlanner.Input input, HttpServletResponse response) {
         CloudAiService.tenant();

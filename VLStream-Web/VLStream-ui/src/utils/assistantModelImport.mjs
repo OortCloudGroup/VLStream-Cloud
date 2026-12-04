@@ -15,7 +15,7 @@ const unquoted = text => text.replace(/[「“"][^」”"]*[」”"]/g, ' ')
 
 export function startsModelImport(text) {
     const intent = unquoted(text)
-    return allowsModelImport(text) &&
+    return !/(?:校验|核验|验证|下载).*(?:刚(?:刚|才)?|已(?:经)?|上次)(?:导入|上传)的/.test(intent) && allowsModelImport(text) &&
         /(?:导入|上传|入库|放进模型库|存入模型库)/.test(intent) &&
         !/(?:删除|移除|修改|查看|统计|查询|列出|取消|下载|已经|已成功|刚才|上次).{0,12}(?:导入|上传)/u.test(intent)
 }
@@ -56,6 +56,7 @@ export function createModelImportFlow() {
             return reply('已取消本次模型导入。')
         }
         const fields = importFields(text)
+        if (start && text === '导入已有模型' && ['zip','files'].includes(ctx.pickerMode)) fields.mode = ctx.pickerMode
         const fieldReply = /^(?:改用|改成|换成|类型|模型|所属算法|目标算法|算法|名称|命名|取名|版本|用|文件|ZIP|PT|图像分类|目标检测|物体检测|实例分割|语义分割)/i.test(text)
         if (!start && (!fieldReply || /[？?]|如何|怎么|为什么|不想|不要|吗[。！!]?$/u.test(unquoted(text)) || !Object.keys(fields).length)) {
             draft = undefined

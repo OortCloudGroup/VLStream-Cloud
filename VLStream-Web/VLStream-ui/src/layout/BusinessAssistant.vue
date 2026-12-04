@@ -33,7 +33,15 @@
                     </div>
                 </header>
             <div ref="thread" class="assistant-thread" role="log" aria-live="polite">
-                <div v-if="!turns.length" class="assistant-starters">
+                <div v-if="!accessReady" class="assistant-starters" role="status">
+                    <h3>{{ tp('连接 OortCloud') }}</h3>
+                    <p>{{ tp(accessNotice) }}</p>
+                    <div class="assistant-chips">
+                        <button v-if="!platformSignedIn" type="button" @click="loginForAssistant">{{ tp('登录 OortCloud') }}</button>
+                        <button v-else type="button" @click="refreshAccess">{{ tp('重新检查授权') }}</button>
+                    </div>
+                </div>
+                <div v-else-if="!turns.length" class="assistant-starters">
                     <h3>{{ tp('有什么可以帮您？') }}</h3>
                     <p>{{ tp('在 VLS 中查询业务数据，或选择下方操作。') }}</p>
                     <div class="assistant-chips">
@@ -43,14 +51,26 @@
                         </button>
                     </div>
                 </div>
-                <article v-for="(turn, index) in turns" :key="index" class="assistant-turn" :data-turn-index="index" tabindex="-1">
-                    <div v-if="!turn.continuation" class="assistant-question" data-i18n-ignore translate="no">{{ turn.question }}</div>
+                <article v-for="(turn, index) in (accessReady ? turns : [])" :key="index" class="assistant-turn" :data-turn-index="index" tabindex="-1">
+                    <div v-if="!turn.continuation" class="assistant-question" data-i18n-ignore translate="no">{{ turn.displayQuestion || turn.question }}</div>
                     <template v-if="turn.result">
                         <div class="assistant-answer" data-i18n-ignore translate="no">
-                            <p v-for="(paragraph, part) in assistantAnswerParagraphs(turn.result, translateUiMessage)" :key="part">{{ paragraph }}</p>
+                            <AssistantReplyText :lines="turn.result.choicePrompt && !wantsIdentifiers(turn.question) ? [tp(turn.result.choicePrompt)] : assistantAnswerParagraphs(turn.result, translateUiMessage)" :question="turn.question" :tp="tp"
+                                :confirmation="/确认执行|确认创建/.test(turn.result.answer)" />
+                            <div v-if="(turn.result.pendingField === 'dataset_type' || ['dataset','annotation','predictions','model-files'].includes(turn.result.nativeFlow)) && turn.result.replyChoices?.length && index===turns.length-1 && !pending" class="assistant-links">
+                                <button v-for="(choice,n) in turn.result.replyChoices" :key="n" type="button"
+                                    @click="submit(choice.value,false,choice.label)">{{ choice.label }}</button>
+                            </div>
                         </div>
+                        <VideoSquareSharedPlayer v-if="visible && !pending && index === turns.length - 1 && turn.result.nativeFlow === 'video' && turn.result.sharedPreviewRef && predictionAllowed('/video-square')"
+                            :key="turn.result.sharedPreviewRef" :device-ref="turn.result.sharedPreviewRef" />
                         <AssistantDatasetUpload v-if="turn.result.attachment" :attachment="turn.result.attachment"
                             :available="visible && index === turns.length - 1 && !pending" />
+                        <label v-if="turn.result.nativeFlow === 'algorithm' && turn.result.chooseAlgorithmCover && visible && !pending && index === turns.length - 1 && predictionAllowed('/algorithm-management')" class="assistant-links">
+                            {{ tp('选择封面图片') }}
+                            <input type="file" accept="image/jpeg,image/png,image/webp" @change="chooseCover(turn, $event)" />
+                        </label>
+                        <img v-if="coverPreview.turn === turn" class="cover-preview" :src="coverPreview.url" :alt="tp('封面预览')" />
                         <AssistantImportProgress v-if="turn.result.remoteImport && visible && index === turns.length - 1 && datasetSourceAllowed"
                             :target="turn.result.remoteImport" @finished="finishImport(turn, $event)" />
                         <AssistantAnnotationProgress v-if="turn.result.bulkAnnotation && visible && index === turns.length - 1 && annotationProgressAllowed(turn)"
@@ -68,6 +88,10 @@
                             :available="visible && index === turns.length - 1 && !pending" />
                         <AssistantQualitySample v-if="turn.result.qualitySample" :target="turn.result.qualitySample"
                             :available="visible && index === turns.length - 1 && !pending" />
+                        <div v-if="turn.result.spotCheckTaskId && index === turns.length - 1" class="assistant-links">
+                            <button type="button" :disabled="pending" @click="submit('查看大模型标注任务 #' + turn.result.spotCheckTaskId + ' 的待抽检图片', false, tp('查看待抽检图片'))">{{ tp('查看待抽检图片') }}</button>
+                        </div>
+                        <button v-if="turn.result.nativeFlow === 'video' && turn.result.ipcOpenTarget && index === turns.length - 1 && !turn.operation && predictionAllowed('/vlstream/device')" type="button" class="scene-link" :disabled="pending" @click="openIpc(turn)">{{ tp('确认打开原厂后台') }}</button>
                         <AssistantPredictionPreview v-if="turn.result.predictionPreview" :target="turn.result.predictionPreview"
                             :available="visible && index === turns.length - 1 && !pending" :load="predictionReview.preview"
                             :review="predictionReview.review" :allowed="predictionAllowed" @reviewed="finishPredictionReview(turn, $event)" />
@@ -75,13 +99,18 @@
                             <button v-for="item in guidedEntries(turn.result.workflowStarts)" :key="item" type="button" :disabled="pending" @click="submit(item)">{{ tp(item) }}</button>
                         </div>
                         <div v-if="turn.result.preview?.id" class="assistant-operation">
-                            <p data-i18n-ignore>{{ turn.result.preview.summary }}</p>
+                            <AssistantReplyText data-i18n-ignore :lines="[turn.result.preview.summary]" :question="turn.question" :tp="tp" confirmation />
                             <small v-if="!turn.operation && turn.result.preview.expiresAt">{{ tp('有效期至') }} {{ formatDateTime(turn.result.preview.expiresAt) }}</small>
-                            <p v-if="turn.operation" role="status">{{ translateUiMessage(turn.operation) }}</p>
+                            <AssistantReplyText v-if="turn.operation" role="status" :lines="[translateUiMessage(turn.operation)]" :question="turn.question" :tp="tp" />
                             <div v-else class="assistant-links">
                                 <button type="button" class="confirm-operation" @click="act(turn, true)">{{ tp('确认执行') }}</button>
                                 <button type="button" @click="act(turn, false)">{{ tp('取消') }}</button>
                             </div>
+                        </div>
+                        <div v-if="catalogHref(turn.result.catalogDestination)" class="assistant-links">
+                            <a :href="catalogHref(turn.result.catalogDestination)" target="_blank" rel="noopener noreferrer">
+                                {{ tp(turn.result.catalogDestination === 'thingModel' ? '打开物模型目录' : '打开协议解析器目录') }}<el-icon><Right /></el-icon>
+                            </a>
                         </div>
                         <div v-if="turn.result.action === 'navigate'" class="assistant-links">
                             <RouterLink v-for="page in availableLinks(turn.result.paths)" :key="page.path" :to="page.path">
@@ -108,16 +137,33 @@
                             </div>
                         </div>
                     </template>
-                    <p v-else-if="turn.error" class="assistant-failure" role="alert">{{ translateUiMessage(turn.error) }}</p>
+                    <div v-else-if="turn.error" class="assistant-failure" role="alert">
+                        {{ translateUiMessage(turn.error) }}
+                        <div v-if="turn.modelUnavailable" class="assistant-links">
+                            <RouterLink v-if="predictionAllowed('/llm-provider-management')" to="/llm-provider-management" @click="emit('close')">
+                                {{ tp('打开大模型管理') }}<el-icon><Right /></el-icon>
+                            </RouterLink>
+                            <span v-else>{{ tp('请联系本租户管理员检查模型配置。') }}</span>
+                        </div>
+                    </div>
                     <p v-else class="assistant-wait" role="status">
                         <span class="vls-assistant-pearl assistant-wait-orb" data-state="thinking" aria-hidden="true"></span>
                         <span>{{ tp('正在查询业务数据…') }}</span>
                     </p>
                 </article>
             </div>
+            <div v-if="!accessReady" class="assistant-access-banner" role="status">
+                <span class="assistant-access-text">{{ tp(accessNotice) }}</span>
+                <button v-if="!platformSignedIn" type="button" class="assistant-access-action" @click="loginForAssistant">
+                    {{ tp('登录 OortCloud') }}<el-icon aria-hidden="true"><Right /></el-icon>
+                </button>
+                <button v-else type="button" class="assistant-access-action" @click="refreshAccess">
+                    {{ tp('重新检查授权') }}
+                </button>
+            </div>
             <footer class="assistant-footer">
                 <button v-if="sceneEditor" class="scene-link" type="button" @click="editScene">
-                    <el-icon><EditPen /></el-icon>{{ tp('编辑当前场景') }}
+                    <el-icon><EditPen /></el-icon>{{ tp(sceneLabels[sceneMode] || sceneLabels.current) }}
                 </button>
                 <form @submit.prevent="submit(draft)">
                     <span class="vls-assistant-pearl" :data-state="pending ? 'thinking' : 'idle'" aria-hidden="true"></span>
@@ -134,26 +180,44 @@
 </template>
 
 <script setup>
+import { startsSceneUndo, createSceneUndo } from '@/utils/assistantSceneUndo.mjs'
+import { isCurrentSceneEdit, sceneNeedsDeviceSelection as refersToDevices } from '@/utils/videoSquareScenes.mjs'
 import { computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ClickOutside as vClickOutside, ElMessage } from 'element-plus'
 import { ArrowDown, Bell, Clock, Cpu, DataAnalysis, EditPen, Files, Minus, Plus, Pointer, Right, Top, VideoCamera } from '@element-plus/icons-vue'
 import { anchorFromRect, computeAnchoredPosition, exceedsDragThreshold } from '@/utils/assistantShellState.mjs'
 import { formatDateTime, translatePhrase as tp, translateUiMessage } from '@/i18n'
-import { queryBusinessAssistant, confirmAssistantAction, cancelAssistantAction, loadAssistantMemory, eraseAssistantMemory, rememberAssistantQuestion } from '@/api/businessAssistant'
-import { actionMenuPages, assistantMenuPages, matchAssistantNavigation } from '@/utils/assistantNavigation.mjs'
+import { sharedApplicationAccess } from '@/utils/assistantShareDecisions.mjs'
+import { platformCatalogDestination, platformCatalogLink } from '@/utils/assistantNavigation.mjs'
+import { getPlatformOrigin, startModelHubLogin } from '@/utils/modelHubAuth'
+import request from '@/utils/request'
+import { categoryNameStep, datasetCreationStep, previousDatasetCandidate, namingContext, answerWhileNaming } from '@/utils/assistantCategoryName.mjs'
+import { redirectToPlatformLogin } from '@/utils/platformSession'
+import { assistantLoginRequired, platformScopeTracker, resolveAssistantAccessAction } from '@/utils/assistantPlatformScope.mjs'
+import { getOortCloudSession } from '@/utils/oortCloudSession'
+import { planAssistantTurn, queryBusinessAssistant, confirmAssistantAction, cancelAssistantAction, loadAssistantMemory, eraseAssistantMemory, rememberAssistantQuestion } from '@/api/businessAssistant'
+import { confirmedReviewId, reviewFollowupQuestion, listedReviewCheck } from '@/utils/assistantIncidentFollowup.mjs'
+import { followOrderProgress, readTransferHistory } from '@/utils/assistantOrderProgress.mjs'
+import { listAssistantOrders, readAssistantOrder, readAssistantOrderHistory, readAssistantIncident, readAssistantIncidentFeedback } from '@/api/businessAssistant'
+import { actionMenuPages, assistantCapabilityExamples, assistantMenuPages, matchAssistantNavigation, personalWorkOrderQuestions, visibleAssistantStarters } from '@/utils/assistantNavigation.mjs'
 import { planPageStep, preparePageStep, performPageStep } from '@/utils/assistantPageOperations.mjs'
 import { createPageTask } from '@/utils/assistantPageTask.mjs'
+import { previousTurnSummary, wantsIdentifiers } from '@/utils/assistantReplyPresentation.mjs'
+import AssistantReplyText from './AssistantReplyText.vue'
 import { assistantAnswerParagraphs, createAssistantConversation } from '@/utils/assistantConversation.mjs'
 import { authManager } from '@/utils/auth'
-import { createAssistantDatasetFlows, startsDatasetFlow, continuesTrainingReadiness } from '@/utils/assistantDatasetFlows.mjs'
-import { createFrameExtraction, startsFrameExtraction } from '@/utils/assistantFrameExtraction.mjs'
-import { createAssistantVideoFlows, startsVideoFlow, inspectRecordingClip, readPreviewFrame } from '@/utils/assistantVideoFlows.mjs'
+import { createAssistantDatasetFlows, checkVersionPackage, selectListedImport, isBoundImportResponse, requestsImportHistory, requestsVersionList, startsDatasetFlow, continuesTrainingReadiness } from '@/utils/assistantDatasetFlows.mjs'
+import { createFrameExtraction, startsFrameExtraction, continuesFrameExtraction } from '@/utils/assistantFrameExtraction.mjs'
+import { startsReschedule, createReschedule } from '@/utils/assistantScenePlans.mjs'
+import { createPatrolScene, startsPatrolScene } from '@/utils/assistantPatrolScene.mjs'
+import { createSceneReview, startsSceneReview, continuesSceneRun } from '@/utils/assistantSceneReview.mjs'
+import { openVerifiedIpc, createAssistantVideoFlows, requestsVideoLookup, startsVideoFlow, continuesVideoSelection, videoFlowPath, inspectRecordingClip, readPreviewFrame } from '@/utils/assistantVideoFlows.mjs'
 import { createNativeRouter, startsNewAssistantRequest } from '@/utils/assistantNativeRouter.mjs'
 import { isGuidedCatalogEntry, startSuggestedWorkflow } from '@/utils/assistantGuidedWorkflow.mjs'
 import { createPredictionReview, startsPredictionList, continuesPredictionList, predictionMenu, isPredictionDecision, chooseViewedCandidate } from '@/utils/assistantPredictionReview.mjs'
 import { createAssistantComputeBilling, startsBillingFlow } from '@/utils/assistantComputeBilling.mjs'
-import { createAssistantTrainingFlow, startsTrainingFlow } from '@/utils/assistantTrainingFlow.mjs'
+import { createAssistantTrainingFlow, startsTrainingFlow, isConversionLookup, isTrainingFileCheck } from '@/utils/assistantTrainingFlow.mjs'
 import { createAssistantAnnotationFlow, startsAnnotationFlow } from '@/utils/assistantAnnotationFlow.mjs'
 import { createAssistantAlgorithmFlow, startsAlgorithmFlow } from '@/utils/assistantAlgorithmFlow.mjs'
 import { createModelImportFlow, startsModelImport, modelImportReceiptText } from '@/utils/assistantModelImport.mjs'
@@ -161,8 +225,8 @@ import { createModelFilesFlow, startsModelFiles } from '@/utils/assistantModelFi
 import { canAccessPage } from '@/utils/menuAccess.mjs'
 import { menuPermissions, navigationUser } from '@/utils/menuAccessState'
 
-const props = defineProps({ visible: Boolean, sceneEditor: Function, tenantMode: String, menuGroups: { type: Array, default: () => [] },
-    modelValue: {type:String, default:''}, placeholder:String, takeInitialQuestion:Function,
+const props = defineProps({ visible: Boolean, sceneMode: String, sceneEditor: Function, closePreview: Function, tenantMode: String, menuGroups: { type: Array, default: () => [] },
+    modelValue: {type:String, default:''}, placeholder:String, takeInitialQuestion:Function, hasCurrentSubmission:Function,
     anchor: { type: Object, default: null }, panelOrigin: { type: String, default: '50% 100%' } })
 const emit = defineEmits(['close', 'minimize-orb', 'open-scene', 'update:modelValue', 'update:anchor', 'ready', 'pending-change'])
 const route = useRoute()
@@ -196,7 +260,7 @@ function finishModelImport(turn, receipt, unverified = false) {
     const answer = !unverified && modelImportReceiptText(receipt)
     const id = typeof receipt?.id === 'string' && /^[1-9]\d{0,18}$/.test(receipt.id) ? ' #' + receipt.id : ''
     if (answer) verifiedImports.set(turn, receipt.id)
-    turn.result = {tools:[], sources:['算法模型'], answer:answer || '模型' + id + '导入结果待核实。请在算法模型中核对这次提交。'}
+    turn.result = {nativeFlow:answer ? 'model-import' : undefined, tools:[], sources:['算法模型'], answer:answer || '模型' + id + '导入结果待核实。请在算法模型中核对这次提交。'}
     modelImportTurn.value = null
 }
 const datasetSourceAllowed = computed(() => menuPages.value.some(page => page.path === '/data-management'))
@@ -217,6 +281,7 @@ function useSavedSource(turn, receipt) {
 }
 const AssistantAnnotationEditor = defineAsyncComponent(() => import('./AssistantAnnotationEditor.vue'))
 const AssistantQualitySample = defineAsyncComponent(() => import('./AssistantQualitySample.vue'))
+const VideoSquareSharedPlayer = defineAsyncComponent(() => import('@/views/VideoAggregation/components/VideoSquareSharedPlayer.vue'))
 const AssistantPredictionPreview = defineAsyncComponent(() => import('./AssistantPredictionPreview.vue'))
 const predictionAllowed = path => menuPages.value.some(page => page.path === path)
 const predictionReview = createPredictionReview(() => import('@/api/smartAnnotation'), expirePredictions)
@@ -247,12 +312,14 @@ const datasetFlows = createAssistantDatasetFlows(async () => {
     return { ...projects, ...generation, ...imports, ...labels, ...annotations, download }
 })
 const videoFlows = createAssistantVideoFlows(async () => {
-    const [catalog, recordings, devices, shares, videoTools, tunnels] = await Promise.all([
+    const [catalog, recordings, devices, shares, videoTools, tunnels, review] = await Promise.all([
         import('@/api/videoDeviceCatalog'), import('@/api/platformRecording'),
-        import('@/api/vlstreamMqttDevice'), import('@/api/videoDeviceSharing'), import('@/utils/videoSquareCatalog'), import('@/api/ipcTunnel'),
+        import('@/api/vlstreamMqttDevice'), import('@/api/videoDeviceSharing'), import('@/utils/videoSquareCatalog'), import('@/api/ipcTunnel'), import('@/api/llmReview'),
     ])
-    return { catalog: catalog.getVideoDeviceCatalog, recording: recordings.platformRecording, inspect: inspectRecordingClip, previewFrame: readPreviewFrame,
+    return { sharePermissions:async (token,signal) => (await (await import('@/api/auth')).getUserInfo(token,{signal,silentError:true}))?.data?.permissions,
+        catalog: catalog.getVideoDeviceCatalog, recording: recordings.platformRecording, inspect: inspectRecordingClip, previewFrame: readPreviewFrame,
         detail: devices.getMqttDeviceDetail, upgrade: devices.deployMqttDeviceFirmware, sharing: shares.deviceSharingApi,
+        getReviewScope:review.getReviewScope, setReviewScope:review.setReviewScope,
         matches:videoTools.matchesVideoDevice, canPreview:videoTools.canPreviewVideoSource, ipcStatus:tunnels.getIpcTunnelStatus }
 })
 let pageTask, nextStepId = 0
@@ -271,15 +338,27 @@ const trainingFlows = createAssistantTrainingFlow(async () => {
 })
 const modelFiles = createModelFilesFlow(async () => {
     const [models, identity] = await Promise.all([import('@/api/algorithmModel'), import('@/utils/computeIdentityRequest')])
-    return {getModelById:models.getModelById, readModelArtifact:models.readModelArtifact,
+    return {getModelPage:models.getModelPage,getModelById:models.getModelById, readModelArtifact:models.readModelArtifact,
         captureComputeIdentity:identity.captureComputeIdentity, hashArtifact, download}
 })
 const nativeDomains = [
-    { id:'frames', starts:startsFrameExtraction, run:createFrameExtraction(async () => {
+    { id:'patrol-scene', starts:startsPatrolScene, run:createPatrolScene(async () => (await import('@/api/cloudAi')).cloudAi) },
+    { id:'reschedule', starts:startsReschedule, run:createReschedule(async () => (await import('@/api/cloudAi')).cloudAi) },
+    { id:'scene-review', starts:startsSceneReview, continues:continuesSceneRun, run:createSceneReview(async () => {
+        const [{cloudAi}, review]=await Promise.all([import('@/api/cloudAi'),import('@/api/llmReview')])
+        return {cloudAi,getClassificationTree:async(...args)=>(await import('@/api/device/classification')).getClassificationTree(...args),getReviewScope:review.getReviewScope,setReviewScope:review.setReviewScope}
+    }) },
+    { id:'scene-undo', starts:startsSceneUndo, run:createSceneUndo(() => import('@/api/videoSquareScenes'), () => props.sceneMode,
+        mode => window.dispatchEvent(new CustomEvent('vls-personal-scene-restored',{detail:mode}))) },
+    { id:'frames', starts:startsFrameExtraction, continues:continuesFrameExtraction, run:createFrameExtraction(async () => {
         const [projects, imports] = await Promise.all([import('@/api/dataManagement'),import('@/api/datasetImport')])
         return {...projects,...imports}
     }) },
-    { id:'algorithm', starts:startsAlgorithmFlow, run:createAssistantAlgorithmFlow(() => import('@/api/algorithmManagement')) },
+    { id:'algorithm', starts:startsAlgorithmFlow, run:createAssistantAlgorithmFlow(async () => {
+        const [algorithms, review] = await Promise.all([import('@/api/algorithmManagement'), import('@/api/llmReview')])
+        return {...algorithms, getAlgorithmLlmReviewConfig:review.getAlgorithmLlmReviewConfig, getLlmProviders:review.getLlmProviders,
+            toggleAlgorithmLlmReviewConfig:review.toggleAlgorithmLlmReviewConfig}
+    }) },
     { id:'model-import', starts:startsModelImport, run:createModelImportFlow() },
     { id:'model-files', starts:startsModelFiles, run:modelFiles },
     { id:'predictions', starts:startsPredictionList, continues:continuesPredictionList, run:predictionReview.run },
@@ -291,12 +370,22 @@ const nativeDomains = [
         continues:(question, previous) => continuesTrainingReadiness(question, previous) || previous?.sampleQuality &&
             /^查看\s*(?:#\d+|第[零一二两三四五六七八九十\d]+(?:张|个|份|号)?(?:样本|图片)?)$/.test(question),
         run:(body,ctx)=>datasetFlows(body,ctx.allowed('/data-management'),() => ctx.current() && ctx.allowed('/data-management')) },
-    { id:'video', starts:startsVideoFlow, run:videoFlows },
+    { id:'video', starts:startsVideoFlow, continues:continuesVideoSelection, run:videoFlows },
     { id:'billing', starts:startsBillingFlow, run:(body,ctx)=>billingFlows(body,ctx.allowed('/compute-market'),ctx.current) },
     { id:'training', starts:text => !startsModelFiles(text) && startsTrainingFlow(text),
         run:(body,ctx)=>trainingFlows({...body,signal:ctx.signal},ctx.allowed,ctx.current) },
 ]
 const dispatchNative = createNativeRouter(nativeDomains)
+const selectedCovers = new WeakMap()
+let currentDraftCover
+const coverPreview = shallowRef({})
+async function chooseCover(turn, event) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file || syncSession() || !props.visible || pending.value || turn !== turns.value.at(-1) || !predictionAllowed('/algorithm-management')) return
+    selectedCovers.set(turn, file)
+    try { await submit('使用所选封面') } finally { selectedCovers.delete(turn) }
+}
 function guidedEntries(entries) {
     const allowed = new Set(menuPages.value.map(page => page.path))
     const routes = [
@@ -307,7 +396,7 @@ function guidedEntries(entries) {
         [startsBillingFlow, '/compute-market'],
         [startsAnnotationFlow, text => text.includes('大模型') ? '/llm-smart-annotation' : '/smart-annotation'],
         [startsPredictionList, predictionMenu],
-        [startsVideoFlow, text => text.includes('固件') ? '/vlstream/device' : text.includes('共享') ? '/video-square' : '/video-playback'],
+        [startsVideoFlow, videoFlowPath],
     ]
     return [...new Set(Array.isArray(entries) ? entries : [])].filter(item => isGuidedCatalogEntry(item) && routes.some(([matches,path]) =>
         matches(item) && allowed.has(typeof path === 'string' ? path : path(item))))
@@ -318,11 +407,18 @@ function availableLinks(paths) {
 }
 async function queryOrNavigate(body, signal) {
     const identity = authManager.getIdentitySnapshot()
+    const questionTurn = turns.value.at(-1)
+    currentDraftCover = null
     const context = {
+        identity,
         rememberQuestion: rememberAssistantQuestion,
         allowed: path => menuPages.value.some(page => page.path === path),
         identityCurrent: () => authManager.isIdentityCurrent(identity),
+        closePreview: target => props.closePreview?.(target),
         importedModelId: () => verifiedImports.get(turns.value.at(-2)),
+        lastAlgorithmId: () => turns.value.at(-2)?.result?.nativeFlow === 'algorithm' && turns.value.at(-2).result.algorithmRef,
+        coverFile: () => selectedCovers.get(turns.value.at(-2)),
+        previewCover: file => { if (questionTurn === turns.value.at(-1)) currentDraftCover = {turn:questionTurn,file} },
         current: () => !signal.aborted && authManager.isIdentityCurrent(identity),
         navigate: async target => {
             await router.push(target)
@@ -351,7 +447,7 @@ async function queryOrNavigate(body, signal) {
             return startSuggestedWorkflow(response, body, {
                 available:entry => guidedEntries([entry]).length === 1,
                 current:() => props.visible && stillHere(),
-                start:(initial, current) => dispatchNative(initial, null, {...context,current,rememberQuestion:undefined}),
+                start:(initial, current, pickerMode) => dispatchNative(initial, null, {...context,current,pickerMode,rememberQuestion:undefined}),
                 remember:rememberAssistantQuestion, signal,
             })
         }
@@ -380,9 +476,140 @@ async function queryOrNavigate(body, signal) {
 
 const approvalReply = /^(确认(?:执行|办理)?|同意(?:执行)?|confirm|yes)[。.!！]?$/i
 const cancelReply = /^(取消(?:本次(?:办理|操作)?)?|停止办理|算了|cancel|no)[。.!！]?$/i
+const catalogHref = key => platformCatalogLink(key,import.meta.env.VITE_PLATFORM_LOGIN_URL || getPlatformOrigin()+'/bus/apaas-web/loginPage/index.html')
 async function queryWithPageTask(body, signal) {
+    const identityBeforePlan = authManager.getIdentitySnapshot()
+    const pageBeforePlan = route.fullPath
+    const previous = turns.value.at(-2)
+    const naming = namingContext(previous?.result,body.question)
+    const orderCandidate = /工单(?:号(?:码)?|编号)?[\s#：:「“"]*([a-zA-Z0-9_-]{1,128})(?![a-zA-Z0-9_-])/u.exec(body.question)?.[1] || previous?.result?.transferOrderNumber
+    const priorName = previousDatasetCandidate(previous?.displayQuestion || previous?.question)
+    const activeSceneMode = !continuingTurn.value && route.path === '/video-square' && canOpenScene.value && props.sceneEditor
+        && ['bim','topology'].includes(props.sceneMode) ? props.sceneMode : undefined
+    const decision = await planAssistantTurn({ question:body.question, previousDatasetName:priorName, activeSceneMode, orderHistoryCandidate:orderCandidate,
+        previousDatasetVersions:Boolean(previous?.result?.versionRefs?.length),
+        previousPrediction:previous?.result?.nativeFlow==='predictions',
+        previousSharedApplicationCount:previous?.result?.sharedApplicationRefs?.length || 0,
+        previousDeviceList:Boolean(body.referenceSnapshots?.device_list && previous?.result?.tools?.some(tool => tool === 'device_list' || tool === 'device_status')),
+        previousReviewList:Boolean(body.referenceSnapshots?.review_task_list && previous?.result?.tools?.includes('review_task_list')),
+        previousEventList:Boolean(body.referenceSnapshots?.event_list && previous?.result?.tools?.includes('event_list')),
+        previous:previousTurnSummary(previous, body.question),
+        pendingField:naming?.pendingField === 'dataset_type' ? undefined : naming?.pendingField, examples:assistantCapabilityExamples(menuPages.value,route.path,starters) },signal)
+    if (signal.aborted || syncSession() || !props.visible || route.fullPath !== pageBeforePlan || !authManager.isIdentityCurrent(identityBeforePlan)) throw Error('会话已变化。')
+    if (previous?.result?.versionRefs?.length && typeof decision.data?.checkVersionPackage==='string') {
+        const {listDataVersions}=await import('@/api/dataManagement')
+        return checkVersionPackage(previous.result.versionRefs,decision.data.checkVersionPackage?Number(decision.data.checkVersionPackage):null,
+            listDataVersions,()=>!signal.aborted && props.visible && route.fullPath===pageBeforePlan && authManager.isIdentityCurrent(identityBeforePlan))
+    }
+    const fileSelection=selectListedImport(previous?.result,body.question)
+    if (fileSelection?.prompt) return {data:{...previous.result,answer:fileSelection.prompt,choicePrompt:fileSelection.prompt}}
+    if (fileSelection?.value) return queryOrNavigate({...body,question:fileSelection.value,originalQuestion:body.question},signal)
+    if (isBoundImportResponse(previous?.result,body.question)) return queryOrNavigate(body,signal)
+    if (previous?.result?.nativeFlow==='predictions' && isPredictionDecision(body.question)) return queryOrNavigate(body,signal)
+    if (previous?.result?.nativeFlow==='predictions' && decision.data?.moveBox) {
+        return queryOrNavigate({...body,originalQuestion:body.question,question:'预览检测框平移',
+            boxMove:{index:Number(decision.data.moveBox),dx:Number(decision.data.dx),dy:Number(decision.data.dy)}},signal)
+    }
+    if (previous?.result?.nativeFlow === 'predictions' && previous.result.replyChoices?.length &&
+        (continuesPredictionList(body.question) || previous.result.replyChoices.some(c=>c.value===body.question.trim())))
+        return queryOrNavigate(body,signal)
+    const taskName=decision.data?.annotationCandidateTaskName
+    if (typeof taskName === 'string' && taskName && startsPredictionList(body.question)) return queryOrNavigate(body,signal)
+    if (typeof taskName === 'string' && taskName && body.question.includes(taskName)) {
+        const llm=predictionAllowed('/llm-smart-annotation')
+        if (!llm && !predictionAllowed('/smart-annotation')) return {data:{answer:'当前账号没有标注任务的查看权限。'}}
+        return queryOrNavigate({...body, originalQuestion:body.question, namedPredictionTask:taskName,
+            question:llm?'查看大模型标注的待审候选':'查看智能标注待审候选'},signal)
+    }
+    if(decision.data?.kind==='order_transfer_history' && orderCandidate) {
+        const scopes=['my','pending','completed'].filter(scope=>menuPages.value.some(p=>p.path==='/active-safety/work-orders/'+scope))
+        return readTransferHistory(orderCandidate,{single:()=>props.tenantMode==='single',scopes,
+            list:(scope,number)=>listAssistantOrders(scope,number,signal,identityBeforePlan.token),
+            order:id=>readAssistantOrder(id,signal,identityBeforePlan.token),history:id=>readAssistantOrderHistory(id,signal,identityBeforePlan.token),
+            current:()=>!signal.aborted && props.visible && route.fullPath===pageBeforePlan && authManager.isIdentityCurrent(identityBeforePlan)})
+    }
+    if (decision.data?.sharedApplicationOrdinal) {
+        const {deviceSharingApi} = await import('@/api/videoDeviceSharing')
+        return sharedApplicationAccess(previous?.result?.sharedApplicationRefs || [],Number(decision.data.sharedApplicationOrdinal),deviceSharingApi.access,
+            () => !signal.aborted && props.visible && route.fullPath===pageBeforePlan && authManager.isIdentityCurrent(identityBeforePlan) && predictionAllowed('/video-square'))
+    }
+    const destination = decision.data?.catalogDestination || (decision.data?.kind === 'workflow' && platformCatalogDestination(body.question))
+    if (destination && catalogHref(destination)) return {data:{catalogDestination:destination,tools:[],
+        answer:'这个目录位于 OortCloud 能力中心。点击下方入口即可前往；平台要求账号已关联开发者，未关联时请联系平台管理员。'}}
+    if (decision.data?.kind === 'device_next_page' && body.referenceSnapshots?.device_list) {
+        return queryBusinessAssistant({...body,deviceNextPage:true},signal)
+    }
+    if (decision.data?.deviceStatusOrdinal && body.referenceSnapshots?.device_list) {
+        return queryBusinessAssistant({...body,deviceStatusOrdinal:Number(decision.data.deviceStatusOrdinal)},signal)
+    }
+    if (decision.data?.eventReviewCheckOrdinal) {
+        if (!body.referenceSnapshots?.event_list) return {data:{answer:'请先列出告警，再按序号选择要检查的那一条。'}}
+        return queryBusinessAssistant({...body, eventReviewCheckOrdinal:Number(decision.data.eventReviewCheckOrdinal)},signal)
+    }
+    if (decision.data?.eventDeliveryOrdinal && body.referenceSnapshots?.event_list) {
+        return queryBusinessAssistant({...body, eventDeliveryOrdinal:Number(decision.data.eventDeliveryOrdinal)},signal)
+    }
+    if (decision.data?.reviewResultOrdinal && body.referenceSnapshots?.review_task_list) return queryBusinessAssistant({...body,reviewResultOrdinal:Number(decision.data.reviewResultOrdinal)},signal)
+    if (decision.data?.eventDetailOrdinal && body.referenceSnapshots?.event_list) {
+        return queryBusinessAssistant({...body, eventDetailOrdinal:Number(decision.data.eventDetailOrdinal)}, signal)
+    }
+    if (['query','workflow'].includes(decision.data?.kind) && (requestsVersionList(body.question) || requestsImportHistory(body.question) || startsModelFiles(body.question) || startsPredictionList(body.question))) return queryOrNavigate(body,signal)
+    if (['query','workflow'].includes(decision.data?.kind) && requestsVideoLookup(body.question)) return queryOrNavigate(body,signal)
+    if (['query','workflow'].includes(decision.data?.kind) && (isConversionLookup(body.question) || isTrainingFileCheck(body.question))) return queryOrNavigate(body,signal)
+    if (['query','workflow'].includes(decision.data?.kind) && /^(?:查看|列出|查询)我的共享申请[。？?]?$/.test(body.question.trim()))
+        return queryOrNavigate({...body,originalQuestion:body.question,question:'查看我的共享申请'},signal)
+    if (decision.data?.kind === 'my_share_requests') return queryOrNavigate({...body, originalQuestion:body.question, question:'查看我的共享申请'}, signal)
+    if (decision.data?.kind === 'share_queue') return queryOrNavigate({...body, originalQuestion:body.question, question:'查看待审批共享申请'}, signal)
+    if (decision.data?.kind === 'use_previous_dataset_name' && priorName === decision.data.name && priorName) {
+        const type = decision.data.annotationType
+        if (['目标检测','图像分类','实例分割','语义分割'].includes(type)) {
+            return queryBusinessAssistant({...body,originalQuestion:body.question,question:'创建'+type+'数据集「'+priorName+'」'},signal)
+        }
+    }
+    const dataset = datasetCreationStep(body.question,naming,decision.data || {})
+    if (dataset?.question) return queryBusinessAssistant({...body,question:dataset.question},signal)
+    if (dataset?.answer) return {data:{...dataset,tools:[]}}
+    const category = categoryNameStep(body.question,naming?.pendingField==='category_name',decision.data || {})
+    if (category?.question) return queryBusinessAssistant({...body,question:category.question},signal)
+    if (category?.answer) return {data:{answer:category.answer,tools:[],pendingField:category.ask ? 'category_name' : undefined}}
+    if (decision.data?.kind === 'ask_category_name') return {data:{answer:'你想创建顶层算法分类还是子分类？请说明分类名称，如果是子分类也请提供父分类名称。',tools:[]}}
+    if (decision.data?.answer) return {data:answerWhileNaming(naming,decision.data.answer)}
+    if (decision.data?.kind === 'edit_visible_scene' || (decision.data?.kind === 'workflow' && activeSceneMode && isCurrentSceneEdit(body.question,activeSceneMode))) {
+        if (!activeSceneMode || props.sceneMode !== activeSceneMode || !canOpenScene.value || !props.sceneEditor)
+            return {data:{answer:'当前视图已变化。请在要修改的视图中重新提问，尚未打开编辑草稿。',tools:[]}}
+        props.sceneEditor(body.question, refersToDevices(body.question))
+        emit('close')
+        return {data:{answer:'已打开当前视图的编辑草稿，请确认后生成。',tools:[]}}
+    }
+    if (!['query','workflow'].includes(decision.data?.kind)) throw Error('未取得 OortCloud 办理方案，本轮未执行操作。')
+    if (decision.data.kind === 'query' && !previous?.result?.nativeFlow && !previous?.result?.action && !pageTask) {
+        return queryBusinessAssistant({...body, modelPlannedQuery:true}, signal)
+    }
     const task = pageTask
-    if (!task || task.phase === 'done') return queryOrNavigate(body, signal)
+    if (!task || task.phase === 'done') {
+        const identity = authManager.getIdentitySnapshot()
+        const progress = await followOrderProgress(body.question, turns.value.at(-2)?.result, {
+            incident:id => readAssistantIncident(id, signal, identity.token),
+            feedback:(id,page) => readAssistantIncidentFeedback(id,page,signal,identity.token),
+            canReadEvent:() => menuPages.value.some(page=>page.path==='/event-management'),
+            single:() => props.tenantMode==='single',
+            canReadIncident:() => menuPages.value.some(page=>page.path==='/event-management') &&
+                menuPages.value.some(page=>page.path.startsWith('/active-safety/work-orders/')),
+            order:id => readAssistantOrder(id, signal, identity.token),
+            history:id => readAssistantOrderHistory(id, signal, identity.token),
+            current:() => !signal.aborted && authManager.isIdentityCurrent(identity),
+        })
+        if (progress) return progress
+        if (signal.aborted || !authManager.isIdentityCurrent(identity)) throw Error('会话已变化。')
+        const eventSnapshot = body.referenceSnapshots?.event_list
+        const check = listedReviewCheck(body.question, eventSnapshot, turns.value.at(-2))
+        if (check && !body.clarificationId && menuPages.value.some(page => page.path === '/event-management')) {
+            turns.value.at(-1).reviewListSnapshot = eventSnapshot
+            return queryBusinessAssistant({...body, question:check}, signal)
+        }
+        const question = reviewFollowupQuestion(body.question, turns.value.at(-2))
+        return question ? queryBusinessAssistant({ ...body, question }, signal) : queryOrNavigate(body, signal)
+    }
     if (cancelReply.test(body.question)) {
         expirePageStep('已取消后续办理。')
         return { data: { answer: '已取消后续办理。', tools: [] } }
@@ -404,6 +631,16 @@ async function queryWithPageTask(body, signal) {
 const { pending, turns, syncIdentity, syncScope, clear, send, restore, newConversation: startConversation } = createAssistantConversation({
     auth: authManager, query: queryWithPageTask, loadMemory: loadAssistantMemory, eraseMemory: eraseAssistantMemory,
 })
+watch(() => {
+    const turn = turns.value.at(-1)
+    return props.visible && !pending.value && predictionAllowed('/algorithm-management') && turn?.result?.nativeFlow === 'algorithm' ? turn : null
+}, (turn, _, cleanup) => {
+    const file = turn && currentDraftCover?.turn === turn && currentDraftCover.file
+    if (!file) { coverPreview.value = {}; return }
+    const url = URL.createObjectURL(file)
+    coverPreview.value = {turn, url}
+    cleanup(() => URL.revokeObjectURL(url))
+})
 watch([() => props.visible, () => turns.value.at(-1), modelImportAllowed], ([visible, latest, allowed]) => {
     if (!visible || !allowed || latest !== modelImportTurn.value) modelImportTurn.value = null
 }, { flush:'sync' })
@@ -413,15 +650,15 @@ const starters = [
     { label:'查看训练任务', question:'列出训练任务', path:'/algorithm-training', icon:DataAnalysis, color:'#258baf' },
     { label:'浏览数据集', question:'列出数据集', path:'/data-management', icon:Files, color:'#1b977d' },
     { label:'查看算法模型', question:'列出模型', path:'/algorithm-model', icon:Cpu, color:'#d55c84' },
+    ...personalWorkOrderQuestions.map(item => ({...item,icon:Files,color:'#377ee9'})),
 ]
 const suggestions = computed(() => {
-    const available = new Set(menuPages.value.map(page => page.path))
-    const allowed = starters.filter(item => available.has(item.path))
+    const allowed = visibleAssistantStarters(starters,menuPages.value,route.path)
     return allowed.length ? allowed : [{label:'当前页可以做什么？',question:'当前页可以做什么？',icon:Pointer,color:'#377ee9'}]
 })
 const historyOpen = ref(false)
 const historyButton = ref(null)
-const historyEntries = computed(() => turns.value.map((turn, index) => ({question:turn.question,index,continuation:turn.continuation}))
+const historyEntries = computed(() => turns.value.map((turn, index) => ({question:turn.displayQuestion || turn.question,index,continuation:turn.continuation}))
     .filter(entry => !entry.continuation).reverse())
 function closeHistory() { historyOpen.value = false }
 function escapePanel() {
@@ -544,26 +781,50 @@ function sceneTargets(mode) {
     if (mode === 'bim' || mode === 'topology') return [mode]
     return props.sceneEditor ? ['current'] : ['bim', 'topology']
 }
-function refersToDevices(text) {
-    return /设备|摄像|相机|镜头|点位|这些|它们|那几台|camera|device|those|these|them/i.test(text)
-}
 function draftScene(turn, mode) {
     if (syncSession() || !canOpenScene.value) return
     emit('open-scene', { mode, text: turn.question,
         selectDevices: turn.result.requiresDeviceSelection === true || refersToDevices(turn.question) })
 }
 
-function syncSession() {
-    if (!syncIdentity()) return false
+const platformScopeChanged = platformScopeTracker()
+function syncSession(recheck = true) {
+    const platformChange = platformScopeChanged(getOortCloudSession(props.tenantMode))
+    const localChange = syncIdentity()
+    if (!platformChange && !localChange) return false
+    if (!localChange) syncScope()
+    ++accessCheck
+    accessReady.value = false
+    modelImportTurn.value = null
+    if (props.visible && recheck !== false) void refreshAccess()
+    currentDraftCover = null
     expirePredictions()
     pageTask = null
-    draft.value = ''
+    if (localChange || !props.hasCurrentSubmission?.()) draft.value = ''
     return true
 }
+async function openIpc(turn) {
+    if (syncSession() || !props.visible || pending.value || turn.operation || turns.value.at(-1)!==turn || !predictionAllowed('/vlstream/device')) return
+    const identity=authManager.getIdentitySnapshot()
+    const popup=window.open('about:blank','_blank')
+    if (!popup) { ElMessage.warning(tp('请允许本站打开新窗口后重试。')); return }
+    popup.opener=null
+    turn.operation='正在建立临时访问会话…'
+    const current=()=>props.visible && !pending.value && turns.value.at(-1)===turn && authManager.isIdentityCurrent(identity) && predictionAllowed('/vlstream/device')
+    try {
+        const [devices,tunnels]=await Promise.all([import('@/api/vlstreamMqttDevice'),import('@/api/ipcTunnel')])
+        await openVerifiedIpc(turn.result.ipcOpenTarget,{detail:devices.getMqttDeviceDetail,status:tunnels.getIpcTunnelStatus,open:tunnels.createIpcTunnelAccessSession},current,popup)
+        turn.operation='已在新窗口打开访问地址，请在该窗口核对原厂页面。'
+    } catch {
+        popup.close()
+        turn.operation='未能打开原厂后台，请重新检查设备状态及远程管理访问权限。'
+    }
+}
 function syncPortal() { portal.value = document.fullscreenElement || document.body }
-async function submit(question, resumed = false) {
+async function submit(question, resumed = false, displayQuestion = '') {
     if (syncSession() || pending.value || (!resumed && continuingTurn.value) || !question.trim()) return
     if (question.trim().length > 1000) return
+    if (!accessReady.value || !getOortCloudSession(props.tenantMode).accessToken) { await refreshAccess(); return }
     const preview = turns.value.at(-1)
     if (preview?.result?.preview?.id && !preview.operation && preview.result.action !== 'confirm_page' &&
         (approvalReply.test(question.trim()) || cancelReply.test(question.trim()))) {
@@ -575,6 +836,7 @@ async function submit(question, resumed = false) {
     const from = route.fullPath
     const sending = send(question)
     const current = turns.value.at(-1)
+    if (displayQuestion && current?.question === question.trim()) current.displayQuestion = displayQuestion
     if (resumed && current?.question === question.trim()) current.continuation = true
     await sending
     const last = turns.value.at(-1)
@@ -629,6 +891,9 @@ async function act(turn, confirm) {
     try {
         const response = await (confirm ? confirmAssistantAction(id) : cancelAssistantAction(id))
         if (syncSession() || !turns.value.includes(turn)) return
+        if (confirm) turn.reviewTaskId = confirmedReviewId(id, response.data)
+        if (confirm && id.startsWith('workorder-') && response.data?.workOrderRecordId)
+            turn.result.workOrderRecordId = response.data.workOrderRecordId
         turn.operation = confirm ? response.data?.message || '请到业务页面核对执行结果。' : '已取消操作'
     } catch (error) {
         if (syncSession() || !turns.value.includes(turn)) return
@@ -662,11 +927,65 @@ watch(() => route.fullPath, () => expirePageStep(), { flush: 'sync' })
 // when the actual grant set changes, including revocation under the same token.
 watch(() => JSON.stringify([navigationUser.value?.userId, navigationUser.value?.tenantId,
     [...(menuPermissions.value || [])].sort()]), () => { expirePageStep(); expirePredictions(); syncScope(); draft.value = '' }, { flush: 'sync' })
+const accessReady = ref(false)
+const platformSignedIn = ref(false)
+const accessNotice = ref('正在检查平台授权…')
+let accessCheck = 0
+function loginForAssistant() {
+    if (props.tenantMode === 'single') startModelHubLogin()
+    else redirectToPlatformLogin()
+}
+function assistantPlatformDenied() {
+    ++accessCheck
+    accessReady.value = false
+    platformSignedIn.value = false
+    accessNotice.value = '使用 VLS 业务助手前，请先登录 OortCloud 并授权大模型。'
+    syncScope()
+    pageTask = null
+    currentDraftCover = null
+    modelImportTurn.value = null
+    expirePredictions()
+    draft.value = ''
+}
+async function refreshAccess() {
+    const revision = ++accessCheck
+    accessReady.value = false
+    const session = getOortCloudSession(props.tenantMode)
+    platformSignedIn.value = Boolean(session.accessToken)
+    if (!session.accessToken) {
+        accessNotice.value = '使用 VLS 业务助手前，请先登录 OortCloud 并授权大模型。'
+        clear()
+        return false
+    }
+    accessNotice.value = '正在检查平台授权…'
+    try {
+        const result = await request({url:'/vls/assistant/access', method:'get', silentError:true})
+        if (revision!==accessCheck || session.accessToken!==getOortCloudSession(props.tenantMode).accessToken) return false
+        if (result?.data !== true) throw Error('未能确认平台授权。')
+        accessReady.value = true
+        return true
+    } catch (e) {
+        if (revision===accessCheck) { clear(); accessNotice.value = e.response?.data?.msg || e.message || '未能确认平台授权。'; if (assistantLoginRequired(accessNotice.value)) platformSignedIn.value = false }
+        return false
+    }
+}
+function platformChanged() { syncSession() }
 watch(() => props.visible, async (visible, _, onCleanup) => {
     if (!visible) { expirePageStep(); expirePredictions(); return }
     let current = true
     onCleanup(() => { current = false })
-    syncSession()
+    syncSession(false)
+    if (!await refreshAccess() || !current) {
+        if (current) {
+            const pendingQuestion = props.takeInitialQuestion?.()
+            if (pendingQuestion) handleAccessBlocked()
+            else {
+                await nextTick()
+                if (current && props.visible) field.value?.focus({ preventScroll: true })
+            }
+        }
+        return
+    }
     await restore()
     if (!current || !props.visible) return
     await nextTick()
@@ -680,6 +999,9 @@ watch(pending, value => emit('pending-change', value), { immediate: true })
 watch([pending, () => turns.value.length], scrollToLatest, { flush: 'post' })
 onMounted(() => {
     syncViewport()
+    window.addEventListener('vlsAssistantPlatformDenied', assistantPlatformDenied)
+    window.addEventListener('modelHubAuthChanged', platformChanged)
+    window.addEventListener('llmAuthorizationChanged', platformChanged)
     window.addEventListener('resize', syncViewport, { passive: true })
     identityEvents.forEach(name => window.addEventListener(name, syncSession))
     document.addEventListener('fullscreenchange', syncPortal)
@@ -687,6 +1009,9 @@ onMounted(() => {
     emit('ready')
 })
 onBeforeUnmount(() => {
+    window.removeEventListener('vlsAssistantPlatformDenied', assistantPlatformDenied)
+    window.removeEventListener('modelHubAuthChanged', platformChanged)
+    window.removeEventListener('llmAuthorizationChanged', platformChanged)
     cleanupPointer?.()
     predictionReview.clear()
     expirePageStep()
@@ -726,6 +1051,7 @@ onBeforeUnmount(() => {
     box-shadow: 0 28px 76px -12px #1e283d59, 0 6px 18px #1e283d1a;
 }
 .business-assistant.has-model-dialog { z-index: 1990; }
+.cover-preview { display: block; max-width: min(100%, 220px); max-height: 132px; margin-block: 8px; border-radius: 10px; object-fit: contain; }
 .business-assistant button, .business-assistant textarea { font: inherit; }
 .business-assistant button { cursor: pointer; transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease, transform 0.18s ease; }
 .business-assistant button:focus-visible, .business-assistant a:focus-visible, .assistant-turn:focus-visible { outline: 2px solid #3874ec; outline-offset: 2px; }
@@ -762,6 +1088,7 @@ onBeforeUnmount(() => {
 .assistant-question { width: fit-content; max-width: 87%; margin-inline-start: auto; padding: 8px 13px; border-radius: 12px 12px 3px 12px; color: #193a78; background: #eaf1ff; }
 .assistant-answer, .assistant-failure, .assistant-wait { margin: 12px 2px 0; }
 .assistant-answer p { margin: 0; white-space: pre-wrap; }
+.assistant-answer:empty { display: none; }
 .assistant-answer p + p { margin-top: 8px; }
 .assistant-wait { display: inline-flex; align-items: center; gap: 9px; color: var(--el-text-color-secondary); font-size: 13px; }
 .assistant-wait-orb { width: 18px; height: 18px; flex: 0 0 18px; }

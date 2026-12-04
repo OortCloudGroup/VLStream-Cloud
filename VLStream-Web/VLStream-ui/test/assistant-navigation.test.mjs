@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { actionMenuPages, assistantMenuPages, assistantPromptExample, matchAssistantNavigation } from '../src/utils/assistantNavigation.mjs'
+import { actionMenuPages, assistantCapabilityExamples, assistantMenuPages, assistantPromptExample, matchAssistantNavigation, personalWorkOrderQuestions, visibleAssistantStarters } from '../src/utils/assistantNavigation.mjs'
 
 const leaf = (path, title) => ({ path, meta: { title } })
 const groups = [
@@ -44,4 +44,41 @@ test('routes action requests by an authorized menu name, distinguishing quoted d
     assert.deepEqual(targets('请在算法配置页面添加新的配置'), ['/cloud-algorithm-config', '/algorithm-arrangement'])
     assert.deepEqual(targets('请在云端智能的算法配置页面新建配置'), ['/cloud-algorithm-config'])
     assert.deepEqual(targets('请在用户管理添加账号'), [])
+})
+
+import { platformCatalogDestination, platformCatalogLink } from '../src/utils/assistantNavigation.mjs'
+test('external capability navigation only opens configured catalog pages and never forwards credentials',()=>{
+    assert.equal(platformCatalogDestination('帮我打开物模型管理页面'),'thingModel')
+    assert.equal(platformCatalogDestination('进入协议解析器目录'),'parser')
+    assert.equal(platformCatalogDestination('我能用哪些物模型和协议解析器？'),null)
+    assert.equal(platformCatalogDestination('打开物模型并删除'),null)
+    assert.equal(platformCatalogLink('parser','https://platform.test/bus/apaas-web/loginPage/index.html?token=private'),'https://platform.test/bus/apaas-web/supplier_manage/index.html#/parser')
+    assert.equal(platformCatalogLink('https://other.test','https://platform.test/login/index.html'),'')
+})
+
+test('capability examples follow the visible menus even without a home suggestion', () => {
+    const starters = [{path:'/video-square', question:'设备在线多少台？'}]
+    const examples = assistantCapabilityExamples(pages, '/algorithm-arrangement', starters)
+    assert.equal(examples[0], '打开端侧智能的算法配置')
+    assert.deepEqual(matchAssistantNavigation(examples[0], pages).map(p => p.path), ['/algorithm-arrangement'])
+    assert.ok(!examples.includes(starters[0].question))
+    assert.deepEqual(assistantCapabilityExamples([], '/video-square', starters), [])
+})
+test('model example budget preserves the active page in a large menu', () => {
+    const many = assistantMenuPages(Array.from({length:20}, (_, i) => leaf('/menu'+i,'目录'+i)))
+    const examples = assistantCapabilityExamples(many,'/menu19',[])
+    assert.equal(examples.length,12)
+    assert.equal(examples[0],'打开目录19')
+})
+
+test('personal work-order starters only offer the granted queue and prioritize the current page', () => {
+    for (const item of personalWorkOrderQuestions) {
+        const menu = assistantMenuPages([leaf(item.path,item.label)])
+        assert.deepEqual(visibleAssistantStarters(personalWorkOrderQuestions, menu, '/workspace'), [item])
+        assert.deepEqual(assistantCapabilityExamples(menu, item.path, personalWorkOrderQuestions), [item.question])
+    }
+    const starters = [...Array.from({length:5}, (_,i) => ({path:'/other'+i})), ...personalWorkOrderQuestions]
+    const menu = starters.map(({path}) => ({path}))
+    assert.deepEqual(visibleAssistantStarters(starters,menu,personalWorkOrderQuestions[2].path),
+        [personalWorkOrderQuestions[2], ...starters.slice(0,4)])
 })

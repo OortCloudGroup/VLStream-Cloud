@@ -18,6 +18,11 @@ public class VlsAssistantEntryService {
     private final VlsAssistantMemory memory;
     private final AssistantIncidentOperations incidents;
     private final AssistantSceneSwitch sceneSwitch;
+    private final AssistantDeviceDirectory devices;
+
+    public String checkReviewEligibility(String eventId) {
+        return incidents.inspectReview(eventId, true).getAnswer();
+    }
 
     public VlsAssistantService.Answer query(VlsAssistantService.Request request) {
         if (request == null || StringUtils.isBlank(request.getQuestion()) || request.getQuestion().length() > 1000)
@@ -25,6 +30,21 @@ public class VlsAssistantEntryService {
         String question = request.getQuestion().trim();
         String conversation = request.getConversationId();
         if (conversation != null) request.setHistory(memory.history(conversation, question));
+        if (request.isDeviceNextPage()) {
+            String seen=request.getReferenceSnapshots()==null?null:request.getReferenceSnapshots().get("device_list");
+            String text=devices.nextPage(memory.devicePage(conversation,seen));
+            String tool=VlsAssistantMemory.captured().containsKey("device_list")?"device_list":"device_status";
+            return record(request,question,new VlsAssistantService.Answer(text,Collections.singleton("WVP 设备目录"),
+                Instant.now().toString(),Collections.singletonList(tool),null,null,false,null));
+        }
+        if (request.getDeviceStatusOrdinal() != null) {
+            int ordinal = request.getDeviceStatusOrdinal();
+            String seen = request.getReferenceSnapshots() == null ? null : request.getReferenceSnapshots().get("device_list");
+            String id = memory.resolve(conversation, "device_list", ordinal, seen);
+            String text = devices.statusForReference(id, ordinal);
+            return record(request, question, new VlsAssistantService.Answer(text, Collections.singleton("WVP 设备目录"),
+                Instant.now().toString(), Collections.singletonList("device_status"), null, null, false, null));
+        }
         VlsAssistantService.Answer incident = incidents.handle(request, memory);
         if (incident != null) return record(request, question, incident);
         VlsAssistantService.Answer sceneChange = sceneSwitch.preview(question);

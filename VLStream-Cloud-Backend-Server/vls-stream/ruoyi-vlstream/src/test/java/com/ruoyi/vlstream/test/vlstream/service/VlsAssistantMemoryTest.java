@@ -84,7 +84,7 @@ class VlsAssistantMemoryTest {
         VlsAssistantService queries = mock(VlsAssistantService.class);
         VlsAssistantMemory memory = mock(VlsAssistantMemory.class);
         VlsAssistantEntryService entry = new VlsAssistantEntryService(queries, mock(VlsAssistantActionService.class), memory,
-            mock(AssistantIncidentOperations.class), mock(AssistantSceneSwitch.class));
+            mock(AssistantIncidentOperations.class), mock(AssistantSceneSwitch.class), mock(AssistantDeviceDirectory.class));
         VlsAssistantService.Request request = new VlsAssistantService.Request();
         request.setConversationId(UUID.randomUUID().toString());
         request.setRequestId(UUID.randomUUID().toString());
@@ -146,5 +146,15 @@ class VlsAssistantMemoryTest {
         } finally {
             RequestContextHolder.resetRequestAttributes();
         }
+    }
+    @Test void continuedDeviceListAcceptsOnlyItsDisplayedAbsoluteOrdinals() {
+        VlsAssistantMemory.Turn item=turn("下一页","device_list","stable-target");
+        java.util.Map<String,List<String>> refs=new java.util.HashMap<>(item.getReferences());
+        refs.put("device_page",Arrays.asList("all","","20","21","digest"));
+        item.setReferences(refs);
+        List<VlsAssistantMemory.Turn> turns=Collections.singletonList(item);
+        assertEquals("stable-target",VlsAssistantMemory.resolve(turns,"device_list",21,item.getRequestId()));
+        assertThrows(ServiceException.class,()->VlsAssistantMemory.resolve(turns,"device_list",1,item.getRequestId()));
+        assertThrows(ServiceException.class,()->VlsAssistantMemory.resolve(turns,"device_list",22,item.getRequestId()));
     }
 }

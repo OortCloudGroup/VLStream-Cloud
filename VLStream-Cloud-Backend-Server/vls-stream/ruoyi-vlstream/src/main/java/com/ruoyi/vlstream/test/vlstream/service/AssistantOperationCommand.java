@@ -12,6 +12,8 @@ final class AssistantOperationCommand {
     private static final String BEFORE_NAME = "(?:\\s+|[，,]?\\s*(?:名为|名叫|名称为|名称叫|名字叫|叫|命名为)\\s*|(?=[「“\"]))";
     private static final Pattern CREATE = pattern("(?:新建|新增|创建|添加)(?:一?个)?\\s*" + KIND + BEFORE_NAME + VALUE);
     private static final Pattern TYPED_DATASET = pattern("(?:新建|新增|创建|添加)(?:一?个)?\\s*(图像分类|物体检测|目标检测|实例分割|语义分割)数据集" + BEFORE_NAME + VALUE);
+    private static final Pattern CHILD = pattern("在(?:算法分类|父分类)\\s*" + VALUE
+        + "\\s*(?:下面|下)(?:新建|新增|创建|添加)(?:一个)?子分类" + BEFORE_NAME + VALUE);
     private static final Pattern RENAME = pattern("(?:把|将)?\\s*" + KIND + "\\s*" + VALUE + "\\s*(?:的名称)?(?:重命名为|改名为|改为|改成|改名叫)\\s*" + VALUE);
     private static final Pattern ORDINAL_RENAME = pattern("(?:把|将)?(?:刚才|之前)?(?:的)?(第[0-9一二两三四五六七八九十]+个)" + KIND + "(?:重命名为|改名为|改为|改成)\\s*" + VALUE);
     private static final Pattern DELETE = pattern("(?:删除|移除)\\s*" + KIND + "\\s*" + VALUE);
@@ -52,6 +54,8 @@ final class AssistantOperationCommand {
                 if (type.getLabel().equals(label)) return new AssistantOperationCommand("数据集", "create", null, m.group(2), type);
             }
         }
+        m = CHILD.matcher(text);
+        if (m.matches()) return new AssistantOperationCommand("算法分类", "create_child", m.group(1), m.group(2));
         m = CREATE.matcher(text);
         if (m.matches()) return new AssistantOperationCommand(m.group(1), "create", null, m.group(2));
         m = RENAME.matcher(text);
