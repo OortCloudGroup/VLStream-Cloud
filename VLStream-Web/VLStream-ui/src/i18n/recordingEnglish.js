@@ -54,6 +54,8 @@ export const recordingEnglish = {
   '下载当前片段': 'Download current clip',
   '当天暂无录像': 'No recordings for this day',
   '录像文件不可用': 'Recording file unavailable',
+  '该时刻超出录像文件的可播放范围': 'The requested time is outside the playable recording.',
+  '返回设备列表': 'Back to device list',
   '未录制': 'Not recording',
   '正在录制': 'Recording',
   '正在停止': 'Stopping',

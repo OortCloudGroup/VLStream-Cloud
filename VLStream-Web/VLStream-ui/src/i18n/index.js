@@ -1,78 +1,61 @@
-import { computed, watch } from 'vue'
+import { computed, shallowReactive, watch } from 'vue'
 import { createI18n } from 'vue-i18n'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import en from 'element-plus/es/locale/lang/en'
-import es from 'element-plus/es/locale/lang/es'
-import ar from 'element-plus/es/locale/lang/ar'
-import fa from 'element-plus/es/locale/lang/fa'
-import de from 'element-plus/es/locale/lang/de'
-import fr from 'element-plus/es/locale/lang/fr'
-import ja from 'element-plus/es/locale/lang/ja'
-import ptBr from 'element-plus/es/locale/lang/pt-br'
-import ru from 'element-plus/es/locale/lang/ru'
-import ko from 'element-plus/es/locale/lang/ko'
-import id from 'element-plus/es/locale/lang/id'
-import tr from 'element-plus/es/locale/lang/tr'
-import { localeOptions, messages, phraseCatalog } from './catalog'
+import { DEFAULT_LOCALE, ELEMENT_LOCALE_LOADERS, LANGUAGES, matchLocale, normalizeLocale } from './languages'
+import { applyLocaleDictionary, localeOptions, messages, phraseCatalog } from './catalog'
 import { tableHeaderEnglish } from './tableHeaders'
 
-export const DEFAULT_LOCALE = 'zh-CN'
+export { DEFAULT_LOCALE, matchLocale, normalizeLocale }
 export const STORAGE_KEY = 'language'
 
-const aliases = {
-  zh: 'zh-CN', 'zh-cn': 'zh-CN', 'zh_cn': 'zh-CN',
-  en: 'en-US', 'en-us': 'en-US', 'en_us': 'en-US',
-  es: 'es-MX', 'es-mx': 'es-MX', 'es_mx': 'es-MX',
-  ar: 'ar',
-  fa: 'fa-IR', 'fa-ir': 'fa-IR', 'fa_ir': 'fa-IR',
-  de: 'de-DE', 'de-de': 'de-DE', 'de_de': 'de-DE',
-  fr: 'fr-FR', 'fr-fr': 'fr-FR', 'fr_fr': 'fr-FR',
-  ja: 'ja-JP', 'ja-jp': 'ja-JP', 'ja_jp': 'ja-JP',
-  pt: 'pt-BR', 'pt-br': 'pt-BR', 'pt_br': 'pt-BR',
-  ru: 'ru-RU', 'ru-ru': 'ru-RU', 'ru_ru': 'ru-RU',
-  ko: 'ko-KR', 'ko-kr': 'ko-KR', 'ko_kr': 'ko-KR',
-  id: 'id-ID', 'id-id': 'id-ID', 'id_id': 'id-ID',
-  tr: 'tr-TR', 'tr-tr': 'tr-TR', 'tr_tr': 'tr-TR'
+const languageByCode = new Map(LANGUAGES.map(item => [item.code, item]))
+
+const detectBrowserLocale = () => {
+  if (typeof navigator === 'undefined') return undefined
+  const candidates = Array.isArray(navigator.languages) && navigator.languages.length
+    ? navigator.languages
+    : [navigator.language]
+  for (const candidate of candidates) {
+    const matched = matchLocale(candidate)
+    if (matched) return matched
+  }
+  return undefined
 }
 
-export const normalizeLocale = value => aliases[String(value || '').toLowerCase()] || DEFAULT_LOCALE
-
-const storedLocale = normalizeLocale(localStorage.getItem(STORAGE_KEY) || navigator.language)
+const savedLocale = typeof localStorage !== 'undefined' ? matchLocale(localStorage.getItem(STORAGE_KEY)) : undefined
+const initialLocale = savedLocale ?? detectBrowserLocale() ?? 'en-US'
 
 export const i18n = createI18n({
   legacy: false,
   globalInjection: true,
-  locale: storedLocale,
+  locale: initialLocale,
   fallbackLocale: DEFAULT_LOCALE,
   messages
 })
 
-const elementLocales = {
+const elementLocaleCache = shallowReactive({
   'zh-CN': zhCn,
-  'en-US': en,
-  'es-MX': es,
-  ar,
-  'fa-IR': fa,
-  'de-DE': de,
-  'fr-FR': fr,
-  'ja-JP': ja,
-  'pt-BR': ptBr,
-  'ru-RU': ru,
-  'ko-KR': ko,
-  'id-ID': id,
-  'tr-TR': tr
-}
+  'en-US': en
+})
+
+const localeLoaders = import.meta.glob('./locales/*.js')
+const loadedDictionaries = new Set(['zh-CN', 'en-US'])
+const pendingLocaleLoads = new Map()
 
 export const currentLocale = i18n.global.locale
-export const elementLocale = computed(() => elementLocales[currentLocale.value] || zhCn)
+export const elementLocale = computed(() =>
+  elementLocaleCache[currentLocale.value] || (currentLocale.value.startsWith('zh') ? zhCn : en)
+)
 export const currentLocaleOption = computed(() => localeOptions.find(item => item.code === currentLocale.value) || localeOptions[0])
 
 export const translatePhrase = (source, locale = currentLocale.value) => {
   if (typeof source !== 'string' || !source) return source
   const params = typeof locale === 'object' && locale !== null ? locale : null
   const normalizedLocale = normalizeLocale(params ? currentLocale.value : locale)
+  const isChinese = normalizedLocale.startsWith('zh')
   const translated = phraseCatalog[normalizedLocale]?.[source]
-    || (normalizedLocale !== DEFAULT_LOCALE ? phraseCatalog['en-US'][source] || tableHeaderEnglish[source] : undefined)
+    || (!isChinese ? phraseCatalog['en-US'][source] || tableHeaderEnglish[source] : undefined)
     || source
   return params ? translated.replace(/\{(\w+)\}/g, (placeholder, key) =>
     Object.prototype.hasOwnProperty.call(params, key) ? String(params[key]) : placeholder) : translated
@@ -130,25 +113,91 @@ export const formatNumber = (value, options = {}) => {
   return Number.isFinite(number) ? new Intl.NumberFormat(currentLocale.value, options).format(number) : String(value ?? '')
 }
 
+export const ensureLocaleMessages = async value => {
+  const locale = normalizeLocale(value)
+  const option = languageByCode.get(locale)
+  if (!option) return locale
+  if (pendingLocaleLoads.has(locale)) return pendingLocaleLoads.get(locale)
+
+  const task = (async () => {
+    const loads = []
+    const dictKey = option.dictionary
+    if (dictKey && !loadedDictionaries.has(dictKey)) {
+      const loader = localeLoaders[`./locales/${dictKey}.js`]
+      if (loader) {
+        loads.push(
+          loader()
+            .then(mod => {
+              if (mod?.default) {
+                applyLocaleDictionary(dictKey, mod.default)
+              }
+              loadedDictionaries.add(dictKey)
+            })
+            .catch(err => {
+              console.warn(`[i18n] Failed to load locale dictionary "${dictKey}":`, err)
+            })
+        )
+      } else {
+        loadedDictionaries.add(dictKey)
+      }
+    }
+
+    if (!elementLocaleCache[locale] && ELEMENT_LOCALE_LOADERS[locale]) {
+      loads.push(
+        ELEMENT_LOCALE_LOADERS[locale]()
+          .then(mod => {
+            if (mod?.default) elementLocaleCache[locale] = mod.default
+          })
+          .catch(err => {
+            console.warn(`[i18n] Failed to load Element Plus locale "${locale}":`, err)
+          })
+      )
+    }
+
+    await Promise.all(loads)
+    i18n.global.mergeLocaleMessage(locale, {
+      app: {
+        name: 'VLStream Cloud',
+        language: translatePhrase('语言', locale)
+      }
+    })
+    return locale
+  })().finally(() => {
+    pendingLocaleLoads.delete(locale)
+  })
+
+  pendingLocaleLoads.set(locale, task)
+  return task
+}
+
 const applyDocumentLocale = locale => {
+  if (typeof document === 'undefined') return
   const option = localeOptions.find(item => item.code === locale) || localeOptions[0]
   document.documentElement.lang = option.code
   document.documentElement.dir = option.dir
   document.documentElement.dataset.locale = option.code
+  document.documentElement.dataset.script = option.script
   document.title = `VLStream Cloud - ${translatePhrase('视频流管理系统', locale)}`
   document.body?.classList.toggle('is-rtl', option.dir === 'rtl')
 }
 
-export const setLocale = value => {
+export const setLocale = async value => {
   const locale = normalizeLocale(value)
+  await ensureLocaleMessages(locale)
   currentLocale.value = locale
-  localStorage.setItem(STORAGE_KEY, locale)
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem(STORAGE_KEY, locale)
+  }
   applyDocumentLocale(locale)
-  window.dispatchEvent(new CustomEvent('vlstream:locale-changed', { detail: { locale } }))
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('vlstream:locale-changed', { detail: { locale } }))
+  }
   return locale
 }
 
-applyDocumentLocale(storedLocale)
+export const i18nReady = ensureLocaleMessages(initialLocale)
+
+applyDocumentLocale(initialLocale)
 watch(currentLocale, applyDocumentLocale, { flush: 'post' })
 
 export { localeOptions, phraseCatalog }

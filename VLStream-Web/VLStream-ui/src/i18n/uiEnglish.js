@@ -2879,5 +2879,9 @@ export const uiEnglish = {
   "每 5 秒自动刷新": "Refreshes automatically every 5 seconds",
   "每 5 秒更新下发状态和设备模型；离线时仅更新平台记录，运行模型以设备上报为准。": "Deployment status and device models refresh every 5 seconds. While offline, only platform records refresh; running models reflect device reports.",
   "设备下发状态返回无效": "Invalid device deployment status response",
-  "下发状态刷新失败，当前显示上次结果，将在 5 秒后重试": "Deployment status could not refresh. Showing the previous result; retrying in 5 seconds."
+  "下发状态刷新失败，当前显示上次结果，将在 5 秒后重试": "Deployment status could not refresh. Showing the previous result; retrying in 5 seconds.",
+  "常用语言": "Common languages",
+  "更多语言": "More languages",
+  "搜索语言": "Search languages",
+  "未找到匹配的语言": "No matching language"
 }

@@ -1,4 +1,7 @@
-const locales = ["en-US","zh-CN","es-MX","de-DE","fr-FR","ja-JP","ko-KR","pt-BR","ru-RU","id-ID","tr-TR","ar","fa-IR"]
+import { phraseCatalog } from './catalog.js'
+
+const locales = ["en-US","zh-CN","es-ES","de-DE","fr-FR","ja-JP","ko-KR","pt-BR","ru-RU","id-ID","tr-TR","ar","fa-IR"]
+const localeColumnAliases = { 'ar-EG': 'ar', 'zh-TW': 'zh-CN', 'pcm-NG': 'en-US' }
 const names = [
     ["person","人员","Persona","Person","Personne","人","사람","Pessoa","Человек","Orang","Kişi","شخص","شخص"],
     ["bicycle","自行车","Bicicleta","Fahrrad","Vélo","自転車","자전거","Bicicleta","Велосипед","Sepeda","Bisiklet","دراجة هوائية","دوچرخه"],
@@ -86,5 +89,18 @@ const classesByName = new Map(names.map(row => [row[0], row]))
 
 export function detectionClassLabel(label, locale) {
     const row = classesByName.get(String(label).trim().toLowerCase())
-    return row?.[locales.indexOf(locale)] ?? label
+    if (!row) return label
+    const directIndex = locales.indexOf(locale)
+    if (directIndex !== -1) return row[directIndex]
+    if (locale === 'zh-TW') {
+        return phraseCatalog['zh-TW']?.[row[1]] || row[1]
+    }
+    const alias = localeColumnAliases[locale]
+    if (alias) {
+        const aliasIndex = locales.indexOf(alias)
+        if (aliasIndex !== -1) return row[aliasIndex]
+    }
+    const translated = phraseCatalog[locale]?.[row[1]]
+    if (translated) return translated
+    return row[0]
 }

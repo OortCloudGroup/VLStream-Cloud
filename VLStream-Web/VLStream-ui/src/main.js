@@ -17,7 +17,7 @@ import 'element-plus/dist/index.css'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import { createPinia } from 'pinia'
 import './style.css'
-import { i18n, translatePhrase } from '@/i18n'
+import { i18n, i18nReady, translatePhrase } from '@/i18n'
 import { installLegacyDomI18n } from '@/i18n/legacyDom'
 
 import basicContainer from './components/basic-container/main.vue'
@@ -29,13 +29,6 @@ import '@/assets/wvp/iconfont.css'
 import '@/assets/wvp/compat.scss'
 import '@/assets/style/polish.scss'
 import { installWvpCompat } from '@/utils/wvpCompat'
-import { capturePendingModelHubCallback } from '@/utils/modelHubAuth'
-import { initializeLocalPlatformRealm } from '@/utils/localPlatformRealm'
-
-// OortCloud and VLStream accessToken parameter; in main before .
-initializeLocalPlatformRealm()
-capturePendingModelHubCallback()
-
 // VLStream token apaas
 installSessionMessageGuard(ElMessage)
 // Revalidate a restored Back/Forward cache document through the route guard.
@@ -93,5 +86,7 @@ router.beforeResolve(async to => {
   }
 })
 app.use(router)
-app.mount('#app')
-installLegacyDomI18n()
+i18nReady.finally(() => {
+  app.mount('#app')
+  installLegacyDomI18n()
+})

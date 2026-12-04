@@ -4,24 +4,38 @@ import { runtimeEnglish } from './runtimeEnglish.js'
 import { uiEnglish } from './uiEnglish.js'
 import { gbHelpEnglish } from './gbHelpPhrases.js'
 import { recordingEnglish } from './recordingEnglish.js'
+import { LANGUAGES } from './languages.js'
 
-const localeColumns = ['zh-CN', 'en-US', 'es-MX', 'ar', 'de-DE', 'fr-FR', 'ja-JP', 'pt-BR', 'ru-RU', 'ko-KR', 'id-ID', 'tr-TR', 'fa-IR']
+const localeColumns = ['zh-CN', 'en-US', 'es-ES', 'ar', 'de-DE', 'fr-FR', 'ja-JP', 'pt-BR', 'ru-RU', 'ko-KR', 'id-ID', 'tr-TR', 'fa-IR']
 
-export const localeOptions = [
-  { code: 'zh-CN', name: '简体中文', shortName: '中文', dir: 'ltr' },
-  { code: 'en-US', name: 'English (US)', shortName: 'English', dir: 'ltr' },
-  { code: 'es-MX', name: 'Español (Latinoamérica)', shortName: 'Español', dir: 'ltr' },
-  { code: 'ar', name: 'العربية', shortName: 'العربية', dir: 'rtl' },
-  { code: 'de-DE', name: 'Deutsch', shortName: 'Deutsch', dir: 'ltr' },
-  { code: 'fr-FR', name: 'Français', shortName: 'Français', dir: 'ltr' },
-  { code: 'ja-JP', name: '日本語', shortName: '日本語', dir: 'ltr' },
-  { code: 'pt-BR', name: 'Português (Brasil)', shortName: 'Português', dir: 'ltr' },
-  { code: 'ru-RU', name: 'Русский', shortName: 'Русский', dir: 'ltr' },
-  { code: 'ko-KR', name: '한국어', shortName: '한국어', dir: 'ltr' },
-  { code: 'id-ID', name: 'Bahasa Indonesia', shortName: 'Indonesia', dir: 'ltr' },
-  { code: 'tr-TR', name: 'Türkçe', shortName: 'Türkçe', dir: 'ltr' },
-  { code: 'fa-IR', name: 'فارسی', shortName: 'فارسی', dir: 'rtl' }
-]
+const legacyShortNames = {
+  'zh-CN': '中文',
+  'en-US': 'English',
+  'es-ES': 'Español',
+  ar: 'العربية',
+  'de-DE': 'Deutsch',
+  'fr-FR': 'Français',
+  'ja-JP': '日本語',
+  'pt-BR': 'Português',
+  'ru-RU': 'Русский',
+  'ko-KR': '한국어',
+  'id-ID': 'Indonesia',
+  'tr-TR': 'Türkçe',
+  'fa-IR': 'فارسی'
+}
+
+export const localeOptions = LANGUAGES.map(item => ({
+  code: item.code,
+  name: item.native,
+  shortName: legacyShortNames[item.code] || item.native,
+  dir: item.dir,
+  script: item.script,
+  group: item.group,
+  english: item.english,
+  chinese: item.chinese
+}))
+
+export const reviewedPhrases = Object.fromEntries(LANGUAGES.map(item => [item.code, new Set()]))
 
 // This catalog is also consumed by the legacy DOM compatibility layer. Keep the
 // Chinese source text in the first column so existing views can be localized
@@ -440,7 +454,10 @@ LOGO 图片不能超过 2 MiB	Logo images cannot exceed 2 MiB	Logo images cannot
 用户名\tUsername\tUsuario\tاسم المستخدم\tBenutzername\tNom d’utilisateur\tユーザー名\tNome de usuário\tИмя пользователя\t사용자 이름\tNama pengguna\tKullanıcı adı\tنام کاربری
 `
 
-export const phraseCatalog = Object.fromEntries(localeColumns.map(code => [code, {}]))
+const ownCatalogCodes = LANGUAGES.filter(item => !item.catalogAlias).map(item => item.code)
+const columnSet = new Set(localeColumns)
+
+export const phraseCatalog = Object.fromEntries(ownCatalogCodes.map(code => [code, {}]))
 
 catalogTsv.trim().split('\n').forEach((line, lineIndex) => {
   const columns = line.split('\t')
@@ -448,15 +465,25 @@ catalogTsv.trim().split('\n').forEach((line, lineIndex) => {
     throw new Error(`Invalid i18n catalog row ${lineIndex + 1}: expected ${localeColumns.length} columns, received ${columns.length}`)
   }
   const source = columns[0]
+  const english = columns[1]
   localeColumns.forEach((code, index) => {
-    phraseCatalog[code][source] = columns[index]
+    const value = columns[index]
+    phraseCatalog[code][source] = value
+    if (code !== 'zh-CN' && code !== 'en-US' && code !== 'es-ES' && value !== english) {
+      reviewedPhrases[code].add(source)
+    }
+  })
+  ownCatalogCodes.forEach(code => {
+    if (!columnSet.has(code)) {
+      phraseCatalog[code][source] = code === 'zh-TW' ? source : english
+    }
   })
 })
 
-// Preserve reviewed locale entries; untranslated UI phrases fall back to English.
+// Preserve reviewed locale entries; untranslated UI phrases fall back to English (or source for zh-TW).
 Object.entries({ ...uiEnglish, ...gbHelpEnglish, ...computeEnglish, ...siteEnglish, ...runtimeEnglish, ...recordingEnglish }).forEach(([source, english]) => {
-  localeColumns.forEach(code => {
-    phraseCatalog[code][source] ||= code === 'zh-CN' ? source : english
+  ownCatalogCodes.forEach(code => {
+    phraseCatalog[code][source] ||= code === 'zh-CN' || code === 'zh-TW' ? source : english
   })
 })
 
@@ -471,8 +498,17 @@ const conciseEnglishNavigation = {
   'RTSP协议': 'RTSP', 'ONVIF协议': 'ONVIF', '国标协议': 'GB28181'
 }
 Object.assign(phraseCatalog['en-US'], conciseEnglishNavigation)
+ownCatalogCodes.forEach(code => {
+  if (!columnSet.has(code) && code !== 'zh-TW') {
+    Object.entries(conciseEnglishNavigation).forEach(([source, concise]) => {
+      if (phraseCatalog[code][source] !== undefined) {
+        phraseCatalog[code][source] = concise
+      }
+    })
+  }
+})
 
-Object.assign(phraseCatalog['fa-IR'], {
+const manualPersianOverrides = {
   '视频流管理系统': 'سامانه مدیریت جریان ویدئو',
   '密码': 'رمز عبور',
   '重试': 'تلاش دوباره',
@@ -482,9 +518,28 @@ Object.assign(phraseCatalog['fa-IR'], {
   '服务暂时不可用，请检查网络或稍后重试': 'سرویس در دسترس نیست. اتصال شبکه را بررسی کنید یا کمی بعد دوباره تلاش کنید.',
   '服务暂时不可用，请稍后重试': 'سرویس موقتاً در دسترس نیست. کمی بعد دوباره تلاش کنید.',
   '服务异常，请稍后重试': 'خطایی در سرویس رخ داد. کمی بعد دوباره تلاش کنید.'
-})
+}
+Object.assign(phraseCatalog['fa-IR'], manualPersianOverrides)
+Object.keys(manualPersianOverrides).forEach(key => reviewedPhrases['fa-IR'].add(key))
 
-export const messages = Object.fromEntries(localeColumns.map(code => [code, {
+for (const item of LANGUAGES) {
+  if (item.catalogAlias) {
+    phraseCatalog[item.code] = phraseCatalog[item.catalogAlias]
+  }
+}
+
+export const applyLocaleDictionary = (code, dictionary) => {
+  const target = phraseCatalog[code]
+  if (!target || !dictionary) return
+  const reviewed = reviewedPhrases[code]
+  Object.entries(dictionary).forEach(([source, value]) => {
+    if (typeof value === 'string' && value.trim() && !reviewed?.has(source)) {
+      target[source] = value
+    }
+  })
+}
+
+export const messages = Object.fromEntries(LANGUAGES.map(({ code }) => [code, {
   app: {
     name: 'VLStream Cloud',
     language: phraseCatalog[code]['语言']

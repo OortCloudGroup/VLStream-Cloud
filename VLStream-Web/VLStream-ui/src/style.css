@@ -459,34 +459,94 @@ html.dark .vls-assistant-pearl {
   --vls-locale-font: "Noto Sans SC", "Microsoft YaHei UI", "PingFang SC", sans-serif;
 }
 
-html[data-locale="en-US"],
-html[data-locale="es-MX"],
-html[data-locale="de-DE"],
-html[data-locale="fr-FR"],
-html[data-locale="pt-BR"],
-html[data-locale="tr-TR"] {
-  --vls-locale-font: "Noto Sans", "Segoe UI", Arial, sans-serif;
+html[data-script="Latin"],
+html[data-script="Cyrillic"],
+html[data-script="Greek"] {
+  --vls-locale-font: "Noto Sans", "Segoe UI", Roboto, Arial, sans-serif;
 }
 
-html[data-locale="ar"],
-html[data-locale="fa-IR"] {
+html[data-script="Arabic"] {
   --vls-locale-font: "Noto Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif;
 }
 
-html[data-locale="ru-RU"] {
-  --vls-locale-font: "Noto Sans", "Segoe UI", Arial, sans-serif;
+html[data-script="Hebrew"] {
+  --vls-locale-font: "Noto Sans Hebrew", "Segoe UI", Arial, sans-serif;
+}
+
+html[data-script="Devanagari"] {
+  --vls-locale-font: "Noto Sans Devanagari", "Nirmala UI", Mangal, sans-serif;
+}
+
+html[data-script="Bengali"] {
+  --vls-locale-font: "Noto Sans Bengali", "Nirmala UI", Vrinda, sans-serif;
+}
+
+html[data-script="Gurmukhi"] {
+  --vls-locale-font: "Noto Sans Gurmukhi", "Nirmala UI", Raavi, sans-serif;
+}
+
+html[data-script="Gujarati"] {
+  --vls-locale-font: "Noto Sans Gujarati", "Nirmala UI", Shruti, sans-serif;
+}
+
+html[data-script="Tamil"] {
+  --vls-locale-font: "Noto Sans Tamil", "Nirmala UI", Latha, sans-serif;
+}
+
+html[data-script="Telugu"] {
+  --vls-locale-font: "Noto Sans Telugu", "Nirmala UI", Gautami, sans-serif;
+}
+
+html[data-script="Sinhala"] {
+  --vls-locale-font: "Noto Sans Sinhala", "Nirmala UI", "Iskoola Pota", sans-serif;
+}
+
+html[data-script="Thai"] {
+  --vls-locale-font: "Noto Sans Thai", "Leelawadee UI", Tahoma, sans-serif;
+}
+
+html[data-script="Lao"] {
+  --vls-locale-font: "Noto Sans Lao", "Leelawadee UI", "Lao UI", sans-serif;
+}
+
+html[data-script="Khmer"] {
+  --vls-locale-font: "Noto Sans Khmer", "Leelawadee UI", "Khmer UI", sans-serif;
+}
+
+html[data-script="Burmese"] {
+  --vls-locale-font: "Noto Sans Myanmar", "Myanmar Text", sans-serif;
+}
+
+html[data-script="Ethiopic"] {
+  --vls-locale-font: "Noto Sans Ethiopic", Ebrima, Nyala, sans-serif;
+}
+
+html[data-script="Armenian"] {
+  --vls-locale-font: "Noto Sans Armenian", "Segoe UI", Sylfaen, sans-serif;
+}
+
+html[data-script="Georgian"] {
+  --vls-locale-font: "Noto Sans Georgian", "Segoe UI", Sylfaen, sans-serif;
+}
+
+html[data-locale="ur-PK"] {
+  --vls-locale-font: "Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", "Urdu Typesetting", "Noto Sans Arabic", "Segoe UI", sans-serif;
+}
+
+html[data-locale="fa-IR"] {
+  --vls-locale-font: "Vazirmatn", "Noto Sans Arabic", "Segoe UI", Tahoma, sans-serif;
+}
+
+html[data-locale="zh-TW"] {
+  --vls-locale-font: "Noto Sans TC", "Microsoft JhengHei UI", "PingFang TC", sans-serif;
 }
 
 html[data-locale="ja-JP"] {
-  --vls-locale-font: "Noto Sans JP", "Yu Gothic UI", Meiryo, sans-serif;
+  --vls-locale-font: "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", "Hiragino Sans", Meiryo, sans-serif;
 }
 
 html[data-locale="ko-KR"] {
-  --vls-locale-font: "Noto Sans KR", "Malgun Gothic", sans-serif;
-}
-
-html[data-locale="id-ID"] {
-  --vls-locale-font: "Noto Sans", "Segoe UI", Arial, sans-serif;
+  --vls-locale-font: "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
 }
 
 html,
@@ -640,10 +700,35 @@ html:not([data-locale="zh-CN"]) .locale-dialog .el-form-item__content {
   }
 }
 
-html[data-locale="es-MX"] .el-button,
+html[data-locale="es-ES"] .el-button,
 html[data-locale="de-DE"] .el-button,
 html[data-locale="fr-FR"] .el-button,
 html[data-locale="pt-BR"] .el-button,
-html[data-locale="ru-RU"] .el-button {
+html[data-locale="ru-RU"] .el-button,
+html[data-locale="it-IT"] .el-button,
+html[data-locale="pl-PL"] .el-button,
+html[data-locale="nl-NL"] .el-button,
+html[data-locale="cs-CZ"] .el-button,
+html[data-locale="ro-RO"] .el-button,
+html[data-locale="hu-HU"] .el-button,
+html[data-locale="ca-ES"] .el-button,
+html[data-locale="uk-UA"] .el-button,
+html[data-locale="el-GR"] .el-button,
+html[data-locale="fi-FI"] .el-button,
+html[data-locale="sk-SK"] .el-button,
+html[data-locale="bg-BG"] .el-button,
+html[data-locale="sr-RS"] .el-button,
+html[data-locale="lt-LT"] .el-button,
+html[data-locale="lv-LV"] .el-button,
+html[data-locale="et-EE"] .el-button,
+html[data-locale="sl-SI"] .el-button,
+html[data-locale="da-DK"] .el-button,
+html[data-locale="nb-NO"] .el-button,
+html[data-locale="is-IS"] .el-button,
+html[data-locale="ga-IE"] .el-button,
+html[data-locale="cy-GB"] .el-button,
+html[data-locale="eu-ES"] .el-button,
+html[data-locale="gl-ES"] .el-button,
+html[data-locale="tr-TR"] .el-button {
   min-inline-size: max-content;
 }
