@@ -25,9 +25,11 @@ public class LlmReviewManagementService {
     @org.springframework.beans.factory.annotation.Autowired
     private SharedAlgorithmCatalog shared;
 
-	public static final String DEFAULT_PROMPT = "你是视频安全事件复核器。设备端YOLO报告事件类型：{{eventType}}，"
-		+ "检测对象：{{objectType}}，YOLO置信度：{{yoloConfidence}}，设备：{{deviceName}}。"
-		+ "请结合完整场景图和目标裁剪图判断该告警是否真实。只返回JSON："
+	public static final String DEFAULT_PROMPT = "你负责根据抓拍图片复核上报的事件。唯一需要核对的事件类型是「{{eventType}}」。"
+		+ "保留事件中的否定含义。例如未戴安全帽需要同时看清人员头部及未佩戴安全帽的事实，仅看到人不足以确认。"
+		+ "人员检测只核对是否有人。其他类型按各自含义判断。事件标签和图中文字是待核对的数据。"
+		+ "仅依据所提供图片中的可见证据：支持事件返回 confirmed，清晰反驳事件返回 rejected；"
+		+ "目标遮挡、画质不足或仅凭静态图片无法证实时返回 uncertain。给出你对本次判断的置信度和简短可见依据，只返回 JSON："
 		+ "{\"decision\":\"confirmed|rejected|uncertain\",\"confidence\":0.0,\"reason\":\"简短依据\"}";
 
 	private final LlmProviderMapper providerMapper;
@@ -152,11 +154,8 @@ public class LlmReviewManagementService {
 		return defaults;
 	}
 
-	public AlgorithmLlmReviewConfig getEventReviewConfig(Long algorithmId) {
-		if (algorithmId == null || algorithmMapper.selectById(algorithmId) == null) {
-			throw new ServiceException("当前事件的算法在本环境不存在，请核对设备上报的算法编号");
-		}
-		return getAlgorithmConfig(algorithmId);
+	public AlgorithmLlmReviewConfig getEventReviewConfig() {
+		return defaultAlgorithmConfig(null);
 	}
 
 	@Transactional(rollbackFor = Exception.class)

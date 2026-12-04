@@ -55,11 +55,11 @@ class AlgorithmLibraryAssociationTest {
         when(algorithmMapper.selectById(stored.getId())).thenReturn(stored);
         LlmReviewManagementService review = new LlmReviewManagementService(mock(LlmProviderMapper.class), configs,
             algorithmMapper, mock(LlmApiKeyCipher.class), mock(LlmSystemProviderService.class));
-        assertSame(policy, review.getEventReviewConfig(stored.getId()));
+        assertSame(policy, review.getAlgorithmConfig(stored.getId()));
         Algorithm update = new Algorithm(); update.setId(stored.getId()); update.setRepositoryId(2L);
         assertTrue(service.updateAlgorithm(update));
         assertEquals(2L, stored.getRepositoryId());
-        assertSame(policy, review.getEventReviewConfig(stored.getId()));
+        assertSame(policy, review.getAlgorithmConfig(stored.getId()));
         assertEquals(99L, policy.getId()); assertEquals(88L, policy.getProviderId());
         assertEquals("existing visual policy", policy.getPromptTemplate());
         assertEquals(new BigDecimal("0.8500"), policy.getDecisionThreshold());

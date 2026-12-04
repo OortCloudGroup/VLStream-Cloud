@@ -72,7 +72,7 @@ public class LlmReviewTaskService {
 		ReviewInput input = inspectExistingEvent(eventId);
 		if (input.existing != null) return input.existing;
 		if (expected != null && !expected.equals(input.fingerprint())) {
-			throw new ServiceException("事件图片或视觉复核配置已变化，请重新核对后确认。", 409);
+			throw new ServiceException("事件类型、图片或视觉复核配置已变化，请重新核对后确认。", 409);
 		}
 		return insertTask(input.event, input.config, input.provider.getId(), input.algorithmId(), eventId);
 	}
@@ -84,13 +84,16 @@ public class LlmReviewTaskService {
 		final LlmProvider provider;
 		final LlmReviewTask existing;
 
-		Long algorithmId() { return event.getJSONObject("mqttPayload").getLong("algorithmId"); }
+		Long algorithmId() {
+			JSONObject payload = event.getJSONObject("mqttPayload");
+			return payload == null ? null : parseLong(payload.getStr("algorithmId"));
+		}
 
 		String fingerprint() {
 			return org.apache.commons.codec.digest.DigestUtils.sha256Hex(JSONUtil.toJsonStr(java.util.Arrays.asList(
 				event.getStr("tenantId"), event.getStr("deviceId"), event.getStr("sourceMessageId"),
-				event.getStr("deviceEventId"), event.getStr("mediaId"), algorithmId(), provider.getId(),
-				provider.getModelName(), provider.getBaseUrl(), provider.getApiKeyCiphertext(), config.getPromptTemplate(), config.getDecisionThreshold(),
+				event.getStr("deviceEventId"), event.getStr("mediaId"), provider.getId(),
+				provider.getModelName(), provider.getBaseUrl(), provider.getApiKeyCiphertext(), renderPrompt(config.getPromptTemplate(), event), config.getDecisionThreshold(),
 				config.getMaxRetries(), config.getFailureStrategy(), config.getImageMode())));
 		}
 	}
@@ -108,8 +111,8 @@ public class LlmReviewTaskService {
 		LlmReviewTask existing = existingTask(event);
 		if (existing != null) return new ReviewInput(event, null, null, existing);
 		JSONObject payload = event.getJSONObject("mqttPayload");
-		Long algorithmId = parseLong(payload == null ? null : payload.getStr("algorithmId"));
-		AlgorithmLlmReviewConfig config = managementService.getEventReviewConfig(algorithmId);
+		if (StringUtils.isBlank(reviewType(event))) throw new ServiceException("当前事件缺少上报的事件类型，无法进行视觉复核");
+		AlgorithmLlmReviewConfig config = managementService.getEventReviewConfig();
 		LlmProvider provider = providerForUse(config.getProviderId(), true);
 		List<String> candidates = new ArrayList<String>();
 		candidates.add(event.getStr("mediaId"));
@@ -161,8 +164,7 @@ public class LlmReviewTaskService {
 				return existingTask(new JSONObject().set("tenantId", device.getTenantId())
 					.set("deviceId", device.getDeviceId()).set("deviceEventId", eventId)) != null;
 			}
-			config = managementService.getAlgorithmConfig(algorithmId);
-			if (config.getProviderId() == null) config.setProviderId(systemProviderService.getOrCreate().getId());
+			config = managementService.getEventReviewConfig();
 		}
 		if (upload == null) {
 			throw new ServiceException("当前事件要求图片复核，但媒体属于其他环境，无法在本机读取");
@@ -195,7 +197,7 @@ public class LlmReviewTaskService {
 	public boolean enqueueSceneIfRequired(String sceneId, EventManagement report, DeviceInfo device, String originalImage,
 										  String confidence) {
 		if (!Boolean.TRUE.equals(properties.getEnabled()) || !scopes.enabled(device.getTenantId(), "SCENE:" + sceneId)) return false;
-		AlgorithmLlmReviewConfig config = managementService.getAlgorithmConfig(null);
+		AlgorithmLlmReviewConfig config = managementService.getEventReviewConfig();
 		JSONObject event = new JSONObject()
 			.set("sceneReview", true).set("sceneId", sceneId).set("tenantId", device.getTenantId())
 			.set("sourceMessageId", report.getMqttMessageId()).set("deviceEventId", report.getDeviceEventId())
@@ -216,6 +218,7 @@ public class LlmReviewTaskService {
 			Long providerId, Long algorithmId, String formalEventId) {
 		JSONObject snapshot = new JSONObject();
 		snapshot.set("promptTemplate", config.getPromptTemplate());
+		snapshot.set("reviewPrompt", renderPrompt(config.getPromptTemplate(), event));
 		snapshot.set("decisionThreshold", config.getDecisionThreshold());
 		snapshot.set("maxRetries", config.getMaxRetries());
 		snapshot.set("failureStrategy", config.getFailureStrategy());
@@ -278,14 +281,20 @@ public class LlmReviewTaskService {
 		int attempt = defaultInt(task.getAttemptCount(), 0) + 1;
 		Date now = new Date();
 		try {
-			LlmProvider provider = providerForUse(task.getProviderId(), true);
 			JSONObject event = JSONUtil.parseObj(task.getEventPayloadJson());
+			if (StringUtils.isBlank(reviewType(event))) {
+				finish(task, workerId, "MANUAL_REVIEW", attempt, now, null, null, null, null,
+					"缺少上报的事件类型，请人工核实", task.getFormalEventId(), now);
+				return;
+			}
+			LlmProvider provider = providerForUse(task.getProviderId(), true);
 			JSONObject config = JSONUtil.parseObj(task.getConfigSnapshotJson());
 			byte[] fullImage = mediaUploadService.readBoundImage(task.getMediaId(), task.getTenantId(), task.getDeviceId(), task.getSourceMessageId(),
 				defaultInt(properties.getMaxImageBytes(), 10485760));
 			List<byte[]> images = selectImages(fullImage, event.getJSONObject("mqttPayload"),
 				config.getStr("imageMode"));
-			String prompt = renderPrompt(config.getStr("promptTemplate"), event);
+			String prompt = config.getStr("reviewPrompt");
+			if (StringUtils.isBlank(prompt)) prompt = renderPrompt(config.getStr("promptTemplate"), event);
 			OpenAiVisionClient.VisionDecision decision = visionClient.review(provider, prompt, images);
 			BigDecimal threshold = config.getBigDecimal("decisionThreshold", new BigDecimal("0.8000"));
 			String status = terminalStatus(decision, threshold);
@@ -447,13 +456,31 @@ public class LlmReviewTaskService {
 		}
 	}
 
-	private String renderPrompt(String template, JSONObject event) {
+	private static String reviewType(JSONObject event) {
 		JSONObject payload = event.getJSONObject("mqttPayload");
-		return StringUtils.defaultIfBlank(template, LlmReviewManagementService.DEFAULT_PROMPT)
-			.replace("{{eventType}}", StringUtils.defaultString(event.getStr("eventType")))
+		return StringUtils.firstNonBlank(
+			eventLabel(payload == null ? null : payload.getStr("eventType")),
+			eventLabel(event.getStr("eventType")),
+			eventLabel(payload == null ? null : payload.getStr("type")));
+	}
+
+	private static String eventLabel(String type) {
+		String label = StringUtils.removeStartIgnoreCase(StringUtils.trimToEmpty(type), "struct:");
+		label = StringUtils.removeEndIgnoreCase(label, "_detected").trim();
+		return "unknown".equalsIgnoreCase(label) ? "" : label;
+	}
+
+	private static String renderPrompt(String customTemplate, JSONObject event) {
+		JSONObject payload = event.getJSONObject("mqttPayload");
+		String template = LlmReviewManagementService.DEFAULT_PROMPT;
+		if (StringUtils.isNotBlank(customTemplate) && !template.equals(customTemplate)) {
+			template += "\n仅用于补充同一上报事件的观察要点：\n" + customTemplate;
+		}
+		return template
 			.replace("{{objectType}}", payload == null ? "" : StringUtils.defaultString(payload.getStr("type")))
 			.replace("{{yoloConfidence}}", payload == null ? "" : StringUtils.defaultString(payload.getStr("worth")))
-			.replace("{{deviceName}}", StringUtils.defaultString(event.getStr("deviceName")));
+			.replace("{{deviceName}}", StringUtils.defaultString(event.getStr("deviceName")))
+			.replace("{{eventType}}", StringUtils.defaultString(reviewType(event)));
 	}
 
 	private String terminalStatus(OpenAiVisionClient.VisionDecision decision, BigDecimal threshold) {
@@ -486,7 +513,7 @@ public class LlmReviewTaskService {
 		}
 	}
 
-	private Long parseLong(String value) {
+	private static Long parseLong(String value) {
 		try {
 			return StringUtils.isBlank(value) ? null : Long.valueOf(value);
 		} catch (NumberFormatException ignored) {
