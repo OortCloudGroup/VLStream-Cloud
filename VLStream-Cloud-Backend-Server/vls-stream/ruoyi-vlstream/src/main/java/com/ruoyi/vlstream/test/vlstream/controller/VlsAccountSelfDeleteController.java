@@ -79,7 +79,7 @@ public class VlsAccountSelfDeleteController {
         if (user == null) {
             // 账号已不存在，幂等视为成功，让客户端清掉本地登录态
             StpUtil.logout();
-            return R.ok("账号已注销");
+            return R.success("账号已注销");
         }
 
         // 逻辑删除用户（@TableLogic 会把 deleteById 转成逻辑删除 UPDATE，落库值由全局配置决定）
@@ -94,6 +94,6 @@ public class VlsAccountSelfDeleteController {
         StpUtil.logout();
 
         log.info("账号自助注销成功, userId={}, userName={}", userId, user.getUserName());
-        return R.ok("账号已注销");
+        return R.success("账号已注销");
     }
 }
