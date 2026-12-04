@@ -35,6 +35,7 @@ public class WebMvcConfigToken implements WebMvcConfigurer {
         PublicFileController.PUBLIC_PATH + PublicFileController.FILE_ID_PATTERN);
 
     private final SecurityProperties securityProperties;
+    @Autowired private AssistantPlatformAccess assistantPlatformAccess;
     private final TenantContextInterceptor tenantContextInterceptor;
     private final LocalSessionLifetimeInterceptor localSessionLifetimeInterceptor;
     @Autowired
@@ -52,6 +53,7 @@ public class WebMvcConfigToken implements WebMvcConfigurer {
             .excludePathPatterns(securityProperties.getExcludes()).order(-10);
         registry.addInterceptor(tenantContextInterceptor).addPathPatterns("/**");
         registry.addInterceptor(authorizationInterceptor).addPathPatterns("/**");
+        registry.addInterceptor(assistantPlatformAccess).addPathPatterns("/vls/assistant/**");
     }
 
     static boolean isPublicMarketRead(String method, String path) {

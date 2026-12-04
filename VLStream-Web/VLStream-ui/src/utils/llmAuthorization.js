@@ -1,3 +1,4 @@
+import { notifyAssistantPlatformChange } from './assistantPlatformScope.mjs'
 import { authorizeOortCloudLlm, getOortCloudLlmAuthorization } from '@/api/llmReview'
 import { getOortCloudTokenKey, getOortCloudTokenList } from '@/api/oortCloudAccount'
 import { getModelHubUserInfo } from '@/api/modelHubUser'
@@ -22,9 +23,19 @@ export async function syncLlmAuthorization(tenantMode, { automatic = true, isCur
     if (automatic) return null
     throw new Error('请先登录 OortCloud')
   }
-  const status = await getOortCloudLlmAuthorization()
+  let status
+  try {
+    status = await getOortCloudLlmAuthorization()
+    if (Number(status?.code) !== 200 || typeof status?.data?.authorized !== 'boolean') {
+      throw new Error()
+    }
+  } catch {
+    if (!current()) return null
+    const error = new Error('暂时无法读取大模型授权状态，请稍后重试。')
+    error.code = 'LLM_AUTH_STATUS_UNAVAILABLE'
+    throw error
+  }
   if (!current()) return null
-  if (Number(status?.code) !== 200) throw new Error('加载 OortCloud 授权失败')
   if (background && status.data?.revoked) return status.data
   const response = await getModelHubUserInfo({ desensitize: true }, session)
   if (!current()) return null
@@ -54,6 +65,6 @@ export async function syncLlmAuthorization(tenantMode, { automatic = true, isCur
   if (!current()) return null
   if (Number(saved?.code) !== 200 || (!background && !saved.data?.authorized)) throw new Error('视觉复核授权未确认，请检查授权状态后再试')
   finishOortCloudLoginIntent(loginIntent)
-  window.dispatchEvent(new CustomEvent('llmAuthorizationChanged'))
+  notifyAssistantPlatformChange('llmAuthorizationChanged')
   return saved.data
 }

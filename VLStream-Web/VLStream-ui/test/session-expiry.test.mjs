@@ -250,8 +250,8 @@ try {
     onError: value => { routeError = value },
     resolve: fullPath => ({ fullPath, path: fullPath.split('?')[0], query: {}, hash: '' })
   }
-  new Function('router', 'authManager', 'stripAuthCallbackParams', 'consumeCapturedModelHubCallback', 'logSafeRequestError', 'safeAuthReturnPath', 'beginAuthCheck', 'failAuthCheck', 'selectRouteAuthScope', 'isLocalEventRoute', 'canAccessPage', 'isSingleTenantPage', 'setMenuPermissions', 'clearMenuPermissions', 'ElMessage', 'translatePhrase',
-    guardSource)(routerStub, managerForGuard, stripAuthCallbackParams, () => false, () => {}, redirects.safeAuthReturnPath,
+  new Function('router', 'authManager', 'stripAuthCallbackParams', 'logSafeRequestError', 'safeAuthReturnPath', 'beginAuthCheck', 'failAuthCheck', 'selectRouteAuthScope', 'isLocalEventRoute', 'canAccessPage', 'isSingleTenantPage', 'setMenuPermissions', 'clearMenuPermissions', 'ElMessage', 'translatePhrase',
+    guardSource)(routerStub, managerForGuard, stripAuthCallbackParams, () => {}, redirects.safeAuthReturnPath,
     authCheckState.beginAuthCheck, authCheckState.failAuthCheck, localEvents.selectRouteAuthScope, localEvents.isLocalEventRoute,
     menuAccess.canAccessPage, menuAccess.isSingleTenantPage, menuAccessState.setMenuPermissions, menuAccessState.clearMenuPermissions, ElMessage, value => value)
   const route = { path: '/workspace', fullPath: '/workspace', matched: [{ path: '/workspace' }], meta: { requiresAuth: true } }
@@ -481,6 +481,8 @@ try {
   const header = layoutSource.slice(layoutSource.indexOf('class="header-right"'), layoutSource.indexOf('</el-header>'))
   check(header.includes(`<RightInfoBar v-if="tenantMode === 'multi'"`) && header.includes(`<el-dropdown v-if="tenantMode === 'single'"`)
     && !header.includes('localEventRoute'), 'event route replaced the tenant account header')
+  check(header.includes(`<OortCloudPopover v-if="tenantMode === 'multi' || (tenantMode === 'single' && menuIsSystemAdmin)"`),
+    'OortCloud entry must remain available when the multi-tenant platform toolbar is ready')
   const expiryCallbackSource = rightInfoSource.slice(rightInfoSource.indexOf('function handleAutomaticExpiry() {'), rightInfoSource.indexOf('async function endLocalSession()'))
   let platformLoginCalls = 0, destroyedSdk = 0
   const automaticSdkExpiry = new Function('isLocalEventScopeActive', 'loginAgain', 'window', 'emit', 'destroyed', `let disposed=false,changingIdentity=false,timer,bar={destroy:destroyed}; ${expiryCallbackSource}\nreturn handleAutomaticExpiry`)(

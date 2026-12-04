@@ -45,7 +45,8 @@
           <div class="org-card-info"><div class="org-card-name">{{ org.tenant_name }}</div><div class="org-card-desc">{{ org.remark || org.tenant_name }}</div></div>
         </div>
       </div>
-      <div v-if="!loading && tenantList.length === 0" class="no-data">{{ $tp('暂无可切换的组织') }}</div>
+      <div v-if="listUnavailable" role="status" class="no-data">{{ $tp('暂时无法读取平台组织列表') }}<el-button link type="primary" @click="loadOrganizations">{{ $tp('重试') }}</el-button></div>
+      <div v-else-if="!loading && tenantList.length === 0" class="no-data">{{ $tp('暂无可切换的组织') }}</div>
     </div>
   </div>
 </template>
@@ -70,6 +71,7 @@ const currentTenant = ref(null)
 const fullRemark = ref('')
 const showExpand = ref(true)
 const loading = ref(true)
+const listUnavailable = ref(false)
 const shortRemark = computed(() => fullRemark.value.length > 56 ? `${fullRemark.value.slice(0, 56)}...` : fullRemark.value)
 
 const platformOrigin = () => {
@@ -84,18 +86,23 @@ const platformImageUrl = value => {
   return new URL(imageUrl, `${platformOrigin()}/`).toString()
 }
 
-onMounted(async() => {
+async function loadOrganizations() {
+  listUnavailable.value = false
+  loading.value = true
+  tenantList.value = []
   const [listResult, detailResult] = await Promise.allSettled([
     getPlatformUserTenants(),
     getPlatformTenantDetail(props.tenantId)
   ])
   if (listResult.status === 'fulfilled') tenantList.value = (listResult.value || []).filter(item => item.tenant_id !== props.tenantId)
+  else listUnavailable.value = true
   if (detailResult.status === 'fulfilled') {
     currentTenant.value = { ...(detailResult.value || {}), ex_data: detailResult.value?.ex_data || {} }
     fullRemark.value = currentTenant.value.ex_data.remark || ''
   }
   loading.value = false
-})
+}
+onMounted(loadOrganizations)
 </script>
 
 <style scoped lang="scss">

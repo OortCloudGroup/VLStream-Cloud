@@ -16,6 +16,33 @@ public class AssistantPlatformDefinitions implements AssistantOperationalDirecto
     private final ComputePlatformAuthorizationService identities;
     private final ModelHubProperties deployment;
 
+    private final PlatformTenantClient platform;
+    private final com.ruoyi.framework.config.properties.TokenProperties tokens;
+
+    @Override
+    public String platformName() {
+        if (!"multi".equalsIgnoreCase(tokens.getTenantType())) return null;
+        Object name = com.ruoyi.common.utils.ServletUtils.getRequest().getAttribute("vls.assistant.verifiedPlatformName");
+        return name instanceof String ? (String) name : null;
+    }
+
+    @Override
+    public String tenantLabel(String currentTenant) {
+        if ("single".equalsIgnoreCase(tokens.getTenantType())) return "本地单租户";
+        javax.servlet.http.HttpServletRequest request = com.ruoyi.common.utils.ServletUtils.getRequest();
+        if (request != null) {
+            try {
+                for (PlatformTenant tenant : platform.getUserTenants(request.getHeader("X-VLS-Assistant-Platform"), platform.resolveGatewayHeaders(request))) {
+                    if (currentTenant.equals(tenant.getTenantId()) && StringUtils.isNotBlank(tenant.getTenantName())
+                        && !currentTenant.equals(tenant.getTenantName())) return display(tenant.getTenantName());
+                }
+            } catch (RuntimeException unavailable) {
+                // A platform directory outage must not substitute a different tenant.
+            }
+        }
+        return "当前租户（未取得名称）";
+    }
+
     @Override
     public String list(boolean parsers) {
         JSONObject page=identities.catalogDefinitions(parsers,deployment);

@@ -15,6 +15,6 @@ export function getOortCloudSession(tenantMode) {
   return {
     usesPlatformSession: false,
     accessToken: tenantMode === 'single' ? getModelHubAccessToken() : '',
-    tenantId: sessionStorage.getItem('modelHubTenantId') || localStorage.getItem('modelHubTenantId') || ''
+    tenantId: localStorage.getItem('modelHubTenantId') || ''
   }
 }

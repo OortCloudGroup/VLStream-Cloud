@@ -1,3 +1,4 @@
+import { assistantLoginRequired } from '@/utils/assistantPlatformScope.mjs'
 /*
  * SPDX-FileCopyrightText: 2026 OortCloud (https://vls.oortcloudsmart.com/en/)
  * SPDX-License-Identifier: MIT
@@ -6,6 +7,7 @@
  */
 
 import axios from 'axios'
+import { getModelHubAccessToken } from '@/utils/modelHubAuth'
 import { ElMessage } from 'element-plus'
 import { redactCacheError } from './cacheErrorPresentation.mjs'
 import { currentLocale, translateUiMessage } from '@/i18n'
@@ -169,6 +171,12 @@ export const handleBusinessError = async (data, response, fallback = '请求失�
   const code = Number(data?.code)
   if (data?.success === false || (Number.isFinite(code) && code >= 400)) {
     const message = getResponseMessage(data, fallback)
+    const config = response?.config
+    if (code === 403 && /^\/vls\/assistant\//.test(config?.url) && config.url !== '/vls/assistant/access'
+        && assistantLoginRequired(message) && !config.signal?.aborted && isTrustedApiRequest(config)
+        && config.headers?.['X-VLS-Assistant-Platform'] === (isMultiTenantMode() ? getPlatformAccessToken() : getModelHubAccessToken())) {
+      window.dispatchEvent(new Event('vlsAssistantPlatformDenied'))
+    }
     const businessError = new Error(message)
     businessError.response = response
     businessError.data = data
@@ -238,6 +246,11 @@ authRequest.interceptors.request.use(
 //
 request.interceptors.request.use(
   config => {
+    if (/^\/vls\/assistant\//.test(config.url) && isTrustedApiRequest(config)) {
+      const proof = isMultiTenantMode() ? getPlatformAccessToken() : getModelHubAccessToken()
+      if (!proof) throw new Error('请先点击右上角 OortCloud 登录并授权大模型，再使用 VLS 助手。')
+      config.headers['X-VLS-Assistant-Platform'] = proof
+    }
     applyPlatformGatewayHeaders(config)
     applyAuthHeaders(config)
 

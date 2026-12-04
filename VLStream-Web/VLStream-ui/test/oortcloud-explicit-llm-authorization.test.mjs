@@ -1,13 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { notifyAssistantPlatformChange } from '../src/utils/assistantPlatformScope.mjs'
 import * as login from '../src/utils/oortCloudLoginIntent.mjs'
 
 const source = readFileSync(new URL('../src/utils/llmAuthorization.js', import.meta.url), 'utf8')
 const factory = new Function('deps', `
   const { authorizeOortCloudLlm, getOortCloudLlmAuthorization, getOortCloudTokenKey,
     getOortCloudTokenList, getModelHubUserInfo, getOortCloudSession, authManager, window, CustomEvent,
-    getOortCloudLoginIntent, finishOortCloudLoginIntent, getOortCloudAuthorizationRevision } = deps;
+    getOortCloudLoginIntent, finishOortCloudLoginIntent, getOortCloudAuthorizationRevision, notifyAssistantPlatformChange } = deps;
   ${source.replace(/^import .*$/gm, '').replace('export async function', 'async function')}
   return syncLlmAuthorization;
 `)
@@ -20,11 +21,14 @@ function harness(options = {}) {
   const calls = { list: 0, key: 0, post: 0, events: 0 }
   let revision = 1
   const session = { accessToken: options.loggedOut ? '' : 'fixture-session', tenantId: 'fixture-tenant', usesPlatformSession: options.multi || false }
+  const revisions = new Map()
+  const events = { dispatchEvent(e) { assert.equal(e.type, 'llmAuthorizationChanged'); calls.events++ } }
   const sync = factory({
+    notifyAssistantPlatformChange: name => notifyAssistantPlatformChange(name, {setItem:(key,value)=>revisions.set(key,value)}, events),
     ...login,
     authManager: { getIdentitySnapshot: () => ({ token: 'fixture-local', revision }), isIdentityCurrent: i => i.revision === revision },
     getOortCloudSession: () => ({ ...session }),
-    getOortCloudLlmAuthorization: async () => ({ code: 200, data: options.state || { authorized: false, revoked: false } }),
+    getOortCloudLlmAuthorization: options.status || (async () => ({ code: 200, data: options.state || { authorized: false, revoked: false } })),
     getModelHubUserInfo: async () => ({ code: 200, data: { userId: 'fixture-user', userName: 'Fixture' } }),
     getOortCloudTokenList: async () => { calls.list++; return options.list ? options.list() : [{ id: 1, status: 0 }, { id: 2, status: 1 }] },
     getOortCloudTokenKey: async id => { calls.key++; assert.equal(id, 2); return options.key ? options.key() : 'fixture-key' },
@@ -35,7 +39,7 @@ function harness(options = {}) {
     },
     window: { dispatchEvent: () => { calls.events++ } }, CustomEvent: class {}
   })
-  return { sync, calls, session, switchIdentity: () => { revision++ } }
+  return { sync, calls, session, revisions, switchIdentity: () => { revision++ } }
 }
 test('default authorization works in single and multi modes without a confirmation', async () => {
   for (const multi of [false, true]) {
@@ -44,6 +48,8 @@ test('default authorization works in single and multi modes without a confirmati
     assert.deepEqual([h.calls.list, h.calls.key, h.calls.post], [1, 1, 1])
     assert.equal(h.calls.data.automatic, 'true')
     assert.equal(h.calls.data.platformUserId, 'fixture-user')
+    assert.equal(h.calls.events,1)
+    assert.match(h.revisions.get('vls.assistant.platform-revision'), /^[0-9a-f]{32}$/)
   }
 })
 test('matching account authorization and cancellation survive repeated loads and sessions', async () => {
@@ -51,6 +57,7 @@ test('matching account authorization and cancellation survive repeated loads and
     const h = harness({ state })
     await h.sync('single'); h.session.accessToken = 'new-session'; await h.sync('single')
     assert.deepEqual([h.calls.list, h.calls.key, h.calls.post], [0, 0, 0])
+    assert.equal(h.revisions.size,0)
   }
 })
 test('login replaces another account authorization in single and multi modes', async () => {
@@ -59,6 +66,8 @@ test('login replaces another account authorization in single and multi modes', a
     await h.sync(multi ? 'multi' : 'single')
     assert.equal(h.calls.post, 1)
     assert.equal(h.calls.data.platformUserId, 'fixture-user')
+    assert.equal(h.calls.events,1)
+    assert.match(h.revisions.get('vls.assistant.platform-revision'), /^[0-9a-f]{32}$/)
     assert.equal(h.calls.data.platformUserName, 'Fixture')
     assert.equal(h.calls.data.apiKey, 'fixture-key')
     assert.equal(h.calls.data.automatic, 'true')
@@ -74,6 +83,8 @@ test('account ids distinguish identical names and renamed accounts refresh their
     await h.sync('single')
     assert.equal(h.calls.post, 1)
     assert.equal(h.calls.data.platformUserId, 'fixture-user')
+    assert.equal(h.calls.events,1)
+    assert.match(h.revisions.get('vls.assistant.platform-revision'), /^[0-9a-f]{32}$/)
     assert.equal(h.calls.data.platformUserName, 'Fixture')
   }
 })
@@ -97,7 +108,7 @@ test('successful login restores cancellation once; subsequent refresh keeps canc
 
 test('cancelling while login credentials are loading prevents restoration', async () => {
   const pending = deferred()
-  const h = harness({ state: { revoked: true }, key: () => pending.promise })
+  const h = harness({ state: { authorized: false, revoked: true }, key: () => pending.promise })
   login.markOortCloudLogin(h.session)
   const action = h.sync('single')
   await new Promise(r => setImmediate(r))
@@ -139,4 +150,13 @@ test('missing enabled token or empty key cannot produce successful authorization
 test('account popover removes the second authorization action', () => {
   const popover = readFileSync(new URL('../src/layout/OortCloudPopover.vue', import.meta.url), 'utf8')
   assert.doesNotMatch(popover, /handleAuthorizeLlm|授权当前账号用于视觉复核|ElMessageBox/)
+})
+
+test('unavailable or malformed authorization status never triggers a credential read or a write', async () => {
+  for (const status of [async () => { throw new Error('network') }, async () => ({ code: 403 }),
+    async () => ({ code: 200, data: {} })]) {
+    const h = harness({ status })
+    await assert.rejects(h.sync('multi'), { code: 'LLM_AUTH_STATUS_UNAVAILABLE' })
+    assert.deepEqual([h.calls.list, h.calls.key, h.calls.post], [0, 0, 0])
+  }
 })

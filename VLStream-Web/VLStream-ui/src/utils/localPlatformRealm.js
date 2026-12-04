@@ -33,7 +33,16 @@ function isRecent(storage, key, lifetime) {
 
 export function initializeLocalPlatformRealm() {
   if (!import.meta.env.DEV || import.meta.env.VITE_PLATFORM_SESSION_ISOLATION !== 'true') return
-  const realm = new URL(import.meta.env.VITE_PLATFORM_LOGIN_URL).origin
+  const loginOrigin = new URL(import.meta.env.VITE_PLATFORM_LOGIN_URL || '/bus/apaas-web/loginPage/index.html', window.location.origin).origin
+  const realm = (() => {
+    try {
+      return import.meta.env.VITE_PLATFORM_PROXY_TARGET
+        ? new URL(import.meta.env.VITE_PLATFORM_PROXY_TARGET, window.location.origin).origin
+        : loginOrigin
+    } catch {
+      return loginOrigin
+    }
+  })()
   const pending = sessionStorage.getItem(REALM_KEY) === realm
     && (isRecent(sessionStorage, CLOUD_PENDING_KEY, 30 * 60_000)
       || isRecent(sessionStorage, PLATFORM_PENDING_KEY, 30_000))
@@ -50,7 +59,8 @@ export function initializeLocalPlatformRealm() {
   const href = window.location.href
   if (!extractAuthCallbackParams(href).accessToken) return
   const referrer = document.referrer
-  if (!originatedAt(referrer, realm) && !(pending && (!referrer || originatedAt(referrer, window.location.origin)))) {
+  if (!originatedAt(referrer, realm) && !originatedAt(referrer, loginOrigin)
+    && !(pending && (!referrer || originatedAt(referrer, window.location.origin)))) {
     window.history.replaceState({}, '', stripAuthCallbackParams(href))
   }
 }

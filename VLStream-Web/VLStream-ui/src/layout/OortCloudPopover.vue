@@ -375,7 +375,7 @@ const handleLogin = async () => {
     await loadAccount()
     return
   }
-  startModelHubLogin(null, { returnToCurrent: true })
+  startModelHubLogin()
 }
 
 onMounted(() => {

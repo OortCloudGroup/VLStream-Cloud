@@ -10,7 +10,8 @@ import { beginAuthCheck, failAuthCheck } from '@/utils/authCheckState'
 import { LOCAL_EVENT_AUTH_SCOPE, isLocalEventRoute, selectRouteAuthScope } from '@/utils/localEventAccess.mjs'
 import { createRouter, createWebHistory } from 'vue-router'
 import { AuthManager } from '@/utils/auth'
-import { consumeCapturedModelHubCallback } from '@/utils/modelHubAuth'
+import { capturePendingModelHubCallback } from '@/utils/modelHubAuth'
+import { initializeLocalPlatformRealm } from '@/utils/localPlatformRealm'
 import { stripAuthCallbackParams } from '@/utils/authCallbackParams.mjs'
 import { logSafeRequestError } from '@/utils/safeRequestError.mjs'
 import { canAccessPage, isSingleTenantPage } from '@/utils/menuAccess.mjs'
@@ -507,6 +508,9 @@ const routes = [
   { path: '/:pathMatch(.*)*', redirect: { name: 'Workspace' } }
 ]
 
+initializeLocalPlatformRealm()
+capturePendingModelHubCallback()
+
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes
@@ -543,7 +547,6 @@ router.beforeEach(async (to, from, next) => {
       return finishRoute()
     }
 
-    if (consumeCapturedModelHubCallback()) authManager.cleanUrlToken()
     const hasPlatformCallbackToken = authManager.hasPlatformCallbackToken()
     const localSessionOnly = isLocalEventRoute(to.meta)
     const checkingIdentity = authManager.getIdentitySnapshot()

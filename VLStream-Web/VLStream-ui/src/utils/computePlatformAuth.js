@@ -61,6 +61,6 @@ export async function requireComputePlatformAuthorization(beforeRedirect = () =>
   await beforeRedirect(context)
   if (!isComputeAuthorizationCurrent(proof)) return null
   if (mode === 'multi') { clearPlatformAccessToken(); redirectToPlatformLogin() }
-  else { clearModelHubAuth(); startModelHubLogin(null, { returnToCurrent: true }) }
+  else { clearModelHubAuth(); startModelHubLogin() }
   return null
 }

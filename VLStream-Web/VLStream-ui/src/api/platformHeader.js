@@ -148,7 +148,8 @@ export async function getPlatformUserTenants() {
     { headers: platformHeaders(), timeout: 10000 }
   )
   const payload = responseData(response) || {}
-  return payload.list || []
+  if (!Array.isArray(payload.list)) throw new Error('平台未返回组织列表')
+  return payload.list
 }
 
 export async function getPlatformTenantDetail(tenantId) {

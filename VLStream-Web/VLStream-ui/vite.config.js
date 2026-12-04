@@ -192,6 +192,45 @@ export default defineConfig(async ({ mode }) => {
           secure: false
         },
         // Model Hub / OortToolKit SSO（workup-dev）
+        // Rewrite apaas-web's localhost fallback URL (workup-dev) to same-origin so local login uses platformTarget.
+        '/bus/apaas-web/loginPage/assets/index-': {
+          target: platformTarget,
+          changeOrigin: true,
+          secure: false,
+          selfHandleResponse: true,
+          configure: (proxy) => {
+            proxy.on('proxyReq', (proxyReq) => {
+              proxyReq.removeHeader('accept-encoding')
+              proxyReq.removeHeader('if-none-match')
+              proxyReq.removeHeader('if-modified-since')
+            })
+            proxy.on('proxyRes', (proxyRes, req, res) => {
+              const chunks = []
+              proxyRes.on('data', (chunk) => chunks.push(chunk))
+              proxyRes.on('end', () => {
+                const body = Buffer.concat(chunks)
+                  .toString('utf8')
+                  .replaceAll('"https://workup-dev.myoumuamua.com:6433/"', '(window.location.origin+"/")')
+                const headers = { ...proxyRes.headers }
+                delete headers['content-encoding']
+                delete headers['etag']
+                headers['content-length'] = String(Buffer.byteLength(body, 'utf8'))
+                res.writeHead(proxyRes.statusCode || 200, headers)
+                res.end(body)
+              })
+            })
+          }
+        },
+        '/bus/apaas-web': {
+          target: platformTarget,
+          changeOrigin: true,
+          secure: false
+        },
+        '/bus/wj1': {
+          target: platformTarget,
+          changeOrigin: true,
+          secure: false
+        },
         '/bus/apaas-sso': {
           target: platformTarget,
           changeOrigin: true,

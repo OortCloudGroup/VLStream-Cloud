@@ -115,7 +115,7 @@ async function setFeatured(value) {
 function reloginCloud() {
   stopPolling(); clearPendingModelHubPublish()
   if (isMultiTenantMode()) redirectToPlatformLogin()
-  else startModelHubLogin(null, { returnToCurrent: true })
+  else startModelHubLogin()
 }
 async function publish() {
   if (disposed || busy.value || loading.value || !canPublish.value) return
