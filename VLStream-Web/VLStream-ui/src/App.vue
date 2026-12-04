@@ -20,6 +20,9 @@
 import { elementLocale } from '@/i18n'
 import AuthCheckFallback from '@/components/AuthCheckFallback.vue'
 import { authCheckFailed } from '@/utils/authCheckState'
+import { useLowPerformanceMode } from '@/composables/useLowPerformanceMode.mjs'
+
+useLowPerformanceMode()
 </script>
 
 <style scoped>

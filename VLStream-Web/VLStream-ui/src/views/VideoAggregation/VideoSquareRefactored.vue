@@ -322,7 +322,6 @@ import bimViewIcon from '@/assets/mastergo/video-square/design-view-bim.svg'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import './video-square-loading.css'
-import { useLowPerformanceMode } from '@/composables/useLowPerformanceMode.mjs'
 
 // Import controlcomponent
 import VideoLayoutControls from '@/components/VideoLayoutControls.vue'
@@ -466,8 +465,6 @@ const setSquareView = async value => {
   mapInstance?.invalidateSize()
 }
 const bottomWorkspace = ref(null)
-// Slow PCs get static loading labels and still strips (see useLowPerformanceMode).
-useLowPerformanceMode()
 const floatingTools = ref(null)
 const toolbarInset = ref(82)
 const devicePanelCollapsed = ref(true)

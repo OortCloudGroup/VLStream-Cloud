@@ -1,5 +1,5 @@
 import { onBeforeUnmount, onMounted, readonly, ref, watch } from 'vue'
-import { translatePhrase } from '@/i18n'
+import { currentLocale, translatePhrase } from '@/i18n'
 import {
     createTickRateMonitor,
     isLowEndHardware,
@@ -24,6 +24,7 @@ const readStorage = (storage, key) => {
 const state = ref(false)
 let initialized = false
 let override = null
+let activeMounts = 0
 
 function ensureInit() {
     if (initialized || typeof window === 'undefined') return
@@ -72,8 +73,9 @@ export function useLowPerformanceMode() {
     }
 
     onMounted(() => {
-        stopWatch = watch(state, apply, { immediate: true })
-        if (override !== null || state.value) return
+        activeMounts++
+        stopWatch = watch([state, currentLocale], ([on]) => apply(on), { immediate: true })
+        if (activeMounts !== 1 || override !== null || state.value) return
         monitor = createTickRateMonitor({
             onSlow: () => {
                 state.value = true
@@ -86,8 +88,11 @@ export function useLowPerformanceMode() {
     onBeforeUnmount(() => {
         stopProbe()
         stopWatch?.()
-        document.documentElement.classList.remove(HTML_CLASS)
-        document.documentElement.style.removeProperty(LABEL_VARIABLE)
+        activeMounts = Math.max(0, activeMounts - 1)
+        if (activeMounts === 0) {
+            document.documentElement.classList.remove(HTML_CLASS)
+            document.documentElement.style.removeProperty(LABEL_VARIABLE)
+        }
     })
     return lowPerformanceMode
 }

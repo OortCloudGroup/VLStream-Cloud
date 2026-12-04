@@ -550,9 +550,57 @@ body,
   font-weight: 500;
 }
 
+/* Replace Element Plus's per-frame SVG stroke-dasharray redraw and backdrop blur
+   with a compositor-only ring so low-end Win11 PCs don't drop frames or freeze mid-arc. */
 .el-loading-mask {
-  background-color: rgba(255, 255, 255, 0.72);
-  backdrop-filter: blur(1px);
+  --el-loading-spinner-size: 32px;
+  background-color: rgba(255, 255, 255, 0.78);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.el-loading-spinner .circular {
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  border: 3px solid var(--el-color-primary-light-8, #D1DDFF);
+  border-top-color: var(--el-color-primary, #1A53FF);
+  border-radius: 50%;
+  animation: vls-loading-spin 1s linear infinite;
+  will-change: transform;
+}
+
+.el-loading-spinner .path {
+  display: none;
+  animation: none;
+}
+
+@keyframes vls-loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Low-performance PCs: static label, no spinner motion, no fade transitions. */
+html.vls-low-performance .el-loading-mask {
+  transition: none;
+}
+
+html.vls-low-performance .el-loading-spinner .circular {
+  display: none;
+  animation: none;
+  will-change: auto;
+}
+
+html.vls-low-performance .el-loading-spinner:not(:has(.el-loading-text))::after {
+  content: var(--vls-loading-label, "Loading");
+  color: var(--el-color-primary, #1A53FF);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+html.vls-low-performance .el-icon.is-loading {
+  animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -561,5 +609,9 @@ body,
   *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+  }
+
+  .el-loading-spinner .circular {
+    animation: none;
   }
 }

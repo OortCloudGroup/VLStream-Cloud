@@ -27,8 +27,8 @@ html.vls-low-performance .video-square .el-loading-mask,
 html.vls-low-performance .layout-dialog-overlay .el-loading-mask { transition: none; }
 html.vls-low-performance .video-square .el-loading-spinner .circular,
 html.vls-low-performance .layout-dialog-overlay .el-loading-spinner .circular { display: none; animation: none; will-change: auto; }
-html.vls-low-performance .video-square .el-loading-spinner::after,
-html.vls-low-performance .layout-dialog-overlay .el-loading-spinner::after {
+html.vls-low-performance .video-square .el-loading-spinner:not(:has(.el-loading-text))::after,
+html.vls-low-performance .layout-dialog-overlay .el-loading-spinner:not(:has(.el-loading-text))::after {
   content: var(--vls-loading-label, "Loading");
   color: var(--el-color-primary);
   font-size: 12px;

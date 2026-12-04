@@ -10,6 +10,7 @@
     v-model:visible="popoverVisible"
     placement="bottom-end"
     trigger="hover"
+    :show-after="200"
     :hide-after="300"
     :width="560"
     :offset="10"
@@ -76,7 +77,7 @@
           <h3>{{ $tp('Credits记录') }}</h3>
           <div class="content-panel records-panel">
             <div class="records-toolbar">
-              <el-button type="primary" :loading="recordsLoading" @click="loadUsageRecords()"><el-icon><Refresh /></el-icon>{{ $tp('刷新') }}</el-button>
+              <el-button type="primary" :loading="recordsLoading || refreshing" @click="handleRefreshClick"><el-icon><Refresh /></el-icon>{{ $tp('刷新') }}</el-button>
               <el-date-picker v-model="dateRange" type="daterange" unlink-panels range-separator="-" start-placeholder="开始日期" end-placeholder="结束日期" :clearable="false" :teleported="false" @change="loadUsageRecords()" />
             </div>
             <p class="records-note">{{ $tp('当前您已享受到模型的优惠价格。下方明细为按对话合并计费后的汇总数据，具体消耗以此为准。') }}</p>
@@ -88,6 +89,7 @@
               <el-table-column label="Credits" min-width="78"><template #default="scope">{{ formatCredits(scope.row.credits) }}</template></el-table-column>
               <el-table-column :label="$tp('参考费用')" min-width="78"><template #default="scope">{{ formatReferenceCost(scope.row) }}</template></el-table-column>
             </el-table>
+            <div v-else-if="recordsLoading" class="records-loading-state">{{ $tp('加载中') }}...</div>
             <el-empty v-else :image-size="54" :description="$tp('当前时间范围内暂无 Credits 记录')" />
             <el-pagination
               v-if="recordsTotal > 0"
@@ -128,6 +130,7 @@ import { getOortCloudSession } from '@/utils/oortCloudSession'
 import { redirectToPlatformLogin } from '@/utils/platformSession'
 import { isLoginFailureResponse } from '@/utils/sessionExpiry'
 import { getOortCloudTopupInfo, PLATFORM_ORIGIN } from '@/api/oortCloudAccount'
+import { resolvePopoverRefreshAction, shouldRefreshStaticCatalog } from '@/utils/oortCloudPopoverCache.mjs'
 
 const props = defineProps({ tenantMode: { type: String, default: 'single' } })
 const usesPlatformSession = computed(() => props.tenantMode === 'multi')
@@ -138,13 +141,19 @@ const isCurrentSession = session => {
     && current.usesPlatformSession === session.usesPlatformSession
 }
 let loadedSession = null
+let accountLoadedAt = 0
+let catalogLoadedAt = 0
+let accountInFlight = false
 const popoverVisible = ref(false)
 let accountRequestId = 0
 const authVerified = ref(false)
 const loading = ref(false)
+const refreshing = ref(false)
 const recordsLoading = ref(false)
 const resourcePackLoading = ref(false)
-const loadError = ref('')
+const accountError = ref('')
+const recordsError = ref('')
+const loadError = computed(() => [accountError.value, recordsError.value].filter(Boolean).join('，'))
 const subscriptions = ref([])
 const plans = ref([])
 const usageRecords = ref([])
@@ -241,7 +250,11 @@ const isAuthenticationFailure = (error) => {
 const resetAccountState = () => {
   accountRequestId++
   loadedSession = null
+  accountLoadedAt = 0
+  catalogLoadedAt = 0
+  accountInFlight = false
   loading.value = false
+  refreshing.value = false
   authVerified.value = false
   Object.assign(account, { userId: '', userName: '', photo: '', totalCredits: 0, usedCredits: 0, remainingCredits: 0 })
   subscriptions.value = []
@@ -251,7 +264,8 @@ const resetAccountState = () => {
   recordsTotal.value = 0
   recordsRequestId++
   recordsLoading.value = false
-  loadError.value = ''
+  accountError.value = ''
+  recordsError.value = ''
 }
 
 const loadUsageRecords = async (page = 1) => {
@@ -260,6 +274,7 @@ const loadUsageRecords = async (page = 1) => {
   if (!loadedSession || !isCurrentSession(loadedSession)) return
   const requestId = ++recordsRequestId
   recordsLoading.value = true
+  recordsError.value = ''
   try {
     const start = new Date(dateRange.value[0])
     const end = new Date(dateRange.value[1])
@@ -272,31 +287,65 @@ const loadUsageRecords = async (page = 1) => {
     recordsTotal.value = Math.max(0, normalizeNumber(data?.total))
   } catch (error) {
     if (requestId !== recordsRequestId || !isCurrentSession(session)) return
-    loadError.value = error?.response?.data?.message || error?.message || 'Credits 记录加载失败'
+    recordsError.value = error?.response?.data?.message || error?.message || 'Credits 记录加载失败'
   } finally {
     if (requestId === recordsRequestId) recordsLoading.value = false
   }
 }
 
-const loadAccount = async () => {
+const loadAccount = async ({ force = false } = {}) => {
   const session = currentSession()
-  if (!loadedSession || !isCurrentSession(loadedSession)) resetAccountState()
-  if (loading.value || !session.accessToken) return
+  const sameSession = !!loadedSession && isCurrentSession(loadedSession)
+  if (!sameSession) resetAccountState()
+  if (!session.accessToken) return
+
+  const now = Date.now()
+  const action = resolvePopoverRefreshAction({
+    sameSession,
+    hasLoadedData: authVerified.value && accountLoadedAt > 0,
+    hasError: !!loadError.value,
+    lastLoadedAt: accountLoadedAt,
+    now,
+    force
+  })
+  if (action === 'fresh') return
+  if (accountInFlight && !force) return
+
   loadedSession = session
+  accountInFlight = true
   const requestId = ++accountRequestId
   const current = () => requestId === accountRequestId && isCurrentSession(session)
-  loading.value = true
-  loadError.value = ''
+  if (action === 'blocking') loading.value = true
+  else refreshing.value = true
+  accountError.value = ''
+
+  const refreshCatalog = shouldRefreshStaticCatalog({
+    hasData: plans.value.length > 0 && catalogLoadedAt > 0,
+    lastLoadedAt: catalogLoadedAt,
+    now,
+    force
+  })
+  const userInfoPromise = getModelHubUserInfo({ desensitize: true }, session)
+  const detailsPromise = Promise.allSettled([
+    getOortCloudAccountStats(session),
+    getOortCloudSubscriptions(session),
+    refreshCatalog ? getOortCloudSubscriptionPlans(session) : Promise.resolve(plans.value),
+    refreshCatalog ? getOortCloudQuotaConfig(session) : Promise.resolve({ credits_per_cny: creditsPerCny.value })
+  ])
+
   try {
-    const userResponse = await getModelHubUserInfo({ desensitize: true }, session)
+    const userResponse = await userInfoPromise
     if (!current()) return
     applyUserInfo(userResponse)
     authVerified.value = true
-    const errors = []
-    const results = await Promise.allSettled([getOortCloudAccountStats(session), getOortCloudSubscriptions(session), getOortCloudSubscriptionPlans(session), getOortCloudQuotaConfig(session)])
+    void loadUsageRecords(force ? recordsPage.value : 1)
+
+    const results = await detailsPromise
     if (!current()) return
     const authError = results.find((result) => result.status === 'rejected' && isAuthenticationFailure(result.reason))
     if (authError && !session.usesPlatformSession) throw authError.reason
+
+    const errors = []
     if (results[0].status === 'fulfilled') {
       const stats = results[0].value
       account.totalCredits = stats?.total_credits ?? stats?.quota ?? 0
@@ -309,8 +358,12 @@ const loadAccount = async () => {
     else errors.push('套餐信息加载失败')
     if (results[3].status === 'fulfilled') creditsPerCny.value = normalizeNumber(results[3].value?.credits_per_cny, 25)
     else errors.push('Credits 配置加载失败')
-    loadError.value = errors.join('，')
-    await loadUsageRecords()
+
+    if (refreshCatalog && results[2].status === 'fulfilled' && results[3].status === 'fulfilled') {
+      catalogLoadedAt = Date.now()
+    }
+    accountError.value = errors.join('，')
+    accountLoadedAt = Date.now()
   } catch (error) {
     if (!current()) return
     if (isAuthenticationFailure(error)) {
@@ -321,14 +374,21 @@ const loadAccount = async () => {
         clearModelHubAuth()
         ElMessage.warning(uiText('OortCloud 登录已失效，请重新登录'))
       }
-    } else loadError.value = error?.response?.data?.message || error?.response?.data?.msg || error?.message || 'OortCloud 账户加载失败'
+    } else accountError.value = error?.response?.data?.message || error?.response?.data?.msg || error?.message || 'OortCloud 账户加载失败'
   } finally {
-    if (requestId === accountRequestId) loading.value = false
+    if (requestId === accountRequestId) {
+      loading.value = false
+      refreshing.value = false
+      accountInFlight = false
+    }
   }
 }
 
 const handlePopoverShow = async () => {
   await loadAccount()
+}
+const handleRefreshClick = () => {
+  void loadAccount({ force: true })
 }
 const handleAuthChanged = () => {
   resetAccountState()
@@ -367,12 +427,12 @@ const handleLogout = async () => {
 }
 const handleLogin = async () => {
   if (usesPlatformSession.value) {
-    if (currentSession().accessToken) await loadAccount()
+    if (currentSession().accessToken) await loadAccount({ force: true })
     else redirectToPlatformLogin()
     return
   }
   if (getModelHubAccessToken()) {
-    await loadAccount()
+    await loadAccount({ force: true })
     return
   }
   startModelHubLogin()
@@ -437,6 +497,7 @@ p { margin: 0; }
 .records-table :deep(th.el-table__cell) { color: #68707d; font-weight: 500; }
 .records-table :deep(.el-table__inner-wrapper::before) { display: none; }
 .records-panel :deep(.el-empty) { padding: 12px 0 2px; }
+.records-loading-state { padding: 24px 0; text-align: center; color: #8a94a6; font-size: 12px; }
 .account-actions { display: grid; grid-template-columns: 1fr; gap: 12px; width: 360px; margin: 20px auto 0; }
 .account-action { width: 100%; height: 40px; margin: 0 !important; font-weight: 600; }
 .visit-button { border: none; background: #287cff; }
@@ -448,4 +509,12 @@ p { margin: 0; }
 <style>
 .el-popper.el-popover.oortcloud-welcome-popper { padding: 0 !important; overflow: hidden; border: none !important; border-radius: 14px !important; background: #eef6fd !important; box-shadow: 0 10px 26px rgba(43, 83, 125, 0.2) !important; }
 .el-popper.oortcloud-welcome-popper .el-popper__arrow::before { border: none; background: #eef6fd; }
+html.vls-low-performance .el-popper.el-popover.oortcloud-welcome-popper {
+  transition: none !important;
+  animation: none !important;
+  box-shadow: 0 2px 8px rgba(43, 83, 125, 0.14) !important;
+}
+html.vls-low-performance .el-popper.el-popover.oortcloud-welcome-popper .el-progress-bar__inner {
+  transition: none !important;
+}
 </style>
