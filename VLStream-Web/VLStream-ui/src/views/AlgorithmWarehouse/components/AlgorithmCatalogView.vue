@@ -146,9 +146,12 @@
                 </el-dropdown>
               </div>
               <div class="algorithm-copy" @click="handleAlgorithmCommand('edit', algorithm)">
-                <h4>{{ algorithm.name }} <small>{{ typeName(algorithm.category) }}</small></h4>
+                <h4 :title="algorithm.name">{{ algorithm.name }}</h4>
+                <div class="algorithm-meta">
+                  <small>{{ typeName(algorithm.category) }}</small>
+                  <small v-if="algorithm.catalogReadOnly" class="readonly">{{ $tp('只读') }}</small>
+                </div>
                 <p>{{ algorithm.description || $tp('暂无算法描述') }}</p>
-                <p v-if="algorithm.catalogReadOnly">{{ $tp('只读') }}</p>
               </div>
             </article>
             <el-empty v-if="!algorithmsLoading && !algorithmLoadFailed && !algorithms.length" :description="$tp('暂无算法')" />
@@ -526,7 +529,14 @@ defineExpose({ refreshAll })
 .flat-row-child:hover { background: #eef3ff; color: var(--el-color-primary); }
 .flat-row-child.active { background: var(--el-color-primary); color: #fff; }
 @media (prefers-reduced-motion: reduce) { .flat-pill, .flat-row-parent, .flat-row-child { transition: none; } }
-.algorithm-grid{grid-template-columns:repeat(auto-fill,minmax(215px,1fr));min-height:120px}
+.algorithm-grid{grid-template-columns:repeat(auto-fill,minmax(215px,1fr));min-height:120px;align-items:stretch}
+.algorithm-card{display:flex;flex-direction:column}
+.algorithm-copy{flex:1;display:flex;flex-direction:column}
+.algorithm-copy h4{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-height:0;margin-bottom:6px}
+.algorithm-meta{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.algorithm-meta small{margin:0}
+.algorithm-meta small.readonly{background:#f2f4f7;color:#667085}
+.algorithm-copy p{height:auto;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden}
 .algorithm-grid :deep(.el-empty){grid-column:1 / -1}
 .algorithm-pagination{display:flex;justify-content:flex-end;margin-top:20px}
 </style>
