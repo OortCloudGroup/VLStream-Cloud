@@ -158,7 +158,7 @@ vlstream:
     # Maven 默认将本机 ruoyi-admin/config/application.yml 打入 JAR 的私有资源目录。
     external-billing:
       base-url: ${VLS_BILLING_BASE_URL:https://workup.oortcloudsmart.com:2443/bus/apaas-newapi}
-      merchant-id: ${VLS_BILLING_MERCHANT_ID:mch_261106170657d6Kw}
+      merchant-id: ${VLS_BILLING_MERCHANT_ID:vls-compute}
       api-key: ${VLS_BILLING_API_KEY:}
       maximum-run-seconds: ${VLS_BILLING_MAXIMUM_RUN_SECONDS:2592000}
       settlement-interval-seconds: ${VLS_BILLING_SETTLEMENT_INTERVAL_SECONDS:60}

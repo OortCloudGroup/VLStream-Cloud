@@ -153,4 +153,41 @@ class ExternalBillingModeTest {
             .run(c->{assertThat(c).hasNotFailed().hasSingleBean(NewApiBillingClient.class);
                 assertTrue(c.getBean(ExternalBillingProperties.class).paidConfigured());assertTrue(c.getBean(NewApiBillingClient.class).supportsAtomicCapture());});
     }
+    @Test void placeholderBackedPrivateConfigFallsBackToBuiltinMerchantAndAllowsEnvOverride() throws Exception {
+        java.nio.file.Path privateConfig = java.nio.file.Files.createTempFile("private-billing-", ".yml");
+        try {
+            java.nio.file.Files.write(privateConfig, ("vlstream:\n  compute:\n    external-billing:\n"
+                + "      merchant-id: ${VLS_BILLING_MERCHANT_ID:vls-compute}\n"
+                + "      api-key: ${VLS_BILLING_API_KEY:packaged-fallback-key}\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            ApplicationContextRunner imported = context
+                .withInitializer(new org.springframework.boot.test.context.ConfigDataApplicationContextInitializer())
+                .withPropertyValues(
+                    "vlstream.compute.external-billing.base-url=https://billing.example.test",
+                    "spring.config.import=" + privateConfig.toUri());
+            imported.run(c -> {
+                ExternalBillingProperties p = c.getBean(ExternalBillingProperties.class);
+                assertEquals("vls-compute", p.getMerchantId());
+                assertEquals("packaged-fallback-key", p.getApiKey());
+            });
+            imported.withPropertyValues("VLS_BILLING_MERCHANT_ID=vls-override", "VLS_BILLING_API_KEY=env-override-key")
+                .run(c -> {
+                    ExternalBillingProperties p = c.getBean(ExternalBillingProperties.class);
+                    assertEquals("vls-override", p.getMerchantId());
+                    assertEquals("env-override-key", p.getApiKey());
+                });
+        } finally {
+            java.nio.file.Files.deleteIfExists(privateConfig);
+        }
+    }
+    @Test void adminApplicationYmlDefaultsBuiltinMerchantToVlsCompute() throws Exception {
+        java.nio.file.Path adminYml = java.nio.file.Paths.get("..", "ruoyi-admin", "src", "main", "resources", "application.yml").normalize();
+        assertTrue(java.nio.file.Files.isRegularFile(adminYml), "Expected admin application.yml at " + adminYml.toAbsolutePath());
+        java.util.List<org.springframework.core.env.PropertySource<?>> sources =
+            new org.springframework.boot.env.YamlPropertySourceLoader().load("admin-app", new org.springframework.core.io.FileSystemResource(adminYml));
+        org.springframework.core.env.MutablePropertySources propertySources = new org.springframework.core.env.MutablePropertySources();
+        sources.forEach(propertySources::addLast);
+        org.springframework.core.env.PropertyResolver resolver = new org.springframework.core.env.PropertySourcesPropertyResolver(propertySources);
+        assertEquals("vls-compute", resolver.resolvePlaceholders(String.valueOf(resolver.getProperty("vlstream.compute.external-billing.merchant-id"))));
+        assertEquals("", resolver.resolvePlaceholders(String.valueOf(resolver.getProperty("vlstream.compute.external-billing.api-key"))));
+    }
 }
