@@ -203,12 +203,20 @@ onBeforeUnmount(() => {
 }
 
 .camera-rtc-spinner {
+  box-sizing: border-box;
   width: 38px;
   height: 38px;
   border: 4px solid rgba(255, 255, 255, 0.25);
   border-top-color: #409eff;
   border-radius: 50%;
   animation: camera-rtc-spin 0.9s linear infinite;
+  will-change: transform;
+}
+
+.is-compact-status .camera-rtc-spinner {
+  width: 32px;
+  height: 32px;
+  border-width: 3px;
 }
 
 .camera-rtc-status.is-failed {

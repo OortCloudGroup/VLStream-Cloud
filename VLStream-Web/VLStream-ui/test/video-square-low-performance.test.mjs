@@ -89,6 +89,17 @@ test('loading CSS, heartbeat probe and marquee callers wire low-performance safe
   assert.match(css, /vls-loading-spin/)
   assert.match(css, /backdrop-filter:\s*none/)
   assert.match(css, /\.path\b[\s\S]*?display:\s*none/)
+  assert.doesNotMatch(css, /prefers-reduced-motion/)
+
+  const polish = readFileSync(new URL('../src/assets/style/polish.scss', import.meta.url), 'utf8')
+  assert.match(polish, /animation-iteration-count:\s*1\s*!important/)
+  assert.match(polish, /html:not\(\.vls-low-performance\)\s+\.el-loading-spinner\s+\.circular/)
+  assert.match(polish, /html:not\(\.vls-low-performance\)\s+\.camera-rtc-spinner/)
+  assert.match(polish, /html:not\(\.vls-low-performance\)\s+\.el-icon\.is-loading/)
+  assert.match(polish, /html\.vls-low-performance[\s\S]*?\.camera-rtc-spinner[\s\S]*?display:\s*none/)
+
+  const thumb = readFileSync(new URL('../src/views/VideoAggregation/components/VideoSquareThumbnailStrip.vue', import.meta.url), 'utf8')
+  assert.match(thumb, /\.thumbnail-live-player\s+:deep\(\.camera-rtc-spinner\)\s*\{\s*width:\s*28px;\s*height:\s*28px;/)
 
   const composable = readFileSync(new URL('../src/composables/useLowPerformanceMode.mjs', import.meta.url), 'utf8')
   assert.match(composable, /setTimeout\(tick/)

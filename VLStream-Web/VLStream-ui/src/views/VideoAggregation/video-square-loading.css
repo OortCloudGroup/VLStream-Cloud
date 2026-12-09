@@ -9,6 +9,7 @@
 }
 .video-square .el-loading-spinner .circular,
 .layout-dialog-overlay .el-loading-spinner .circular {
+  display: inline-block;
   box-sizing: border-box;
   width: 32px;
   height: 32px;
@@ -33,8 +34,4 @@ html.vls-low-performance .layout-dialog-overlay .el-loading-spinner:not(:has(.el
   color: var(--el-color-primary);
   font-size: 12px;
   line-height: 1.5;
-}
-@media (prefers-reduced-motion: reduce) {
-  .video-square .el-loading-spinner .circular,
-  .layout-dialog-overlay .el-loading-spinner .circular { animation: none; }
 }

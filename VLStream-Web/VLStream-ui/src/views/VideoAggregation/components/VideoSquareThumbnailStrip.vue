@@ -190,5 +190,7 @@ function mutePreview(event) {
 }
 /* The ring and its rotation come from video-square-loading.css; thumbnails only shrink it. */
 .thumbnail-live-player :deep(.el-loading-spinner .circular) { width: 28px; height: 28px; }
+.thumbnail-live-player :deep(.camera-rtc-spinner) { width: 28px; height: 28px; border-width: 3px; }
+.thumbnail-live-player :deep(.camera-rtc-status) { gap: 6px; padding-bottom: 18px; font-size: 12px; }
 .thumbnail-name { z-index: 2; }
 </style>

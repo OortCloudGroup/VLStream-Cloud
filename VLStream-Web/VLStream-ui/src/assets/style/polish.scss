@@ -560,6 +560,7 @@ body,
 }
 
 .el-loading-spinner .circular {
+  display: inline-block;
   box-sizing: border-box;
   width: 32px;
   height: 32px;
@@ -586,7 +587,9 @@ html.vls-low-performance .el-loading-mask {
   transition: none;
 }
 
-html.vls-low-performance .el-loading-spinner .circular {
+html.vls-low-performance .el-loading-spinner .circular,
+html.vls-low-performance .camera-rtc-spinner,
+html.vls-low-performance .rtsp-player-container .loading-spinner {
   display: none;
   animation: none;
   will-change: auto;
@@ -609,9 +612,18 @@ html.vls-low-performance .el-icon.is-loading {
   *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
   }
 
-  .el-loading-spinner .circular {
-    animation: none;
+  /* Keep explicit loading indicators spinning smoothly when Windows visual
+     animations are turned off (prefers-reduced-motion: reduce), without letting
+     the 0.01ms reset accelerate infinite spinners into random-angle jitter.
+     True low-end PCs still hide spinners via html.vls-low-performance. */
+  html:not(.vls-low-performance) .el-loading-spinner .circular,
+  html:not(.vls-low-performance) .camera-rtc-spinner,
+  html:not(.vls-low-performance) .el-icon.is-loading,
+  html:not(.vls-low-performance) .rtsp-player-container .loading-spinner {
+    animation-duration: 1s !important;
+    animation-iteration-count: infinite !important;
   }
 }
