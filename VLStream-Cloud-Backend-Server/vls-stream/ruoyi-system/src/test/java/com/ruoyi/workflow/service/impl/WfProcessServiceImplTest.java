@@ -8,6 +8,10 @@
 
 package com.ruoyi.workflow.service.impl;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.ruoyi.common.core.domain.entity.SysUser;
 import com.ruoyi.common.core.service.UserService;
 import com.ruoyi.flowable.factory.FlowServiceFactory;
@@ -27,6 +31,7 @@ import org.flowable.engine.history.HistoricProcessInstance;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Answers;
+import org.slf4j.LoggerFactory;
 
 import java.lang.reflect.Field;
 import java.util.Arrays;
@@ -36,6 +41,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -92,6 +98,37 @@ public class WfProcessServiceImplTest {
         assertEquals(2, node.getAssigneeInfoList().size());
         assertEquals("张三", node.getAssigneeInfoList().get(0).getAssigneeName());
         assertEquals("李四", node.getAssigneeInfoList().get(1).getAssigneeName());
+    }
+
+    /**
+     * A form whose fields carry no customName is a configuration condition: reported once per run, not per start.
+     */
+    @Test
+    public void formWithoutCustomNameBindingsIsReportedOncePerRun() {
+        Logger logger = (Logger) LoggerFactory.getLogger(WfProcessServiceImpl.class);
+        ListAppender<ILoggingEvent> events = new ListAppender<>();
+        Level previousLevel = logger.getLevel();
+        events.start();
+        logger.addAppender(events);
+        logger.setLevel(Level.DEBUG);
+        try {
+            WfProcessServiceImpl service = new WfProcessServiceImpl(
+                null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null
+            );
+
+            service.reportUnmappedForm("2115685568398086146");
+            service.reportUnmappedForm("2115685568398086146");
+            service.reportUnmappedForm("another-form");
+
+            assertEquals(2, events.list.stream().filter(event -> event.getLevel() == Level.WARN).count());
+            assertEquals(1, events.list.stream().filter(event -> event.getLevel() == Level.DEBUG).count());
+            assertTrue(events.list.get(0).getFormattedMessage().contains("2115685568398086146"));
+        } finally {
+            logger.detachAppender(events);
+            events.stop();
+            logger.setLevel(previousLevel);
+        }
     }
 
     /**

@@ -100,6 +100,7 @@ import javax.servlet.http.HttpServletRequest;
 import javax.validation.constraints.NotNull;
 import java.io.InputStream;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -2853,7 +2854,7 @@ public class WfProcessServiceImpl extends FlowServiceFactory implements IWfProce
         // 3. Build customName -> id
         Map<String, String> customNameToIdMap = buildCustomNameToIdMap(formVo.getContent());
         if (customNameToIdMap.isEmpty()) {
-            log.warn("表单中未找到任何 customName 映射，formId={}", formId);
+            reportUnmappedForm(formId);
             return variables;
         }
 
@@ -2874,6 +2875,16 @@ public class WfProcessServiceImpl extends FlowServiceFactory implements IWfProce
         }
 
         return newVariables;
+    }
+
+    /** A form without customName bindings is a configuration condition, so it is reported once per run. */
+    private final Set<String> unmappedFormsReported = ConcurrentHashMap.newKeySet();
+
+    void reportUnmappedForm(String formId) {
+        if (unmappedFormsReported.add(formId))
+            log.warn("表单未配置任何 customName：流程变量按原名传递、不会回填到表单字段，需要回填时请在表单设计器为字段填写 customName，formId={}", formId);
+        else
+            log.debug("表单未配置 customName，流程变量按原名传递，formId={}", formId);
     }
 
     /**
