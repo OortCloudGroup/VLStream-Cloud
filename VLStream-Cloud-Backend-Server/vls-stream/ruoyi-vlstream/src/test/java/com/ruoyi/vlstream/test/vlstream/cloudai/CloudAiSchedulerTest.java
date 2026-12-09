@@ -57,4 +57,10 @@ class CloudAiSchedulerTest {
         verify(jdbc).update("UPDATE vls_cloud_ai_task SET enabled=0 WHERE id=?", "task");
         verify(service, never()).schedule(anyString());
     }
+
+    @Test void firstTickBeforeTheExecutionEnvironmentIsAssignedWaitsInsteadOfFailing() {
+        when(service.executionScope()).thenThrow(new com.ruoyi.common.exception.ServiceException("云端检测执行环境标识未配置"));
+        scheduler.tick();
+        verifyNoInteractions(jdbc);
+    }
 }

@@ -41,6 +41,7 @@ public class CloudAiWorker {
     private final ConfiguredComputeRegistry configured;
     private final ComputeSharedQueueService queue;
     private final ComputeSsh ssh;
+    private final ExecutionScopeWatch scopeWatch = new ExecutionScopeWatch("Cloud AI worker", 60000);
     @Autowired private PlatformTransactionManager transactions;
     @Autowired(required = false) private ComputeExecutionCoordinator executionCoordinator;
     private final String worker = UUID.randomUUID().toString();
@@ -54,10 +55,12 @@ public class CloudAiWorker {
         long now = System.currentTimeMillis();
         for (String id : active) jdbc.update("UPDATE vls_cloud_ai_run SET lease_until=? WHERE id=? AND lease_owner=?", now + 120000, id, worker);
         if (active.size() >= 4) return;
-        List<String> pending = jdbc.queryForList("SELECT id FROM vls_cloud_ai_run WHERE JSON_UNQUOTE(JSON_EXTRACT(snapshot_json,'$.executionScope'))=? AND state NOT IN ('COMPLETED','CANCELLED','FAILED','SKIPPED') AND (lease_until IS NULL OR lease_until<?) ORDER BY create_time,id LIMIT 20", String.class, service.executionScope(), now);
+        String scope = scopeWatch.scope(service::executionScope);
+        if (scope == null) return;
+        List<String> pending = jdbc.queryForList("SELECT id FROM vls_cloud_ai_run WHERE JSON_UNQUOTE(JSON_EXTRACT(snapshot_json,'$.executionScope'))=? AND state NOT IN ('COMPLETED','CANCELLED','FAILED','SKIPPED') AND (lease_until IS NULL OR lease_until<?) ORDER BY create_time,id LIMIT 20", String.class, scope, now);
         for (String id : pending) {
             if (active.size() >= 4) break;
-            if (active.contains(id) || jdbc.update("UPDATE vls_cloud_ai_run SET lease_owner=?,lease_until=? WHERE id=? AND JSON_UNQUOTE(JSON_EXTRACT(snapshot_json,'$.executionScope'))=? AND (lease_until IS NULL OR lease_until<?) AND state NOT IN ('COMPLETED','CANCELLED','FAILED','SKIPPED')", worker, now + 120000, id, service.executionScope(), now) != 1) continue;
+            if (active.contains(id) || jdbc.update("UPDATE vls_cloud_ai_run SET lease_owner=?,lease_until=? WHERE id=? AND JSON_UNQUOTE(JSON_EXTRACT(snapshot_json,'$.executionScope'))=? AND (lease_until IS NULL OR lease_until<?) AND state NOT IN ('COMPLETED','CANCELLED','FAILED','SKIPPED')", worker, now + 120000, id, scope, now) != 1) continue;
             active.add(id); executor.submit(() -> reconcile(id));
         }
     }

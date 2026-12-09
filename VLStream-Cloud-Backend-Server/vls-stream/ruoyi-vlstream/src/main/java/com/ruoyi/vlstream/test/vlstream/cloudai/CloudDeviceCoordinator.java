@@ -17,11 +17,14 @@ public class CloudDeviceCoordinator {
     private final JdbcTemplate jdbc;
     private final CloudDeviceService service;
     private final TransactionTemplate transactions;
+    private final ExecutionScopeWatch scopeWatch = new ExecutionScopeWatch("Cloud device configuration", 60000);
 
     @Scheduled(fixedDelay=5000, initialDelay=15000)
     public void tick() {
+        String scope = scopeWatch.scope(service::executionScope);
+        if (scope == null) return;
         try {
-            List<Map<String,Object>> groups=jdbc.queryForList("SELECT id,tenant_id,actor_id,scope FROM vls_cloud_device_group WHERE scope=? AND retry_at<=? ORDER BY id",service.executionScope(),System.currentTimeMillis());
+            List<Map<String,Object>> groups=jdbc.queryForList("SELECT id,tenant_id,actor_id,scope FROM vls_cloud_device_group WHERE scope=? AND retry_at<=? ORDER BY id",scope,System.currentTimeMillis());
             for(Map<String,Object> group:groups) {
                 try { transactions.execute(status->{ reconcile(group);return null; }); }
                 catch(RuntimeException error) { log.warn("Cloud device group {} could not reconcile ({})",group.get("id"),error.getClass().getSimpleName()); }

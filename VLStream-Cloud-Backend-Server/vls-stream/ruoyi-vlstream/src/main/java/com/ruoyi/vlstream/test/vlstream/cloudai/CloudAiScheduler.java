@@ -17,11 +17,14 @@ public class CloudAiScheduler {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
     private final CloudAiService service;
+    private final ExecutionScopeWatch scopeWatch = new ExecutionScopeWatch("Cloud AI schedule", 60000);
 
     @Scheduled(fixedDelayString = "${vlstream.cloud-ai.schedule-delay-ms:5000}")
     public void tick() {
+        String scope = scopeWatch.scope(service::executionScope);
+        if (scope == null) return;
         try {
-            List<String> due = jdbc.queryForList("SELECT id FROM vls_cloud_ai_task WHERE JSON_UNQUOTE(JSON_EXTRACT(schedule_json,'$.executionScope'))=? AND enabled=1 AND deleted=0 AND next_start<=? ORDER BY next_start LIMIT 100", String.class, service.executionScope(), System.currentTimeMillis());
+            List<String> due = jdbc.queryForList("SELECT id FROM vls_cloud_ai_task WHERE JSON_UNQUOTE(JSON_EXTRACT(schedule_json,'$.executionScope'))=? AND enabled=1 AND deleted=0 AND next_start<=? ORDER BY next_start LIMIT 100", String.class, scope, System.currentTimeMillis());
             for (String id : due) {
                 try { transactions.execute(status -> { occurrence(id, System.currentTimeMillis()); return null; }); }
                 catch (RuntimeException error) { log.warn("Cloud AI schedule {} could not advance ({})", id, error.getClass().getSimpleName()); }
