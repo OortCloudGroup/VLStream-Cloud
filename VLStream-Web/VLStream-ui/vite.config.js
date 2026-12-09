@@ -191,8 +191,7 @@ export default defineConfig(async ({ mode }) => {
           changeOrigin: true,
           secure: false
         },
-        // Model Hub / OortToolKit SSO（workup-dev）
-        // Rewrite apaas-web's localhost fallback URL (workup-dev) to same-origin so local login uses platformTarget.
+        // Keep the platform login's localhost API fallback on the Vite proxy.
         '/bus/apaas-web/loginPage/assets/index-': {
           target: platformTarget,
           changeOrigin: true,
@@ -211,6 +210,7 @@ export default defineConfig(async ({ mode }) => {
                 const body = Buffer.concat(chunks)
                   .toString('utf8')
                   .replaceAll('"https://workup-dev.myoumuamua.com:6433/"', '(window.location.origin+"/")')
+                  .replaceAll('"https://workup-dev.myoumuamua.com:6433"', 'window.location.origin')
                 const headers = { ...proxyRes.headers }
                 delete headers['content-encoding']
                 delete headers['etag']
