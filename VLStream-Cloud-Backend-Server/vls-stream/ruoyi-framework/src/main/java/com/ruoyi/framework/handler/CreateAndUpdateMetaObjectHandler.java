@@ -116,7 +116,8 @@ public class CreateAndUpdateMetaObjectHandler implements MetaObjectHandler {
         try {
             return LoginHelper.getLoginUser();
         } catch (Exception e) {
-            log.warn("自动注入警告 => 用户未登录");
+            // Scheduled jobs, automatic work orders and anonymous device reports persist without a login by design.
+            log.debug("自动注入 => 用户未登录，审计字段留空");
             return null;
         }
     }
