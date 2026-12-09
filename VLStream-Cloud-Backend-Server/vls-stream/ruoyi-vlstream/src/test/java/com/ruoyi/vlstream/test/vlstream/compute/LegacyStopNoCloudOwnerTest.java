@@ -165,7 +165,11 @@ class LegacyStopNoCloudOwnerTest {
         when(data.tenant()).thenCallRealMethod();
         when(data.project(40L)).thenReturn(project);
         when(tasks.selectOne(any())).thenReturn(task);
-        return new SmartAnnotationService(data,tasks,mock(SmartAnnotationRoundMapper.class),mock(SmartAnnotationCandidateMapper.class),mock(VlsAlgorithmModelMapper.class),mock(VlsAlgorithmMapper.class),mock(VlsAnnotationInstanceMapper.class),mock(IVlsAnnotationInstanceService.class),mock(GpuTrainingSchedulerService.class),mock(DataMediaStorage.class),new ObjectMapper());
+        // Finishing a task always resolves the current round before saving the version.
+        SmartAnnotationRoundMapper rounds=mock(SmartAnnotationRoundMapper.class);
+        SmartAnnotationRound round=new SmartAnnotationRound();round.setId(50L);round.setTaskId(30L);
+        when(rounds.selectOne(any())).thenReturn(round);
+        return new SmartAnnotationService(data,tasks,rounds,mock(SmartAnnotationCandidateMapper.class),mock(VlsAlgorithmModelMapper.class),mock(VlsAlgorithmMapper.class),mock(VlsAnnotationInstanceMapper.class),mock(IVlsAnnotationInstanceService.class),mock(GpuTrainingSchedulerService.class),mock(DataMediaStorage.class),new ObjectMapper());
     }
     private SmartAnnotationTask annotationTask(String owner) throws Exception {
         SmartAnnotationTask task=new SmartAnnotationTask();task.setId(30L);task.setDatasetId(40L);task.setTenantId("000000");task.setTaskState("RUNNING");creator(task,owner);return task;
