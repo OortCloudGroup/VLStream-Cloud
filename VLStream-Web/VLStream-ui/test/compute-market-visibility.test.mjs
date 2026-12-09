@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { parse, compileTemplate } from 'vue/compiler-sfc'
+import { parse, compileScript, compileTemplate } from 'vue/compiler-sfc'
 import * as Vue from 'vue'
 import { renderToString } from '@vue/server-renderer'
 import { paidClaimLabel } from '../src/utils/computeBillingPresentation.mjs'
@@ -175,6 +175,67 @@ test('a partial official identity or incompatible GPU or billing never receives 
   ]) {
     assert.equal(getMarketSpecifications({ ...resource, ...changed }), null)
   }
+})
+
+test('market loading only blocks the first request for each identity', async () => {
+  const source = await readFile(new URL('../src/views/AIComputingScheduling/ComputeMarket.vue', import.meta.url), 'utf8')
+  const compiled = compileScript(parse(source).descriptor, { id: 'market-loading' }).content
+  const setup = new Function('deps', `
+    const { ref, computed, watch, onMounted, onUnmounted, useRoute, useRouter, uiText,
+      listComputeMarket, marketDisplayResources, captureComputeIdentity, window, setInterval } = deps
+    const ComputeBillingPanel = {}
+    ${compiled.replace(/^import\s+.*?from\s+['"].*?['"];?\s*$/gm, '').replace('export default', 'return')}
+  `)
+  const requests = []
+  const window = new EventTarget()
+  let mount, poll, identity = 0
+  const { loading, resources, marketError } = setup({
+    ref: Vue.ref, computed: Vue.computed, watch() {},
+    onMounted: fn => { mount = fn }, onUnmounted() {},
+    useRoute: () => ({ query: {} }), useRouter: () => ({}), uiText: text => text,
+    listComputeMarket: () => new Promise((resolve, reject) => { requests.push({ resolve, reject }) }),
+    marketDisplayResources, window, setInterval: fn => { poll = fn },
+    captureComputeIdentity() {
+      const captured = identity
+      return { assertCurrent() { if (captured !== identity) throw new Error('Identity changed') } }
+    }
+  }).setup({}, { expose() {} })
+
+  mount()
+  assert.equal(loading.value, true)
+  requests[0].resolve({ data: [official] })
+  await Promise.resolve()
+  assert.equal(loading.value, false)
+
+  poll()
+  assert.equal(loading.value, false)
+  assert.deepEqual(resources.value, [official])
+  poll()
+  assert.equal(requests.length, 2)
+  requests[1].reject(new Error('Temporary failure'))
+  await Promise.resolve()
+  assert.ok(marketError.value)
+  assert.deepEqual(resources.value, [official])
+
+  poll()
+  assert.equal(loading.value, false)
+  assert.ok(marketError.value)
+  const updated = { ...official, claimState: 'OTHER' }
+  requests[2].resolve({ data: [updated] })
+  await Promise.resolve()
+  assert.deepEqual(resources.value, [updated])
+  assert.equal(marketError.value, '')
+
+  poll()
+  identity++
+  window.dispatchEvent(new Event('modelHubAuthChanged'))
+  requests[3].resolve({ data: [official] })
+  await Promise.resolve()
+  assert.deepEqual(resources.value, [])
+  assert.equal(loading.value, true)
+  requests[4].resolve({ data: [] })
+  await Promise.resolve()
+  assert.equal(loading.value, false)
 })
 
 test('the actual market displays the fixed RTX 6000D price independently of startup availability', async () => {

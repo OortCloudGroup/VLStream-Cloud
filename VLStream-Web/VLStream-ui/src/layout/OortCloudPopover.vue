@@ -170,7 +170,14 @@ sevenDaysAgo.setHours(0, 0, 0, 0)
 const dateRange = ref([sevenDaysAgo, today])
 
 const account = reactive({ userId: '', userName: '', photo: '', totalCredits: 0, usedCredits: 0, remainingCredits: 0 })
-const isLoggedIn = computed(() => authVerified.value)
+// Multi-tenant mode always rides the platform session, so the entry must stay lit
+// whenever that session exists, not only after the popover has loaded the account.
+const sessionRevision = ref(0)
+const hasPlatformSession = computed(() => {
+  void sessionRevision.value
+  return usesPlatformSession.value && !!currentSession().accessToken
+})
+const isLoggedIn = computed(() => authVerified.value || hasPlatformSession.value)
 const accountInitial = computed(() => (account.userName || 'O').slice(0, 1))
 const planMap = computed(() => new Map(plans.value.map((plan) => [Number(plan.id), plan])))
 const accountBadge = computed(() => {
@@ -385,12 +392,14 @@ const loadAccount = async ({ force = false } = {}) => {
 }
 
 const handlePopoverShow = async () => {
+  sessionRevision.value++
   await loadAccount()
 }
 const handleRefreshClick = () => {
   void loadAccount({ force: true })
 }
 const handleAuthChanged = () => {
+  sessionRevision.value++
   resetAccountState()
   if (popoverVisible.value) void loadAccount()
 }
@@ -439,6 +448,7 @@ const handleLogin = async () => {
 }
 
 onMounted(() => {
+  sessionRevision.value++
   window.addEventListener('modelHubAuthChanged', handleAuthChanged)
 })
 watch(() => props.tenantMode, handleAuthChanged)
@@ -451,7 +461,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 /* Logged-in account dashboard popover. */
-.oortcloud-entry { display: inline-flex; align-items: center; gap: 6px; padding: 8px 10px; border: 0; border-radius: 6px; color: #8a94a6; background: transparent; font: inherit; font-size: 14px; cursor: pointer; transition: color 0.2s ease, background-color 0.2s ease; }
+.oortcloud-entry { flex: none; white-space: nowrap; position: relative; z-index: 1901; display: inline-flex; align-items: center; gap: 6px; padding: 8px 10px; border: 0; border-radius: 6px; color: #8a94a6; background: transparent; font: inherit; font-size: 14px; cursor: pointer; transition: color 0.2s ease, background-color 0.2s ease; }
 .oortcloud-entry.is-logged-in { color: #287cff; }
 .oortcloud-entry:hover, .oortcloud-entry:focus-visible { background: rgba(138, 148, 166, 0.1); outline: none; }
 .oortcloud-entry.is-logged-in:hover, .oortcloud-entry.is-logged-in:focus-visible { background: rgba(40, 124, 255, 0.08); }

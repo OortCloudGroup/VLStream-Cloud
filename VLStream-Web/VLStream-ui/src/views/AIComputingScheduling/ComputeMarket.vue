@@ -114,7 +114,10 @@ import { paidRunState, paidRunErrorPresentation, paidClaimLabel } from '@/utils/
 const billingPanel = ref(null)
 const marketText = uiText
 const route = useRoute(), router = useRouter()
-const resources = ref([]), loading = ref(false), operating = ref('')
+const resources = ref([]), operating = ref('')
+const loadPending = ref(false)
+const initialLoadFinished = ref(false)
+const loading = computed(() => loadPending.value && !initialLoadFinished.value)
 const marketError = ref('')
 // Page sizes divide evenly into 2/3/4/6 grid columns, so the last row is never half empty.
 const marketPageSizes = [12, 24, 48]
@@ -138,7 +141,8 @@ let marketActive = true, marketRevision = 0, loadEpoch = 0, operationEpoch = 0
 let pageIdentity = captureComputeIdentity()
 const invalidateMarket = () => {
   marketRevision++; loadEpoch++; operationEpoch++
-  resources.value = []; loading.value = false; operating.value = ''; marketError.value = ''
+  resources.value = []; loadPending.value = false; operating.value = ''; marketError.value = ''
+  initialLoadFinished.value = false
 }
 const ensureMarketIdentity = () => {
   try { pageIdentity.assertCurrent(); return false } catch {
@@ -159,13 +163,20 @@ const load = async () => {
   if (!marketActive) return
   ensureMarketIdentity()
   const request = { epoch: ++loadEpoch, revision: marketRevision, identity: captureComputeIdentity() }
-  loading.value = true; marketError.value = ''
+  loadPending.value = true
   try {
     const response = await listComputeMarket()
-    if (currentMarketRequest(request, loadEpoch)) resources.value = marketDisplayResources(response.data || [])
+    if (!currentMarketRequest(request, loadEpoch)) return
+    resources.value = marketDisplayResources(response.data || [])
+    marketError.value = ''
   } catch {
     if (currentMarketRequest(request, loadEpoch)) marketError.value = '加载失败，请刷新重试'
-  } finally { if (currentMarketRequest(request, loadEpoch)) loading.value = false }
+  } finally {
+    if (currentMarketRequest(request, loadEpoch)) {
+      initialLoadFinished.value = true
+      loadPending.value = false
+    }
+  }
 }
 const runOperation = async (request, execute, title, failure, reloadOnFailure = false) => {
   if (!currentOperation(request)) return
@@ -225,7 +236,11 @@ const marketStorageChanged = () => { if (ensureMarketIdentity()) load() }
 onMounted(() => {
   window.addEventListener('modelHubAuthChanged', marketIdentityChanged)
   window.addEventListener('storage', marketStorageChanged)
-  load(); timer = setInterval(() => { const changed = ensureMarketIdentity(); if (changed || !loading.value && !operating.value) load() }, 15000)
+  load()
+  timer = setInterval(() => {
+    const changed = ensureMarketIdentity()
+    if (changed || (!loadPending.value && !operating.value)) load()
+  }, 15000)
 })
 onUnmounted(() => {
   marketActive = false; invalidateMarket(); clearInterval(timer)

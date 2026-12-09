@@ -1050,14 +1050,19 @@ const getMenuIcon = (iconName) => {
   flex-shrink: 0;
 }
 
-/* RightInfo selects its full toolbar at a measured width of 520px. */
+/*
+ * RightInfo selects its full toolbar at a measured width of 520px. Reserve that
+ * width for the SDK container on top of the locale switcher and OortCloud entry,
+ * otherwise the SDK shrinks to zero and its icons paint over the OortCloud entry.
+ */
 .header-right--platform {
-  flex-basis: min(520px, 42vw);
+  flex: 0 0 auto;
+  max-width: 52vw;
 }
 
 .header-right--platform > :deep(.right-info-sdk-container) {
-  flex: 1 1 0;
-  min-width: 0;
+  flex: 0 0 auto;
+  min-width: 310px;
 }
 
 @media (max-width: 1500px) {
