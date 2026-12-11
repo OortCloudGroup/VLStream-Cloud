@@ -76,7 +76,8 @@ Antigravity/
 !/VLStream-Cloud-Backend-Server/vls-stream/ruoyi-admin/src/test/java/com/ruoyi/web/controller/compat/tenant/ComputeBillingProductControllerTest.java
 /trae/
 /opnecode/
-/deploy/
+/deploy/*
+!/deploy/release/
 .claude/
 .zcode/
 .screenshots/
