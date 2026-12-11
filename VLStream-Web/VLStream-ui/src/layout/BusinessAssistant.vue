@@ -154,8 +154,11 @@
                 </button>
             </div>
             <footer class="assistant-footer">
-                <button v-if="sceneEditor" class="scene-link" type="button" @click="editScene">
-                    <el-icon><EditPen /></el-icon>{{ tp(sceneLabels[sceneMode] || sceneLabels.current) }}
+                <button v-if="sceneEditor" class="scene-link scene-entry-pill" type="button" @click="editScene">
+                    <span class="scene-entry-icon" aria-hidden="true"><el-icon><EditPen /></el-icon></span>
+                    <span class="scene-entry-title">{{ tp(sceneLabels[sceneMode] || sceneLabels.current) }}</span>
+                    <span class="scene-entry-tag">{{ tp('场景助手') }}</span>
+                    <el-icon class="scene-entry-arrow" aria-hidden="true"><Right /></el-icon>
                 </button>
                 <form @submit.prevent="submit(draft)">
                     <AssistantPearl :state="pending ? 'thinking' : 'idle'" />
@@ -1162,9 +1165,29 @@ onBeforeUnmount(() => {
 .assistant-failure { color: var(--el-color-danger); }
 .assistant-evidence { display: grid; gap: 3px; margin: 9px 2px 0; color: var(--el-text-color-secondary); font-size: 12px; overflow-wrap: anywhere; }
 .assistant-links { display: flex; flex-wrap: wrap; gap: 8px; }
-.assistant-links a, .scene-link { display: inline-flex; align-items: center; gap: 4px; color: var(--el-color-primary); text-decoration: none; }
+.assistant-links a { display: inline-flex; align-items: center; gap: 4px; color: var(--el-color-primary); text-decoration: none; }
 .assistant-links a:hover { text-decoration: underline; }
-.scene-actions { margin-top: 6px; }
+.scene-link {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 5px 12px;
+    border-radius: 999px; font-size: 12.5px; font-weight: 500; line-height: 1.35;
+    color: #2457d6; text-decoration: none;
+    border: 1px solid rgba(56, 116, 236, 0.22);
+    background: linear-gradient(135deg, rgba(242, 247, 255, 0.94), rgba(232, 242, 255, 0.8));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 2px 8px rgba(36, 87, 214, 0.08);
+    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.assistant-turn > .scene-link { margin-top: 8px; }
+.scene-link:hover:not(:disabled) {
+    border-color: rgba(47, 107, 255, 0.42);
+    background: linear-gradient(135deg, rgba(247, 250, 255, 0.98), rgba(224, 237, 255, 0.92));
+    color: #1948c4;
+    transform: translateY(-1px);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 6px 14px rgba(36, 87, 214, 0.14);
+}
+.scene-link:active:not(:disabled) { transform: scale(0.985); }
+.scene-link:disabled { opacity: 0.5; cursor: default; transform: none; box-shadow: none; }
+.scene-actions { margin-top: 8px; }
 .assistant-operation { margin-top: 10px; padding: 10px 12px; border-radius: 14px; background: #ffffffa8; }
 .assistant-operation p { margin: 0 0 6px; white-space: pre-line; overflow-wrap: anywhere; font-size: 13px; }
 .assistant-operation small { display: block; margin-bottom: 8px; color: var(--el-text-color-secondary); }
@@ -1175,7 +1198,42 @@ onBeforeUnmount(() => {
 .assistant-access-action { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 5px 12px; border: 1px solid #c9d9ff; border-radius: 999px; background: white; color: #3469e8; font-size: 12px; font-weight: 500; white-space: nowrap; }
 .assistant-access-action:hover { border-color: #9bb8ff; background: #eef4ff; color: #2454cc; }
 .assistant-footer { flex: none; padding: 12px 20px 13px; }
-.scene-link { border: 0; border-radius: 5px; padding: 4px 5px; margin-bottom: 6px; background: transparent; font-size: 13px; }
+.scene-link.scene-entry-pill {
+    display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box;
+    min-height: 44px; padding: 6px 13px 6px 7px; margin: 0 0 10px;
+    border-radius: 999px; text-align: left; color: var(--text);
+    border: 1px solid rgba(56, 116, 236, 0.22);
+    background: linear-gradient(135deg, rgba(246, 250, 255, 0.96) 0%, rgba(235, 244, 255, 0.9) 55%, rgba(232, 248, 255, 0.88) 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 4px 14px rgba(38, 86, 200, 0.09), 0 1px 2px rgba(24, 42, 86, 0.05);
+    -webkit-backdrop-filter: blur(16px) saturate(140%); backdrop-filter: blur(16px) saturate(140%);
+}
+.scene-link.scene-entry-pill:hover:not(:disabled) {
+    border-color: rgba(47, 107, 255, 0.42);
+    background: linear-gradient(135deg, rgba(250, 252, 255, 0.99) 0%, rgba(236, 245, 255, 0.96) 55%, rgba(228, 247, 255, 0.95) 100%);
+    color: var(--text);
+    transform: translateY(-1px);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 1), 0 8px 20px rgba(38, 86, 200, 0.14), 0 2px 6px rgba(24, 42, 86, 0.06);
+}
+.scene-link.scene-entry-pill:active:not(:disabled) { transform: scale(0.99); }
+.scene-entry-icon {
+    display: inline-grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 10px;
+    background: linear-gradient(135deg, #2f6bff 0%, #00b8d9 100%); color: #fff; font-size: 15px;
+    box-shadow: 0 4px 10px rgba(47, 107, 255, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+.scene-entry-title {
+    flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 13.5px; font-weight: 600; color: var(--text);
+}
+.scene-entry-tag {
+    flex: none; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 500;
+    color: #2b62e8; background: rgba(47, 107, 255, 0.1); border: 1px solid rgba(47, 107, 255, 0.16);
+    white-space: nowrap;
+}
+.scene-entry-arrow {
+    flex: none; font-size: 15px; color: #2f6bff;
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), color 0.2s ease;
+}
+.scene-link.scene-entry-pill:hover:not(:disabled) .scene-entry-arrow { transform: translateX(3px); color: #1948c4; }
 .assistant-footer form { display: flex; align-items: center; gap: 13px; }
 .assistant-footer .vls-assistant-pearl { --pearl-size: 32px; flex: 0 0 32px; }
 .assistant-footer textarea { field-sizing: content; min-height: 24px; max-height: 92px; min-width: 0; flex: 1; resize: none; padding: 4px 0; border: 0; outline: 0; background: transparent; color: var(--text); line-height: 1.55; font-size: 15px; }
@@ -1219,6 +1277,37 @@ html.dark .assistant-operation { background: var(--hover); }
 html.dark .assistant-access-banner { background: linear-gradient(90deg, #252c3f 0%, #2a273c 100%); color: #cbd5e1; }
 html.dark .assistant-access-action { border-color: #3e4e73; background: #1e2433; color: #93b4ff; }
 html.dark .assistant-access-action:hover { background: #29334b; color: #bdd2ff; }
+html.dark .scene-link {
+    color: #93b7ff;
+    border-color: rgba(111, 157, 255, 0.28);
+    background: linear-gradient(135deg, rgba(40, 52, 79, 0.92), rgba(32, 42, 65, 0.86));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 12px rgba(0, 0, 0, 0.26);
+}
+html.dark .scene-link:hover:not(:disabled) {
+    color: #bfd5ff;
+    border-color: rgba(130, 174, 255, 0.48);
+    background: linear-gradient(135deg, rgba(49, 64, 98, 0.96), rgba(38, 51, 80, 0.92));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 6px 16px rgba(0, 0, 0, 0.35);
+}
+html.dark .scene-link.scene-entry-pill {
+    color: var(--text);
+    border-color: rgba(111, 157, 255, 0.28);
+    background: linear-gradient(135deg, rgba(35, 45, 68, 0.94) 0%, rgba(28, 37, 57, 0.9) 60%, rgba(24, 41, 61, 0.88) 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 6px 18px rgba(0, 0, 0, 0.3);
+}
+html.dark .scene-link.scene-entry-pill:hover:not(:disabled) {
+    color: var(--text);
+    border-color: rgba(130, 174, 255, 0.48);
+    background: linear-gradient(135deg, rgba(44, 57, 86, 0.97) 0%, rgba(35, 47, 72, 0.94) 60%, rgba(28, 50, 74, 0.92) 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 10px 24px rgba(0, 0, 0, 0.38);
+}
+html.dark .scene-entry-tag {
+    color: #93b7ff;
+    background: rgba(77, 141, 255, 0.16);
+    border-color: rgba(111, 157, 255, 0.28);
+}
+html.dark .scene-entry-arrow { color: #8cb4ff; }
+html.dark .scene-link.scene-entry-pill:hover:not(:disabled) .scene-entry-arrow { color: #bed5ff; }
 @media (max-width: 560px) {
     .business-assistant { --card-gutter: 8px; --card-bottom: max(10px, env(safe-area-inset-bottom)); border-radius: 22px; }
     .assistant-heading { height: 52px; padding: 0 9px; }
@@ -1235,17 +1324,28 @@ html.dark .assistant-access-action:hover { background: #29334b; color: #bdd2ff; 
     .assistant-footer form { gap: 10px; }
     .assistant-footer textarea { font-size: 16px; }
 }
+@media (max-width: 420px) { .scene-entry-tag { display: none; } }
 @media (max-height: 460px), (pointer: coarse) { .composer-hint { display: none; } }
 @media (prefers-reduced-transparency: reduce) { .business-assistant { background: var(--el-bg-color); } }
 @media (prefers-reduced-motion: reduce) {
     .business-assistant,
     .business-assistant button,
+    .scene-link,
+    .scene-link.scene-entry-pill,
+    .scene-entry-arrow,
     .history-toggle .history-chevron,
     .vls-assistant-panel-enter-active,
     .vls-assistant-panel-leave-active,
     .vls-popover-fade-enter-active,
     .vls-popover-fade-leave-active {
         transition: none !important;
+    }
+    .scene-link:hover:not(:disabled),
+    .scene-link:active:not(:disabled),
+    .scene-link.scene-entry-pill:hover:not(:disabled),
+    .scene-link.scene-entry-pill:active:not(:disabled),
+    .scene-link.scene-entry-pill:hover:not(:disabled) .scene-entry-arrow {
+        transform: none !important;
     }
     .assistant-turn { animation: none !important; }
     .assistant-thread { scroll-behavior: auto; }

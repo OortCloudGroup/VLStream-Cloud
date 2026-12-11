@@ -2883,5 +2883,11 @@ export const uiEnglish = {
   "常用语言": "Common languages",
   "更多语言": "More languages",
   "搜索语言": "Search languages",
-  "未找到匹配的语言": "No matching language"
+  "未找到匹配的语言": "No matching language",
+  "拖动可全局移动 · 双击恢复默认位置": "Drag to move anywhere · Double-click to reset position",
+  "复位": "Reset",
+  "重置窗口位置": "Reset window position",
+  "已重置窗口位置": "Window position reset",
+  "确认恢复默认布局": "Confirm restore default layout",
+  "确认恢复": "Confirm restore"
 }
