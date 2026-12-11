@@ -1,5 +1,5 @@
 <template>
-  <div class="smart-page" v-loading="loading">
+  <div class="smart-page" v-loading="loading && !detail">
     <header class="smart-heading">
       <div>
         <el-button v-if="detail" link @click="leave">{{ $tp('← 返回任务列表') }}</el-button>
@@ -9,7 +9,7 @@
           : '自动生成分类、目标框或像素掩膜，确认后加入数据集。') }}</p>
       </div>
       <div class="actions">
-        <el-button @click="refresh">{{ $tp('刷新') }}</el-button>
+        <el-button :loading="loading" @click="refresh">{{ $tp('刷新') }}</el-button>
         <el-button v-if="!detail" type="primary" @click="openCreate">{{ $tp('创建任务') }}</el-button>
         <el-button v-else @click="openDataset">{{ $tp('查看数据集') }}</el-button>
       </div>
@@ -20,7 +20,7 @@
         <div><h3>{{ $tp('指定模型') }}</h3><p>{{ $tp('选择已有模型 → 批量预标注 → 修正并确认结果') }}</p></div>
       </div>
       <el-alert :title="$tp('预标注结果独立保存；确认后才计入已标注图片。不会覆盖已有人工标注。')" type="info" :closable="false" />
-      <el-table :data="tasks" :empty-text="$tp(taskListEmptyHint)">
+      <el-table :data="tasks" row-key="id" :empty-text="$tp(taskListEmptyHint)">
         <el-table-column prop="taskName" :label="$tp('任务名称')" min-width="160" /><el-table-column v-if="!llmOnly" :label="$tp('模式')" width="110"><template #default="{ row }">{{ modeName(row.mode) }}</template></el-table-column>
         <el-table-column :label="$tp('标注类型')" width="110"><template #default="{ row }">{{ $tp(typeNames[row.annotationType]) }}</template></el-table-column>
         <el-table-column prop="modelName" :label="$tp('模型来源')" min-width="170" /><el-table-column :label="$tp('轮次')" width="75"><template #default="{ row }">{{ row.roundNumber }}</template></el-table-column>
@@ -109,7 +109,7 @@
         </div>
         <el-empty v-if="!predictionsLoading && !predictions.length" :description="$tp('当前筛选下没有结果')" /><el-pagination v-model:current-page="query.page" :page-size="20" :total="predictionTotal" layout="total, prev, pager, next" @current-change="loadPredictions" />
       </template>
-      <details class="round-history"><summary>{{ $tp('轮次与模型记录') }}</summary><el-table :data="detail.rounds"><el-table-column prop="roundNumber" :label="$tp('轮次')" width="70" /><el-table-column prop="versionId" :label="$tp('输入数据集版本 ID')" width="200" /><el-table-column prop="predictedCount" :label="$tp('预测图片')" width="100" /><el-table-column v-if="llmTask" prop="llmFailedCount" :label="$tp('失败图片')" width="100" /><el-table-column v-else prop="modelSha256" :label="$tp('模型校验值')" min-width="220" /><el-table-column :label="$tp('状态')" min-width="110"><template #default="{ row }">{{ stateName(row.roundState, detail.task.mode) }}</template></el-table-column></el-table></details>
+      <details class="round-history"><summary>{{ $tp('轮次与模型记录') }}</summary><el-table :data="detail.rounds" row-key="id"><el-table-column prop="roundNumber" :label="$tp('轮次')" width="70" /><el-table-column prop="versionId" :label="$tp('输入数据集版本 ID')" width="200" /><el-table-column prop="predictedCount" :label="$tp('预测图片')" width="100" /><el-table-column v-if="llmTask" prop="llmFailedCount" :label="$tp('失败图片')" width="100" /><el-table-column v-else prop="modelSha256" :label="$tp('模型校验值')" min-width="220" /><el-table-column :label="$tp('状态')" min-width="110"><template #default="{ row }">{{ stateName(row.roundState, detail.task.mode) }}</template></el-table-column></el-table></details>
     </template>
 
     <el-dialog v-model="creating" :title="$tp(llmOnly ? '创建大模型标注任务' : '创建智能标注任务')" width="min(660px, calc(100vw - 32px))" :close-on-click-modal="false">
@@ -415,34 +415,53 @@ const resetPredictionQuery = result => {
     ? 'FAILED' : allAccepted ? 'ACCEPTED' : 'PENDING'
   query.hardOnly = !allAccepted && result.task.mode === 'active' && result.pendingHard > 0
 }
-const refresh = async () => {
-  if (loading.value) return
-  loading.value = true
-  try {
-    if (detail.value) {
-      const { id } = detail.value.task
-      const result = await getSmartTask(id)
-      if (disposed || detail.value?.task.id !== id) return
-      if (result.task.taskState !== detail.value.task.taskState) {
-        if (detail.value.task.taskState === 'PILOT_REVIEW') {
-          closeReview()
-          rerunningPilot.value = false
+const refresh = (() => {
+  let sequence = 0
+  let activeRequests = 0
+  const sameSnapshot = (previous, next) => {
+    try { return JSON.stringify(previous) === JSON.stringify(next) } catch { return false }
+  }
+  return async options => {
+    const silent = options?.silent === true
+    if (silent ? activeRequests > 0 : loading.value) return
+    const current = ++sequence
+    activeRequests++
+    if (!silent) loading.value = true
+    try {
+      if (detail.value) {
+        const { id } = detail.value.task
+        const result = await (silent ? getSmartTask(id, undefined, { silentError: true }) : getSmartTask(id))
+        if (disposed || current !== sequence || detail.value?.task.id !== id) return
+        const stateChanged = result.task.taskState !== detail.value.task.taskState
+        if (stateChanged) {
+          if (detail.value.task.taskState === 'PILOT_REVIEW') {
+            closeReview()
+            rerunningPilot.value = false
+          }
+          if (showPredictions(result)) resetPredictionQuery(result)
         }
-        if (showPredictions(result)) resetPredictionQuery(result)
+        const visiblePredictions = showPredictions(result)
+        if (!silent || stateChanged || visiblePredictions || !sameSnapshot(detail.value, result)) {
+          detail.value = result
+        }
+        if (visiblePredictions) await loadPredictions()
       }
-      detail.value = result
-      if (showPredictions(result)) await loadPredictions()
+      else {
+        const result = await listSmartTasks({ page: taskPage.value, datasetId: route.query.dataset, mode: props.llmOnly ? 'llm' : 'compute' })
+        if (disposed || current !== sequence || detail.value) return
+        tasks.value = result.records.filter(task => props.llmOnly ? task.mode === 'llm' : ['active', 'model'].includes(task.mode))
+        // Keep pagination usable if an older server returns mixed pages and an unfiltered total.
+        if (tasks.value.length < result.records.length) unfilteredTaskPage.value = true
+        taskTotal.value = result.total
+      }
+    } catch (error) {
+      if (!silent && current === sequence) handleError(error)
+    } finally {
+      activeRequests--
+      if (!silent && current === sequence) loading.value = false
     }
-    else {
-      const result = await listSmartTasks({ page: taskPage.value, datasetId: route.query.dataset, mode: props.llmOnly ? 'llm' : 'compute' })
-      if (disposed) return
-      tasks.value = result.records.filter(task => props.llmOnly ? task.mode === 'llm' : ['active', 'model'].includes(task.mode))
-      // Keep pagination usable if an older server returns mixed pages and an unfiltered total.
-      if (tasks.value.length < result.records.length) unfilteredTaskPage.value = true
-      taskTotal.value = result.total
-    }
-  } catch (error) { handleError(error) } finally { loading.value = false }
-}
+  }
+})()
 const enter = id => run(async () => {
   const result = await getSmartTask(id)
   if (disposed) return
@@ -749,12 +768,21 @@ const cancel = () => run(async () => {
   await refresh()
 })
 let timer
+const pollActiveTask = () => {
+  if (!document.hidden && active.value && !busy.value && !reviewItem.value) void refresh({ silent: true })
+}
 onMounted(() => {
-  timer = setInterval(() => { if (active.value && !busy.value && !reviewItem.value) refresh() }, 5000)
+  timer = setInterval(pollActiveTask, 5000)
+  document.addEventListener('visibilitychange', pollActiveTask)
   if (route.query.task) void enter(String(route.query.task))
   else void refresh()
 })
-onBeforeUnmount(() => { disposed = true; computeSequence++; llmProviderSequence++; llmModelSequence++; clearInterval(timer); clearPredictions(); closeReview() })
+onBeforeUnmount(() => {
+  disposed = true; computeSequence++; llmProviderSequence++; llmModelSequence++
+  clearInterval(timer)
+  document.removeEventListener('visibilitychange', pollActiveTask)
+  clearPredictions(); closeReview()
+})
 </script>
 
 <style scoped>

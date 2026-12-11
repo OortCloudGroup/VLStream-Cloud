@@ -465,3 +465,164 @@ test('LLM annotation navigation shares the annotation grant without granting pro
   assert.equal(canAccessPage('/llm-provider-management', grant), false)
   assert.deepEqual(filterMenuRoutes([{ path: '/training', children: [{ path }] }], grant)[0].children, [{ path }])
 })
+
+function deferred() {
+  let resolve, reject
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
+test('silent detail polling avoids loading mask, passes silentError, deduplicates identical snapshots, and suppresses poll error toasts', async () => {
+  const initialSnapshot = {
+    task: { id: '42', taskState: 'RUNNING', mode: 'llm' },
+    round: { id: '981', progressCurrent: 1, progressTotal: 10 },
+    counts: { ACCEPTED: 0, PENDING: 0, SKIPPED: 0 }
+  }
+  const identicalSnapshot = structuredClone(initialSnapshot)
+  const progressedSnapshot = {
+    ...structuredClone(initialSnapshot),
+    round: { id: '981', progressCurrent: 2, progressTotal: 10 }
+  }
+
+  const loadingSeenDuringRequest = []
+  const getSmartTaskCalls = []
+  let nextResponse
+  const ui = harness({
+    closeReview: () => {},
+    rerunningPilot: { value: false },
+    loadPredictions: async () => {},
+    getSmartTask: async (...args) => {
+      getSmartTaskCalls.push(args)
+      loadingSeenDuringRequest.push(ui.state.loading.value)
+      return nextResponse()
+    }
+  })
+  ui.state.detail.value = initialSnapshot
+
+  // Identical snapshot preserves reference without toggling loading
+  nextResponse = () => identicalSnapshot
+  await ui.refresh({ silent: true })
+  assert.deepEqual(loadingSeenDuringRequest, [false])
+  assert.equal(ui.state.loading.value, false)
+  assert.equal(getSmartTaskCalls.length, 1)
+  assert.deepEqual(
+    [getSmartTaskCalls[0][0], getSmartTaskCalls[0][1], { ...getSmartTaskCalls[0][2] }],
+    ['42', undefined, { silentError: true }]
+  )
+  assert.equal(ui.state.detail.value, initialSnapshot)
+
+  // Progressed snapshot updates detail.value without toggling loading
+  nextResponse = () => progressedSnapshot
+  await ui.refresh({ silent: true })
+  assert.deepEqual(loadingSeenDuringRequest, [false, false])
+  assert.equal(ui.state.loading.value, false)
+  assert.equal(ui.state.detail.value, progressedSnapshot)
+
+  // Silent poll rejection does not call handleError or stick loading
+  nextResponse = () => Promise.reject(new Error('network blip'))
+  await ui.refresh({ silent: true })
+  assert.equal(ui.state.loading.value, false)
+  assert.deepEqual(ui.requests.errors, [])
+})
+
+test('non-silent refresh toggles loading, omits silentError, and reports errors for no-arg, click event, and page number calls', async () => {
+  for (const arg of [undefined, { type: 'click' }, 2]) {
+    const req = deferred()
+    const getSmartTaskCalls = []
+    const loadingDuringPending = []
+    const ui = harness({
+      closeReview: () => {},
+      rerunningPilot: { value: false },
+      loadPredictions: async () => {},
+      getSmartTask: (...args) => {
+        getSmartTaskCalls.push(args)
+        loadingDuringPending.push(ui.state.loading.value)
+        return req.promise
+      }
+    })
+    ui.state.detail.value = {
+      task: { id: '42', taskState: 'RUNNING', mode: 'active' },
+      round: { id: '981', progressCurrent: 1, progressTotal: 5 },
+      counts: {}
+    }
+
+    const pending = ui.refresh(arg)
+    assert.equal(ui.state.loading.value, true)
+    assert.deepEqual(getSmartTaskCalls[0], ['42'])
+    assert.deepEqual(loadingDuringPending, [true])
+
+    const updated = {
+      task: { id: '42', taskState: 'RUNNING', mode: 'active' },
+      round: { id: '981', progressCurrent: 3, progressTotal: 5 },
+      counts: {}
+    }
+    req.resolve(updated)
+    await pending
+    assert.equal(ui.state.loading.value, false)
+    assert.equal(ui.state.detail.value, updated)
+    assert.deepEqual(ui.requests.errors, [])
+  }
+
+  // Non-silent rejection calls handleError and resets loading
+  const uiErr = harness({
+    closeReview: () => {},
+    rerunningPilot: { value: false },
+    loadPredictions: async () => {},
+    getSmartTask: async () => { throw new Error('boom') }
+  })
+  uiErr.state.detail.value = { task: { id: '42', taskState: 'RUNNING' }, round: {}, counts: {} }
+  await uiErr.refresh()
+  assert.equal(uiErr.state.loading.value, false)
+  assert.equal(uiErr.requests.errors.length, 1)
+  assert.equal(uiErr.requests.errors[0].message, 'boom')
+})
+
+test('silent polling deduplicates concurrent polls and prevents stale silent responses from overwriting manual refresh', async () => {
+  const firstSilent = deferred()
+  const secondManual = deferred()
+  const calls = []
+  let callIndex = 0
+  const ui = harness({
+    closeReview: () => {},
+    rerunningPilot: { value: false },
+    loadPredictions: async () => {},
+    getSmartTask: (...args) => {
+      calls.push(args)
+      return callIndex++ === 0 ? firstSilent.promise : secondManual.promise
+    }
+  })
+  const initial = { task: { id: '42', taskState: 'RUNNING' }, round: { progressCurrent: 1, progressTotal: 10 }, counts: {} }
+  ui.state.detail.value = initial
+
+  // Two concurrent silent polls issue only 1 request
+  const poll1 = ui.refresh({ silent: true })
+  const poll2 = ui.refresh({ silent: true })
+  assert.equal(calls.length, 1)
+
+  // Manual refresh while silent poll is in flight is not skipped
+  const manual = ui.refresh()
+  assert.equal(calls.length, 2)
+  assert.equal(ui.state.loading.value, true)
+
+  const newerSnapshot = { task: { id: '42', taskState: 'RUNNING' }, round: { progressCurrent: 9, progressTotal: 10 }, counts: {} }
+  secondManual.resolve(newerSnapshot)
+  await manual
+  assert.equal(ui.state.loading.value, false)
+  assert.equal(ui.state.detail.value, newerSnapshot)
+
+  // Late resolution of first silent poll must not overwrite manual refresh snapshot
+  const staleSnapshot = { task: { id: '42', taskState: 'RUNNING' }, round: { progressCurrent: 2, progressTotal: 10 }, counts: {} }
+  firstSilent.resolve(staleSnapshot)
+  await Promise.all([poll1, poll2])
+  assert.equal(ui.state.detail.value, newerSnapshot)
+})
+
+test('SmartAnnotation template and polling timer wire silent background polling and row keys properly', () => {
+  assert.match(component, /<div class="smart-page" v-loading="loading && !detail">/)
+  assert.match(component, /<el-button :loading="loading" @click="refresh">\{\{ \$tp\('刷新'\) \}\}<\/el-button>/)
+  assert.match(component, /<el-table :data="tasks" row-key="id" :empty-text="\$tp\(taskListEmptyHint\)">/)
+  assert.match(component, /<el-table :data="detail\.rounds" row-key="id">/)
+  assert.match(component, /const pollActiveTask = \(\) => \{[\s\S]*?!document\.hidden[\s\S]*?refresh\(\{ silent: true \}\)/)
+  assert.match(component, /document\.addEventListener\('visibilitychange', pollActiveTask\)/)
+  assert.match(component, /document\.removeEventListener\('visibilitychange', pollActiveTask\)/)
+})

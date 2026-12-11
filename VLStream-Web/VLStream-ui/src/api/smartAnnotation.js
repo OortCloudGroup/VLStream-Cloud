@@ -1,7 +1,7 @@
 import request from '@/utils/request'
 
-const call = async (path = '', method = 'get', data, params, signal) => {
-  const response = await request({ url: `/vlsData/smart-annotation${path}`, method, data, params, signal })
+const call = async (path = '', method = 'get', data, params, signal, options) => {
+  const response = await request({ url: `/vlsData/smart-annotation${path}`, method, data, params, signal, ...options })
   if (response.code !== 200 || response.success === false) throw new Error(response.msg || '智能标注操作失败')
   return response.data
 }
@@ -12,7 +12,7 @@ export const smartOptions = (datasetId, forActiveLearning = false) =>
 export const listSmartLlmProviders = () => call('/llm/providers')
 export const listSmartLlmModels = providerId => call(`/llm/providers/${encodeURIComponent(providerId)}/models`)
 export const createSmartTask = data => call('', 'post', data)
-export const getSmartTask = (id, signal) => call(`/${id}`, 'get', undefined, undefined, signal)
+export const getSmartTask = (id, signal, options) => call(`/${id}`, 'get', undefined, undefined, signal, options)
 export const smartPredictions = (id, params, signal) => call(`/${id}/predictions`, 'get', undefined, params, signal)
 export const getSmartPrediction = (id, candidateId, signal) => call(`/${id}/predictions/${candidateId}`, 'get', undefined, undefined, signal)
 export async function fetchSmartPredictionImage(id, candidateId, signal) {
