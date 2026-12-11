@@ -90,7 +90,7 @@ export function permissionForPage(path) {
 }
 
 export function isSingleTenantPage(path) {
-  return singleTenantPages.has(path)
+  return path === '/system' || path.startsWith('/system/') || singleTenantPages.has(path)
 }
 
 export function canAccessPage(path, permissions, tenantMode) {

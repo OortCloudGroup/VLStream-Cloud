@@ -655,7 +655,7 @@ const menuRoutesMap = {
 const getMenuRoutes = (menuKey) => {
   const routes = menuRoutesMap[menuKey] || []
   if (menuKey !== 'decision-ai') {
-    return filterMenuRoutes(routes, menuPermissions.value)
+    return filterMenuRoutes(routes, menuPermissions.value, tenantMode.value)
   }
 
   // not menu, user menu.
@@ -664,7 +664,7 @@ const getMenuRoutes = (menuKey) => {
   }
 
   if (tenantMode.value !== 'multi') {
-    return filterMenuRoutes(routes, menuPermissions.value)
+    return filterMenuRoutes(routes, menuPermissions.value, tenantMode.value)
   }
 
   return filterMenuRoutes([

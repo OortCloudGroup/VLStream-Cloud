@@ -167,3 +167,11 @@ test('CameraRTC raw paths keep the legacy target for valid device URLs and rejec
     assert.throws(() => cameraRtcIdFromUrl(`https://camera.example.com${path}`), path)
   }
 })
+
+test('system management routes stay single tenant even with a legacy wildcard', () => {
+  for (const path of ['/system/users', '/system/roles', '/system/menus', '/system/platform-logo', '/system/device-firmwares', '/system/data-scopes']) {
+    assert.equal(canAccessPage(path, ['*:*:*'], 'multi'), false)
+    assert.equal(canAccessPage(path, ['*:*:*'], 'single'), true)
+  }
+  assert.equal(canAccessPage('/vlstream/device', ['*:*:*'], 'multi'), true)
+})
