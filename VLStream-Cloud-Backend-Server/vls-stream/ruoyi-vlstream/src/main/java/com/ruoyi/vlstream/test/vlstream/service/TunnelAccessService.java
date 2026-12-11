@@ -5,7 +5,6 @@
 
 package com.ruoyi.vlstream.test.vlstream.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.helper.LoginHelper;
@@ -58,15 +57,17 @@ public class TunnelAccessService {
 
     @Transactional(rollbackFor = Exception.class)
     public TunnelDtos.AccessSessionView createSession(String rawDeviceId) {
+        return createSession(rawDeviceId, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public TunnelDtos.AccessSessionView createSession(String rawDeviceId, DeviceInfo ownedDevice) {
         if (!properties.isEnabled()) {
             throw new ServiceException("IPC远程管理功能未启用");
         }
         requireGatewayBaseUrl();
         String deviceId = StringUtils.trimToEmpty(rawDeviceId);
-        TunnelEndpoint endpoint = endpointMapper.selectOne(new LambdaQueryWrapper<TunnelEndpoint>()
-            .eq(TunnelEndpoint::getDeviceId, deviceId)
-            .eq(TunnelEndpoint::getIsDeleted, 0)
-            .last("limit 1"));
+        TunnelEndpoint endpoint = endpointMapper.selectOne(TunnelDeviceAuthorization.endpointQuery(deviceId, ownedDevice, true));
         if (endpoint == null) {
             throw new ServiceException("该设备尚未配置远程管理");
         }

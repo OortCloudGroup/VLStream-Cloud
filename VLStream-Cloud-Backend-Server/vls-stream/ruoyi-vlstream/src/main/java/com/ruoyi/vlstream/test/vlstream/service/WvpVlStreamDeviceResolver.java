@@ -69,6 +69,10 @@ public class WvpVlStreamDeviceResolver {
 		return resolve(deviceId, null, true);
 	}
 
+	public DeviceInfo resolveOwnedDevice(String deviceId) {
+		return resolve(deviceId, null, true);
+	}
+
 	private DeviceInfo resolve(String deviceId, String offlineMessage, boolean requireOwner) {
 		if (StringUtils.isBlank(deviceId)) {
 			throw new ServiceException("设备编号不能为空");

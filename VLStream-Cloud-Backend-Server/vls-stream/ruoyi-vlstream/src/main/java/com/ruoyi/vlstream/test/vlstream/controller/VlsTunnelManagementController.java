@@ -5,7 +5,7 @@
 
 package com.ruoyi.vlstream.test.vlstream.controller;
 
-import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.ruoyi.vlstream.test.vlstream.service.TunnelDeviceAuthorization;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.vlstream.test.vlstream.pojo.dto.TunnelDtos;
@@ -27,44 +27,44 @@ import org.springframework.web.bind.annotation.RestController;
 public class VlsTunnelManagementController {
     private final TunnelManagementService managementService;
     private final TunnelAccessService accessService;
+    private final TunnelDeviceAuthorization authorization;
 
     public VlsTunnelManagementController(TunnelManagementService managementService,
-                                         TunnelAccessService accessService) {
+                                         TunnelAccessService accessService,
+                                         TunnelDeviceAuthorization authorization) {
         this.managementService = managementService;
         this.accessService = accessService;
+        this.authorization = authorization;
     }
 
-    @SaCheckPermission("vls:tunnel:manage")
     @Log(title = "签发IPC远程管理激活码", businessType = BusinessType.INSERT,
         isSaveResponseData = false)
     @PostMapping("/devices/{deviceId}/enrollments")
     @Operation(summary = "为当前租户设备签发一次性Agent激活码")
     public R<TunnelDtos.EnrollmentView> issueEnrollment(@PathVariable String deviceId) {
-        return R.data(managementService.issueEnrollment(deviceId));
+        return R.data(managementService.issueEnrollment(deviceId, authorization.require(deviceId, "vls:tunnel:manage")));
     }
 
-    @SaCheckPermission("vls:tunnel:access")
     @GetMapping("/devices/{deviceId}")
     @Operation(summary = "查询设备远程管理状态")
     public R<TunnelDtos.EndpointView> status(@PathVariable String deviceId) {
-        return R.data(managementService.getEndpoint(deviceId));
+        return R.data(managementService.getEndpoint(deviceId, authorization.require(deviceId, "vls:tunnel:access")));
     }
 
-    @SaCheckPermission("vls:tunnel:manage")
     @Log(title = "变更IPC远程管理状态", businessType = BusinessType.UPDATE)
     @PostMapping("/devices/{deviceId}/desired-state")
     @Operation(summary = "启用、停用或吊销设备远程管理")
     public R<TunnelDtos.EndpointView> changeState(@PathVariable String deviceId,
                                                    @RequestParam String state) {
-        return R.data(managementService.changeDesiredState(deviceId, state));
+        return R.data(managementService.changeDesiredState(deviceId, state,
+            authorization.require(deviceId, "vls:tunnel:manage")));
     }
 
-    @SaCheckPermission("vls:tunnel:access")
     @Log(title = "打开IPC远程管理后台", businessType = BusinessType.OTHER,
         isSaveResponseData = false)
     @PostMapping("/devices/{deviceId}/access-sessions")
     @Operation(summary = "创建短期远程管理访问会话")
     public R<TunnelDtos.AccessSessionView> createAccessSession(@PathVariable String deviceId) {
-        return R.data(accessService.createSession(deviceId));
+        return R.data(accessService.createSession(deviceId, authorization.require(deviceId, "vls:tunnel:access")));
     }
 }

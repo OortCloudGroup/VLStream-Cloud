@@ -5,7 +5,6 @@
 
 package com.ruoyi.vlstream.test.vlstream.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.ruoyi.common.core.domain.model.LoginUser;
@@ -52,22 +51,24 @@ public class TunnelManagementService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public synchronized TunnelDtos.EnrollmentView issueEnrollment(String rawDeviceId) {
+    public TunnelDtos.EnrollmentView issueEnrollment(String rawDeviceId) {
+        return issueEnrollment(rawDeviceId, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public synchronized TunnelDtos.EnrollmentView issueEnrollment(String rawDeviceId, DeviceInfo ownedDevice) {
         requireEnabled();
         String deviceId = StringUtils.trimToEmpty(rawDeviceId);
         if (deviceId.isEmpty() || deviceId.length() > 100) {
             throw new ServiceException("设备业务ID不能为空且长度不能超过100");
         }
         String tenantId = currentTenantId();
-        DeviceInfo device = deviceResolver.resolve(deviceId);
+        DeviceInfo device = ownedDevice == null ? deviceResolver.resolve(deviceId) : ownedDevice;
         if (!StringUtils.equals(tenantId, device.getTenantId())) {
             throw new ServiceException("设备不属于当前租户，禁止签发远程管理激活码");
         }
         Date now = new Date();
-        TunnelEndpoint endpoint = endpointMapper.selectOne(new LambdaQueryWrapper<TunnelEndpoint>()
-            .eq(TunnelEndpoint::getDeviceId, deviceId)
-            .eq(TunnelEndpoint::getIsDeleted, 0)
-            .last("limit 1"));
+        TunnelEndpoint endpoint = endpointMapper.selectOne(TunnelDeviceAuthorization.endpointQuery(deviceId, ownedDevice, false));
         if (endpoint == null) {
             endpoint = new TunnelEndpoint();
             endpoint.setId(IdWorker.getId());
@@ -144,14 +145,15 @@ public class TunnelManagementService {
     }
 
     public TunnelDtos.EndpointView getEndpoint(String rawDeviceId) {
+        return getEndpoint(rawDeviceId, null);
+    }
+
+    public TunnelDtos.EndpointView getEndpoint(String rawDeviceId, DeviceInfo ownedDevice) {
         String deviceId = StringUtils.trimToEmpty(rawDeviceId);
         if (StringUtils.isBlank(deviceId)) {
             throw new ServiceException("设备业务ID不能为空");
         }
-        TunnelEndpoint endpoint = endpointMapper.selectOne(new LambdaQueryWrapper<TunnelEndpoint>()
-            .eq(TunnelEndpoint::getDeviceId, deviceId)
-            .eq(TunnelEndpoint::getIsDeleted, 0)
-            .last("limit 1"));
+        TunnelEndpoint endpoint = endpointMapper.selectOne(TunnelDeviceAuthorization.endpointQuery(deviceId, ownedDevice, true));
         if (endpoint == null) {
             TunnelDtos.EndpointView view = new TunnelDtos.EndpointView();
             view.setFeatureEnabled(properties.isEnabled());
@@ -164,7 +166,12 @@ public class TunnelManagementService {
 
     @Transactional(rollbackFor = Exception.class)
     public TunnelDtos.EndpointView changeDesiredState(String rawDeviceId, String rawState) {
-        TunnelEndpoint endpoint = requireEndpoint(StringUtils.trimToEmpty(rawDeviceId));
+        return changeDesiredState(rawDeviceId, rawState, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public TunnelDtos.EndpointView changeDesiredState(String rawDeviceId, String rawState, DeviceInfo ownedDevice) {
+        TunnelEndpoint endpoint = requireEndpoint(StringUtils.trimToEmpty(rawDeviceId), ownedDevice);
         String state = StringUtils.upperCase(StringUtils.trimToEmpty(rawState), Locale.ROOT);
         if (!"ENABLED".equals(state) && !"DISABLED".equals(state) && !"REVOKED".equals(state)) {
             throw new ServiceException("期望状态只能是 ENABLED、DISABLED 或 REVOKED");
@@ -220,14 +227,11 @@ public class TunnelManagementService {
         return view;
     }
 
-    private TunnelEndpoint requireEndpoint(String deviceId) {
+    private TunnelEndpoint requireEndpoint(String deviceId, DeviceInfo ownedDevice) {
         if (StringUtils.isBlank(deviceId)) {
             throw new ServiceException("设备业务ID不能为空");
         }
-        TunnelEndpoint endpoint = endpointMapper.selectOne(new LambdaQueryWrapper<TunnelEndpoint>()
-            .eq(TunnelEndpoint::getDeviceId, deviceId)
-            .eq(TunnelEndpoint::getIsDeleted, 0)
-            .last("limit 1"));
+        TunnelEndpoint endpoint = endpointMapper.selectOne(TunnelDeviceAuthorization.endpointQuery(deviceId, ownedDevice, true));
         if (endpoint == null) {
             throw new ServiceException("该设备尚未配置远程管理");
         }
