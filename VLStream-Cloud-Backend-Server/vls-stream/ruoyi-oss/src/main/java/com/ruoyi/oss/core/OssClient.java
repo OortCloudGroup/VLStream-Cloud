@@ -50,13 +50,16 @@ public class OssClient {
 
     private final OssProperties properties;
 
+    private final String endpointAlias;
+
     private final AmazonS3 client;
 
     public OssClient(String configKey, OssProperties ossProperties) {
         this.configKey = configKey;
         this.properties = ossProperties;
+        this.endpointAlias = System.getenv("VLSTREAM_OSS_ENDPOINT_ALIAS");
         try {
-            this.client = buildClient(properties.getEndpoint());
+            this.client = buildClient(resolveEndpointAlias(properties.getEndpoint(), endpointAlias));
 
             createBucket();
         } catch (Exception e) {
@@ -107,6 +110,9 @@ public class OssClient {
 
     public void delete(String path) {
         path = path.replace(getUrl() + "/", "");
+        if (StringUtils.isNotBlank(endpointAlias)) {
+            path = path.replace(buildUrl(properties.getEndpoint(), properties.getDomain()) + "/", "");
+        }
         try {
             client.deleteObject(properties.getBucketName(), path);
         } catch (Exception e) {
@@ -186,8 +192,11 @@ public class OssClient {
     }
 
     public String getUrl() {
-        String domain = properties.getDomain();
-        String endpoint = properties.getEndpoint();
+        return buildUrl(resolveEndpointAlias(properties.getEndpoint(), endpointAlias),
+            resolveEndpointAlias(properties.getDomain(), endpointAlias));
+    }
+
+    private String buildUrl(String endpoint, String domain) {
         String header = OssConstant.IS_HTTPS.equals(properties.getIsHttps()) ? "https://" : "http://";
         // service
         if (StringUtils.containsAny(endpoint, OssConstant.CLOUD_SERVICE)) {
@@ -324,11 +333,25 @@ public class OssClient {
     }
 
     private AmazonS3 signingClient(String publicEndpoint) {
-        if (StringUtils.isBlank(publicEndpoint)
-            || StringUtils.equals(publicEndpoint, properties.getEndpoint())) {
+        if (StringUtils.isBlank(publicEndpoint) || StringUtils.equals(publicEndpoint, properties.getEndpoint())) {
             return client;
         }
-        return buildClient(publicEndpoint);
+        return buildClient(resolveEndpointAlias(publicEndpoint, endpointAlias));
+    }
+
+    // Keep the configured storage identity when the same store is moved to a local address.
+    static String resolveEndpointAlias(String endpoint, String alias) {
+        if (StringUtils.isBlank(endpoint) || StringUtils.isBlank(alias)) {
+            return endpoint;
+        }
+        String[] endpoints = alias.split("=", -1);
+        if (endpoints.length != 2 || StringUtils.isBlank(endpoints[0]) || StringUtils.isBlank(endpoints[1])) {
+            return endpoint;
+        }
+        int schemeEnd = endpoint.indexOf("://");
+        int authorityStart = schemeEnd < 0 ? 0 : schemeEnd + 3;
+        return endpoint.substring(authorityStart).equalsIgnoreCase(endpoints[0].trim())
+            ? endpoint.substring(0, authorityStart) + endpoints[1].trim() : endpoint;
     }
 
     private void shutdownSigningClient(AmazonS3 signingClient) {
