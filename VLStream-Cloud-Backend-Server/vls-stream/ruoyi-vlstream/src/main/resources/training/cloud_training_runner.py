@@ -3,6 +3,7 @@ import fcntl
 from contextlib import contextmanager
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -185,6 +186,26 @@ def supervise(config_path, config):
                     queue.archiving(ticket)
 
 
+def validation_metrics(output, kind):
+    """Only finite validation scores from this training run, never log estimates."""
+    try:
+        report = read_json(output / 'vls-metrics.json')
+        if report.get('annotationType') != kind:
+            return {}
+        raw = report.get('metrics', {})
+        suffix = '(M)' if kind == 'instance_segmentation' else '(B)'
+        keys = {'precision': 'metrics/precision' + suffix, 'recall': 'metrics/recall' + suffix,
+                'map50': 'metrics/mAP50' + suffix, 'map': 'metrics/mAP50-95' + suffix}
+        if kind == 'image_classification':
+            keys = {'accuracy': 'metrics/accuracy_top1'}
+        elif kind == 'semantic_segmentation':
+            keys = {'miou': 'best_mIoU'}
+        return {name: raw[key] for name, key in keys.items()
+                if type(raw.get(key)) in (int, float) and math.isfinite(raw[key]) and 0 <= raw[key] <= 1}
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError):
+        return {}
+
+
 def train(config_path, config):
     root = config_path.parent
     try:
@@ -258,7 +279,8 @@ def train(config_path, config):
         expected = (output / 'weights/best.pt').resolve()
         if model_path != expected or not model_path.is_file() or not model_path.stat().st_size:
             raise ValueError('本轮 PT 产物不存在或路径不匹配')
-        write_json(root / 'result.json', dict(state='SUCCEEDED', message='训练完成，等待模型回存', sha256=sha256(model_path), size=model_path.stat().st_size))
+        write_json(root / 'result.json', dict(state='SUCCEEDED', message='训练完成，等待模型回存',
+                   sha256=sha256(model_path), size=model_path.stat().st_size, metrics=validation_metrics(output, kind)))
         print('Training complete', flush=True)
     except Exception as error:
         import traceback

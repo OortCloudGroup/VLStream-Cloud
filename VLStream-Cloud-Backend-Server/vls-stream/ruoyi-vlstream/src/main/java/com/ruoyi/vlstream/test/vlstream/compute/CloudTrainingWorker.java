@@ -245,6 +245,7 @@ public class CloudTrainingWorker {
                 Map<String, Object> config = json.readValue(job.getOptionsJson(), new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() { });
                 config.remove("executionUserId");
                 config.remove("archiveStorage");
+                config.remove("runAlgorithmId");
                 if (predictionImages != null) config.put("images", predictionImages);
                 config.put("annotationType", job.getAnnotationType()); config.put("datasetId", String.valueOf(job.getDatasetId()));
                 config.put("workDir", node.getWorkDir()); config.put("gpuIndex", company ? json.readTree(job.getOptionsJson()).path("sharedQueue").path("gpuIndex").asInt(-1) : node.getGpuIndex());
@@ -275,7 +276,7 @@ public class CloudTrainingWorker {
                 String classes = archive(job, connection, result, company);
                 boolean autoConfirm = job.isAnnotation() && importAnnotationResults(job, connection, result);
                 JsonNode acknowledgement = company ? sharedQueue.release(connection, node, job, result, ModelArtifactObjectStore.hash(classes)) : null;
-                finish(job, "COMPLETED", "PT 和类别文件已校验并回存平台", job.modelKey(), autoConfirm, deploymentNodeId, acknowledgement);
+                finish(job, "COMPLETED", "PT 和类别文件已校验并回存平台", job.modelKey(), autoConfirm, deploymentNodeId, acknowledgement, result.path("metrics"));
             } else if ("FAILED".equals(state) || "CANCELLED".equals(state)) {
                 JsonNode acknowledgement = company ? sharedQueue.release(connection, node, job, result, null) : null;
                 finish(job, state, limited(result.path("message").asText("训练进程结束")), null, false, deploymentNodeId, acknowledgement);
@@ -432,8 +433,27 @@ public class CloudTrainingWorker {
 
     private void finish(CloudTrainingJob job, String state, String message, String model, boolean autoConfirm,
                         Long releasedNodeId, JsonNode acknowledgement) {
+        finish(job, state, message, model, autoConfirm, releasedNodeId, acknowledgement, null);
+    }
+
+    static String validationMetrics(JsonNode raw) {
+        if (raw == null || !raw.isObject()) return null;
+        com.fasterxml.jackson.databind.node.ObjectNode filtered = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode();
+        for (String name : Arrays.asList("precision", "recall", "map50", "map", "accuracy", "miou")) {
+            JsonNode value = raw.path(name);
+            if (value.isNumber() && value.asDouble() >= 0 && value.asDouble() <= 1)
+                filtered.put(name, value.asDouble());
+        }
+        return filtered.size() == 0 ? null : filtered.toString();
+    }
+
+    private void finish(CloudTrainingJob job, String state, String message, String model, boolean autoConfirm,
+                        Long releasedNodeId, JsonNode acknowledgement, JsonNode metrics) {
         new TransactionTemplate(transactions).execute(tx -> {
             boolean success = "COMPLETED".equals(state);
+            String scores = validationMetrics(metrics);
+            if (success && !job.isAnnotation() && scores != null)
+                jdbc.update("UPDATE vls_cloud_training_job SET validation_metrics=? WHERE tenant_id=? AND id=?", scores, job.getTenantId(), job.getId());
             String trainingState = success ? "completed" : "CANCELLED".equals(state) ? "stop" : "failed";
             jdbc.update("UPDATE vls_cloud_training_job SET job_state=?,message=?,progress=CASE WHEN ?='COMPLETED' THEN 100 ELSE progress END,update_time=NOW() WHERE tenant_id=? AND id=?", state, message, state, job.getTenantId(), job.getId());
             jdbc.update("UPDATE vls_container_instance SET instance_status=?,stop_time=NOW(),error_message=? WHERE tenant_id=? AND id=?", success ? "completed" : "CANCELLED".equals(state) ? "cancelled" : "error", success ? null : message, job.getTenantId(), job.getContainerRecordId());

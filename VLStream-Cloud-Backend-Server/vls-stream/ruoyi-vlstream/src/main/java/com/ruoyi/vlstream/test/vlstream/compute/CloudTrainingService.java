@@ -92,6 +92,7 @@ public class CloudTrainingService {
         try {
             Map<String,Object> configured = json.readValue(options.toJson(), new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>() {});
             configured.put("archiveStorage", archiveStorage);
+            configured.put("runAlgorithmId", String.valueOf(training.getAlgorithmId()));
             if (request.getDatasetArtifactRef() != null) configured.put("datasetArtifactRef", request.getDatasetArtifactRef());
             if (companyShared) configured.put("sharedQueue", sharedQueue.configuration(node, jobId, taskOwner));
             if (node.isConfigurationManaged()) configured.put("configuredResource", nodes.configurationSnapshot(node));
