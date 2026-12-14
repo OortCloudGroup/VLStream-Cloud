@@ -110,11 +110,13 @@ public class DatasetCleanupService {
 
     private String describeRecords(Long id, String tenant, String datasetPath) {
         int samples = count("SELECT COUNT(*) FROM vls_annotation_image WHERE tenant_id=? AND annotation_id=?", tenant, id);
+        int reviews = count("SELECT COUNT(*) FROM vls_synthetic_review WHERE tenant_id=? AND dataset_id=?", tenant, id);
         int versions = count("SELECT COUNT(*) FROM vls_dataset_version WHERE tenant_id=? AND annotation_id=?", tenant, id);
         int packages = count("SELECT COUNT(*) FROM vls_training_dataset_artifact WHERE tenant_id=? AND dataset_id=? AND storage_state='READY'", tenant, id);
         int trainings = count("SELECT COUNT(*) FROM vls_algorithm_training WHERE tenant_id=? AND dataset_id=?", tenant, id);
         String reference = TrainingDatasetArtifactService.isReference(datasetPath) ? "，当前引用 " + datasetPath : "";
         return "含 " + samples + " 个样本、" + versions + " 个版本、" + packages + " 个就绪训练包" + reference
+            + (reviews == 0 ? "" : "、" + reviews + " 条合成样本审核记录")
             + "。将清理此项目独占的数据文件，保留关联训练记录 " + trainings + " 条及模型。";
     }
 
@@ -172,6 +174,7 @@ public class DatasetCleanupService {
             add(plan, client, artifact.getObjectKey());
         }
         Set<String> paths = new LinkedHashSet<>(jdbc.queryForList("SELECT local_path FROM vls_annotation_image WHERE tenant_id=? AND annotation_id=?", String.class, tenant, id));
+        paths.addAll(jdbc.queryForList("SELECT object_key FROM vls_synthetic_review WHERE tenant_id=? AND dataset_id=?", String.class, tenant, id));
         readSnapshotPaths("tenant_id=? AND annotation_id=?", tenant, id, paths::add);
         if (paths.stream().anyMatch(DatasetCleanupService::text)) {
             OssClient client = storage.current();
@@ -240,6 +243,7 @@ public class DatasetCleanupService {
         scan("SELECT local_path FROM vls_annotation_image WHERE " + outside, directPath, tenant, id);
         readSnapshotPaths(outside, tenant, id, collect);
         scan("SELECT object_key FROM vls_dataset_import_job WHERE NOT (tenant_id=? AND dataset_id=?)", directPath, tenant, id);
+        scan("SELECT object_key FROM vls_synthetic_review WHERE NOT (tenant_id=? AND dataset_id=?)", directPath, tenant, id);
         scan("SELECT object_key FROM vls_training_dataset_artifact WHERE storage_bucket=? AND (tenant_id IS NULL OR dataset_id IS NULL OR NOT (tenant_id=? AND dataset_id=?))", directPath, bucket, tenant, id);
         return references;
     }
@@ -265,7 +269,7 @@ public class DatasetCleanupService {
     private void finish(Long id, String tenant) {
         jdbc.update("DELETE p FROM vls_dataset_upload_part p JOIN vls_dataset_import_job j ON p.job_id=j.id WHERE j.tenant_id=? AND j.dataset_id=?", tenant, id);
         for (String table : Arrays.asList("vls_annotation_instance", "vls_annotation_label", "vls_annotation_image", "vls_dataset_version")) jdbc.update("DELETE FROM " + table + " WHERE tenant_id=? AND annotation_id=?", tenant, id);
-        for (String table : Arrays.asList("vls_dataset_frame_origin", "vls_dataset_import_job")) jdbc.update("DELETE FROM " + table + " WHERE tenant_id=? AND dataset_id=?", tenant, id);
+        for (String table : Arrays.asList("vls_dataset_frame_origin", "vls_dataset_import_job", "vls_synthetic_review")) jdbc.update("DELETE FROM " + table + " WHERE tenant_id=? AND dataset_id=?", tenant, id);
         for (String table : Arrays.asList("vls_training_dataset_artifact", "vls_training_dataset_remote_usage")) jdbc.update("DELETE FROM " + table + " WHERE tenant_id=? AND dataset_id=?", tenant, id);
         jdbc.update("UPDATE vls_algorithm_annotation SET is_deleted=1,dataset_path=NULL,total_count=0,annotated_count=0,progress=0 WHERE tenant_id=? AND id=?", tenant, id);
         jdbc.update("UPDATE vls_dataset_cleanup SET cleanup_state='COMPLETED',error_message=NULL,update_time=NOW() WHERE tenant_id=? AND annotation_id=?", tenant, id);

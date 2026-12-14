@@ -46,6 +46,8 @@ class DatasetCleanupTest {
         jdbc.execute("CREATE TABLE vls_dataset_import_job(id BIGINT PRIMARY KEY,tenant_id VARCHAR(64),dataset_id BIGINT,import_type VARCHAR(32),job_state VARCHAR(20),storage_config VARCHAR(64),storage_bucket VARCHAR(64),object_key TEXT,multipart_id TEXT)");
         jdbc.execute("CREATE TABLE vls_dataset_upload_part(job_id BIGINT)");
         jdbc.execute("CREATE TABLE vls_dataset_frame_origin(tenant_id VARCHAR(64),dataset_id BIGINT)");
+        jdbc.execute("DROP TABLE IF EXISTS vls_synthetic_review");
+        jdbc.execute("CREATE TABLE vls_synthetic_review(tenant_id VARCHAR(64),dataset_id BIGINT,object_key TEXT)");
         jdbc.execute("CREATE TABLE vls_training_dataset_artifact(tenant_id VARCHAR(64),dataset_id BIGINT,storage_config VARCHAR(64),storage_bucket VARCHAR(64),object_key TEXT,storage_state VARCHAR(20))");
         jdbc.execute("CREATE TABLE vls_training_dataset_remote_usage(tenant_id VARCHAR(64),dataset_id BIGINT,remote_identity VARCHAR(1000))");
         Path root=Paths.get(System.getProperty("user.dir")).toAbsolutePath();
@@ -55,6 +57,7 @@ class DatasetCleanupTest {
     }
 
     @BeforeEach void setup() {
+        jdbc.update("DELETE FROM vls_synthetic_review");
         jdbc.update("DELETE FROM vls_dataset_conversion_guard");
         jdbc.update("DELETE FROM sys_oss");
         jdbc.update("DELETE FROM vls_smart_annotation_task");
@@ -70,6 +73,18 @@ class DatasetCleanupTest {
         jdbc.update("INSERT INTO sys_oss VALUES('test','own.png'),('test','shared.png')");
     }
     @AfterEach void clearTenant() { TenantContextHolder.clear(); }
+
+    @Test void reviewObjectsFollowDatasetOwnershipAndSharedFilesSurvive() {
+        String prior = service.describeImpact(1L);
+        jdbc.update("INSERT INTO vls_synthetic_review VALUES('tenant-a',1,'review.png'),('tenant-b',2,'own.png')");
+        assertThrows(RuntimeException.class, () -> service.delete(1L, null, prior));
+        assertTrue(service.describeImpact(1L).contains("1 条合成样本审核记录"));
+        assertTrue(service.delete(1L));
+        verify(client).delete("review.png");
+        verify(client, never()).delete("own.png");
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM vls_synthetic_review WHERE dataset_id=1", Integer.class));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM vls_synthetic_review WHERE dataset_id=2", Integer.class));
+    }
 
     @Test void deletesOwnedDataPreservingSharedObjectsTrainingAndModelPaths() throws Exception {
         jdbc.update("INSERT INTO vls_training_dataset_remote_usage(tenant_id,dataset_id) VALUES('tenant-a',1)");

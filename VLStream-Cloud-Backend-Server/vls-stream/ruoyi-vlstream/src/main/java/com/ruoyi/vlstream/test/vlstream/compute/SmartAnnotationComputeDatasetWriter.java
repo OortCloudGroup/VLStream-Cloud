@@ -32,6 +32,7 @@ public class SmartAnnotationComputeDatasetWriter {
             seedHashes.put(seed.getId(),hash);
             AnnotationImage member=new AnnotationImage();
             member.setId(seed.getId()); member.setDatasetSplit(seed.getDatasetSplit()); member.setContentSha256(hash);
+            member.setOriginSha256(seed.getOriginSha256()); member.setSyntheticReviewId(seed.getSyntheticReviewId());
             partitionSeeds.add(member);
         }
         Map<Long,String> split=active?SmartAnnotationWorker.partition(partitionSeeds):Collections.emptyMap();

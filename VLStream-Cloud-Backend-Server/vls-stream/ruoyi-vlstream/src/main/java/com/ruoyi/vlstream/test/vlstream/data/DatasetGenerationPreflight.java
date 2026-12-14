@@ -71,8 +71,10 @@ public class DatasetGenerationPreflight {
         }
         if (!report.getErrors().isEmpty()) { report.setStatus("BLOCKED"); return report; }
         Map<String, String> hashes = new HashMap<>(); boolean needsSplit = false;
+        Set<String> trainingOnly = DatasetPartitioner.trainingOnly(eligible);
         for (AnnotationImage sample : eligible) {
             String split = sample.getDatasetSplit();
+            if ("val".equals(split) && trainingOnly.contains(sample.getContentSha256())) needsSplit = true;
             if (!Arrays.asList("train", "val").contains(split)) needsSplit = true;
             String previous = hashes.putIfAbsent(sample.getContentSha256(), split);
             if (previous != null && !Objects.equals(previous, split)) needsSplit = true;

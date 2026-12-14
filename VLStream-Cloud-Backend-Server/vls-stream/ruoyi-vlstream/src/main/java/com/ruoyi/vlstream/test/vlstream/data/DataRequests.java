@@ -53,6 +53,7 @@ public final class DataRequests {
         @Size(max = 128) private String source;
         private String mediaType;
         private String qualityStatus;
+        @Pattern(regexp = "(|false_positive|false_negative|hard)") private String returnKind;
         private String annotationStatus;
         private String datasetSplit;
         private Long labelId;

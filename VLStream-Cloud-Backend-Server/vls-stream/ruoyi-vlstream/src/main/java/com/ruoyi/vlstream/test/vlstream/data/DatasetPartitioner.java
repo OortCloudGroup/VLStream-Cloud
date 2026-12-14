@@ -32,6 +32,18 @@ public final class DatasetPartitioner {
             + "OR LOCATE(CAST('/__MACOSX/' AS BINARY), CAST(CONCAT('/', " + path + ") AS BINARY)) > 0)";
     }
 
+    /** Generated images and every copy of their originals are training material only. */
+    public static Set<String> trainingOnly(List<AnnotationImage> samples) {
+        Set<String> hashes = new HashSet<>();
+        for (AnnotationImage sample : samples) {
+            if (sample.getOriginSha256() != null) hashes.add(sample.getOriginSha256());
+            if (sample.getOriginSha256() != null || sample.getSyntheticReviewId() != null)
+                hashes.add(sample.getContentSha256());
+        }
+        hashes.remove(null);
+        return hashes;
+    }
+
     public static Map<Long, String> partition(List<AnnotationImage> samples, Map<Long, String> classes,
                                              DataRequests.Split request) {
         if (samples.size() < 2) throw new ServiceException("至少需要两张有标注且未标记低质量/剔除的图片");
@@ -44,11 +56,16 @@ public final class DatasetPartitioner {
             groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(sample);
         });
         if (groups.size() < 2) throw new ServiceException("样本内容相同，无法划分互不重复的训练集和验证集");
+        Set<String> fixed = trainingOnly(samples);
+        groups.values().removeIf(group -> fixed.contains(group.get(0).getContentSha256()));
+        if (groups.isEmpty()) throw new ServiceException("请保留至少一张未用于增强的真实图片作为验证样本");
         Set<Long> validation = new HashSet<>();
         if ("manual".equals(request.getMode())) {
             validation.addAll(request.getValidationIds());
             Set<Long> eligible = samples.stream().map(AnnotationImage::getId).collect(Collectors.toSet());
             if (!eligible.containsAll(validation)) throw new ServiceException("指定的验证样本包含不存在或不符合质量/标注要求的样本");
+            if (samples.stream().anyMatch(s -> validation.contains(s.getId()) && fixed.contains(s.getContentSha256())))
+                throw new ServiceException("合成图、增强图及其原图不能作为验证样本");
             for (List<AnnotationImage> group : groups.values()) {
                 long selected = group.stream().filter(s -> validation.contains(s.getId())).count();
                 if (selected > 0 && selected < group.size()) throw new ServiceException("相同文件内容不能同时分入训练集和验证集");

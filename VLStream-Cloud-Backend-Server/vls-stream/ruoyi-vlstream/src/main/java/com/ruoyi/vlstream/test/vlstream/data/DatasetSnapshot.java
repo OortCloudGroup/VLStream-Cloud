@@ -9,6 +9,7 @@ import java.util.List;
 @Data
 public class DatasetSnapshot {
     private int schemaVersion = 1;
+    private boolean iterationTracked;
     private String annotationType;
     private String annotationRules;
     private List<AnnotationImage> samples;

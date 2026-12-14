@@ -120,6 +120,11 @@ public class DataTestConfiguration {
             // Remove SQL line comments before splitting, because comments may contain semicolons.
             migration = migration.replaceAll("(?m)^--.*$", "");
             for (String sql : migration.split(";")) if (!sql.trim().isEmpty()) statement.execute(sql);
+            String storage = new String(Files.readAllBytes(backend.resolve("ruoyi-admin/src/main/resources/db/migration/V1_2_0_026__training_dataset_object_storage.sql")), StandardCharsets.UTF_8);
+            for (String sql : storage.replaceAll("(?m)^--.*$", "").split(";")) if (!sql.trim().isEmpty()) statement.execute(sql);
+            statement.execute("DROP TABLE IF EXISTS vls_synthetic_review");
+            String iteration = new String(Files.readAllBytes(backend.resolve("ruoyi-admin/src/main/resources/db/migration/V1_2_0_090__dataset_sample_iteration.sql")), StandardCharsets.UTF_8);
+            for (String sql : iteration.split(";")) if (!sql.trim().isEmpty()) statement.execute(sql);
         }
     }
 }

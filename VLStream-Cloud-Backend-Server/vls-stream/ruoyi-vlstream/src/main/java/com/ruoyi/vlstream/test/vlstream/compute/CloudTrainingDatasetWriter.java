@@ -29,7 +29,10 @@ public class CloudTrainingDatasetWriter {
             || result.stream().noneMatch(image -> "val".equals(image.getDatasetSplit())))
             throw new ServiceException("请先完成标注和训练/验证划分，两个集合均需有效样本");
         Map<String, String> hashes = new HashMap<>();
+        Set<String> trainingOnly = DatasetPartitioner.trainingOnly(result);
         for (AnnotationImage image : result) {
+            if ("val".equals(image.getDatasetSplit()) && trainingOnly.contains(image.getContentSha256()))
+                throw new ServiceException("合成图、增强图及其原图不能作为验证样本");
             if (org.springframework.util.StringUtils.hasText(image.getContentSha256())) {
                 String previous = hashes.putIfAbsent(image.getContentSha256(), image.getDatasetSplit());
                 if (previous != null && !previous.equals(image.getDatasetSplit())) throw new ServiceException("相同图片内容出现在训练和验证两个集合中");

@@ -290,7 +290,10 @@ public class TrainingDatasetArtifactService {
             || result.stream().noneMatch(s -> "train".equals(s.getDatasetSplit())) || result.stream().noneMatch(s -> "val".equals(s.getDatasetSplit())))
             throw new ServiceException("请完成标注和互斥训练/验证划分，两个集合均需有效样本");
         Set<Long> ids = new HashSet<>(); Map<String, String> hashes = new HashMap<>();
+        Set<String> trainingOnly = DatasetPartitioner.trainingOnly(result);
         for (AnnotationImage sample : result) {
+            if ("val".equals(sample.getDatasetSplit()) && trainingOnly.contains(sample.getContentSha256()))
+                throw new ServiceException("合成图、增强图及其原图不能作为验证样本");
             if (sample.getId() == null || !ids.add(sample.getId())) throw new ServiceException("训练快照包含无效或重复图片编号");
             checkHash(hashes, sample.getContentSha256(), sample.getDatasetSplit());
         }

@@ -214,6 +214,7 @@ public class DataManagementService {
         query.eq(hasText(request.getSource()), "sample_source", request.getSource());
         query.eq(hasText(request.getMediaType()), "media_type", request.getMediaType());
         query.eq(hasText(request.getQualityStatus()), "quality_status", request.getQualityStatus());
+        query.eq(hasText(request.getReturnKind()), "return_kind", request.getReturnKind());
         query.eq(hasText(request.getDatasetSplit()), "dataset_split", request.getDatasetSplit());
         query.ne(request.isExcludeExcluded(), "quality_status", "excluded");
         if (request.getLabelId() != null) query.apply("EXISTS (SELECT 1 FROM vls_annotation_instance li "
@@ -275,9 +276,27 @@ public class DataManagementService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> register(Long projectId, String filename, String key, long size, String source, SampleMediaInspector.Inspection inspection) {
         lock(projectId);
+        return registerInspected(projectId, filename, key, size, source, inspection, null);
+    }
+
+    // The review service holds the project lock and has conditionally approved this exact content.
+    Map<String, Object> registerApproved(Long projectId, String filename, String key, long size,
+                                         SampleMediaInspector.Inspection inspection, String reviewId) {
+        return registerInspected(projectId, filename, key, size, "合成样本", inspection, reviewId);
+    }
+
+    public void requireOrdinaryContent(Long projectId, List<String> hashes) {
+        if (!hashes.isEmpty() && samples.hasSyntheticContent(projectId, tenant(), hashes))
+            throw new ServiceException("图片已登记为合成样本，请通过合成样本审核入库");
+    }
+
+    private Map<String, Object> registerInspected(Long projectId, String filename, String key, long size,
+            String source, SampleMediaInspector.Inspection inspection, String reviewId) {
         List<AnnotationImage> duplicate = samples.selectList(this.<AnnotationImage>scope(projectId).eq("content_sha256", inspection.getSha256()).last("LIMIT 1"));
         if (!duplicate.isEmpty()) return map("id", String.valueOf(duplicate.get(0).getId()), "duplicate", true);
+        if (reviewId == null) requireOrdinaryContent(projectId, Collections.singletonList(inspection.getSha256()));
         AnnotationImage sample = newImportedSample(projectId, filename, key, size, source, inspection);
+        sample.setSyntheticReviewId(reviewId);
         samples.insert(sample);
         invalidate(projectId); refreshProgress(projectId);
         return map("id", String.valueOf(sample.getId()), "duplicate", false);
@@ -351,6 +370,7 @@ public class DataManagementService {
             List<String> batch = hashes.subList(start, Math.min(start + SAMPLE_QUERY_BATCH_SIZE, hashes.size()));
             samples.selectList(this.<AnnotationImage>scope(projectId).select("id", "content_sha256").in("content_sha256", batch))
                 .forEach(sample -> byHash.put(sample.getContentSha256(), sample.getId()));
+            requireOrdinaryContent(projectId, batch.stream().filter(hash -> !byHash.containsKey(hash)).collect(Collectors.toList()));
         }
         for (PendingSampleImport file : files) {
             String hash = file.getInspection().getSha256();
@@ -649,6 +669,8 @@ public class DataManagementService {
             .set("image_name", sample.getImageName()).set("original_name", sample.getOriginalName()).set("local_path", sample.getLocalPath())
             .set("file_size", sample.getFileSize()).set("last_modified", sample.getLastModified()).set("is_imported", sample.getIsImported()).set("import_time", sample.getImportTime())
             .set("media_type", sample.getMediaType()).set("sample_source", sample.getSampleSource()).set("sample_tags", sample.getSampleTags())
+            .set("return_kind", sample.getReturnKind()).set("augmentation", sample.getAugmentation())
+            .set("origin_sha256", sample.getOriginSha256()).set("synthetic_review_id", sample.getSyntheticReviewId())
             .set("quality_status", sample.getQualityStatus()).set("quality_note", sample.getQualityNote()).set("quality_issues", sample.getQualityIssues())
             .set("quality_checked_at", sample.getQualityCheckedAt()).set("quality_reviewed_by", sample.getQualityReviewedBy())
             .set("media_width", sample.getMediaWidth()).set("media_height", sample.getMediaHeight()).set("focus_score", sample.getFocusScore())
@@ -680,6 +702,7 @@ public class DataManagementService {
         List<AnnotationImage> members = samples.selectList(query);
         if (forVersion) validateVersionSize(members.size());
         DatasetSnapshot snapshot = new DatasetSnapshot();
+        snapshot.setIterationTracked(true);
         snapshot.setAnnotationType(project.getAnnotationType()); snapshot.setAnnotationRules(project.getAnnotationRules()); snapshot.setSamples(members);
         snapshot.setLabels(datasetLabels(projectId));
         Set<Long> ids = members.stream().map(AnnotationImage::getId).collect(Collectors.toSet());

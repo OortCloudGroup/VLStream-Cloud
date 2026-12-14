@@ -93,5 +93,9 @@ public class AnnotationImage extends TenantEntity {
 	private Double focusScore;
 	private String contentSha256;
 	private String datasetSplit;
+	private String returnKind;
+	private String augmentation;
+	private String originSha256;
+	private String syntheticReviewId;
 
 }

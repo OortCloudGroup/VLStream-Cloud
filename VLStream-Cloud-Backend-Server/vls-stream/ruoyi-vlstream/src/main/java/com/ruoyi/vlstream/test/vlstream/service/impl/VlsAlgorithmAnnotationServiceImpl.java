@@ -1261,6 +1261,11 @@ public class VlsAlgorithmAnnotationServiceImpl extends BaseServiceImpl<VlsAlgori
 	}
 
 	private AnnotationImage uploadAndSaveImage(Long annotationId, String imageName, Path imagePath) throws IOException {
+		String hash;
+		try (java.io.InputStream input = Files.newInputStream(imagePath)) {
+			hash = org.apache.commons.codec.digest.DigestUtils.sha256Hex(input);
+		}
+		dataManagementService.requireOrdinaryContent(annotationId, java.util.Collections.singletonList(hash));
 		FileResponseDto fileResponse = fileUploadService.uploadFile(FILE_UPLOAD_APP_ID, FILE_UPLOAD_SECRET_KEY, imagePath.toFile());
 		if (fileResponse == null || fileResponse.getUrl() == null || fileResponse.getUrl().trim().isEmpty()) {
 			throw new IllegalStateException("File upload failed: " + imagePath.getFileName());
@@ -1272,6 +1277,7 @@ public class VlsAlgorithmAnnotationServiceImpl extends BaseServiceImpl<VlsAlgori
 		annotationImage.setOriginalName(sanitizeFileName(imagePath.getFileName().toString()));
 		annotationImage.setLocalPath(fileResponse.getPath());
 		annotationImage.setFileSize(Files.size(imagePath));
+		annotationImage.setContentSha256(hash);
 		annotationImage.setIsImported(1);
 		annotationImage.setImportTime(new Date());
 		annotationImageService.saveImage(annotationImage);

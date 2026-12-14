@@ -91,6 +91,11 @@ public class VlsAnnotationImageServiceImpl extends BaseServiceImpl<VlsAnnotation
 					throw new RuntimeException("文件名不能为空");
 				}
 				Long fileSize = file.getSize();
+				String hash;
+				try (java.io.InputStream input = file.getInputStream()) {
+					hash = org.apache.commons.codec.digest.DigestUtils.sha256Hex(input);
+				}
+				dataManagementService.requireOrdinaryContent(annotationId, java.util.Collections.singletonList(hash));
 				FileResponseDto fileResponse = fileUploadService.uploadFile("818301f0e77f4cd8a117414cbeb32d9e", "5f0de11687d744bc95e84e207d319493", fileUploadService.multipartFileToFile(file));
 
 				originalName = Paths.get(originalName).getFileName().toString();
@@ -104,6 +109,7 @@ public class VlsAnnotationImageServiceImpl extends BaseServiceImpl<VlsAnnotation
 				annotationImage.setOriginalName(originalName);
 				annotationImage.setLocalPath(fileResponse.getPath());
 				annotationImage.setFileSize(fileSize);
+				annotationImage.setContentSha256(hash);
 				annotationImage.setIsImported(1);
 				annotationImage.setImportTime(new Date());
 
@@ -152,6 +158,11 @@ public class VlsAnnotationImageServiceImpl extends BaseServiceImpl<VlsAnnotation
 		if (existing == null) throw new com.ruoyi.common.exception.ServiceException("样本不存在");
 		dataManagementService.beginAnnotationEdit(existing.getAnnotationId());
 		image.setAnnotationId(existing.getAnnotationId());
+		image.setContentSha256(existing.getContentSha256());
+		image.setReturnKind(existing.getReturnKind());
+		image.setAugmentation(existing.getAugmentation());
+		image.setOriginSha256(existing.getOriginSha256());
+		image.setSyntheticReviewId(existing.getSyntheticReviewId());
 		updateById(image);
 		dataManagementService.beginAnnotationEdit(existing.getAnnotationId());
 		return withFreshBrowserUrl(annotationImageMapper.selectById(image.getId()));
