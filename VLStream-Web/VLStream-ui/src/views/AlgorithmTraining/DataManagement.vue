@@ -48,12 +48,16 @@
             <el-input v-model="query.tag" clearable :placeholder="$tp('标签或标注类别（精确匹配）')" @keyup.enter="search" />
             <el-select v-model="query.source" clearable :placeholder="$tp('来源')"><el-option v-for="source in stats.sources || []" :key="source" :label="source" :value="source" /></el-select>
             <el-select v-model="query.mediaType" clearable :placeholder="$tp('文件类型')"><el-option :label="$tp('图片')" value="image" /><el-option :label="$tp('视频')" value="video" /></el-select>
+            <el-select v-model="query.returnKind" clearable :placeholder="$tp('回流类型')"><el-option v-for="(label, value) in returnKinds" :key="value" :label="$tp(label)" :value="value" /></el-select>
+            <el-select v-model="query.qualityStatus" clearable :placeholder="$tp('样本质量')"><el-option v-for="(label, value) in qualityNames" :key="value" :label="$tp(label)" :value="value" /></el-select>
             <el-select v-model="query.annotationStatus" clearable :placeholder="$tp('标注状态')"><el-option :label="$tp('已标注')" value="annotated" /><el-option :label="$tp('未标注')" value="unannotated" /></el-select>
             <el-select v-model="query.datasetSplit" clearable :placeholder="$tp('所属数据集')"><el-option v-for="(label, value) in splitNames" :key="value" :label="label" :value="value" /></el-select>
             <el-button type="primary" @click="search">{{ $tp('查询') }}</el-button><el-button @click="resetSearch">{{ $tp('重置') }}</el-button>
           </div>
           <div class="sample-toolbar actions">
             <span>{{ $tp('已选') }} {{ selected.length }} {{ $tp('项') }}</span>
+            <SampleActions ref="sampleActions" :key="project.id" :dataset-id="project.id" :selected="selected" :busy="busy"
+              @changed="run(refresh)" @review="showReviews" />
             <el-button :disabled="!selected.length || busy" type="danger" plain @click="batchAction">{{ $tp('批量删除') }}</el-button>
             <el-button :disabled="busy" @click="downloadSamples">{{ selected.length ? $tp('导出已选') : $tp('导出筛选结果') }}</el-button>
           </div>
@@ -64,13 +68,26 @@
               <span v-else class="media-icon">{{ row.mediaType === 'video' ? $tp('视频') : $tp('图片') }}</span>
               <div><el-link type="primary" @click="showSample(row)">{{ row.imageName }}</el-link><small>{{ fileSize(row.fileSize) }} <template v-if="row.mediaWidth"> · {{ row.mediaWidth }}×{{ row.mediaHeight }}</template></small></div>
             </div></template></el-table-column>
-            <el-table-column prop="sampleSource" :label="$tp('来源')" width="110" show-overflow-tooltip />
+            <el-table-column :label="$tp('来源')" min-width="130" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.sampleSource }}<el-tag v-if="row.returnKind" size="small" class="tag">{{ $tp(returnKinds[row.returnKind]) }}</el-tag></template>
+            </el-table-column>
+            <el-table-column :label="$tp('样本质量')" width="105"><template #default="{ row }">
+              <el-button v-if="row.mediaType === 'image'" link :type="row.qualityStatus === 'low' ? 'warning' : 'primary'" @click="showSample(row)">{{ $tp(qualityNames[row.qualityStatus] || '待审核') }}</el-button>
+              <span v-else>—</span>
+            </template></el-table-column>
             <el-table-column :label="$tp('标签 / 类别')" min-width="160"><template #default="{ row }"><el-tag v-for="label in [...new Set([...(row.tags || []), ...(row.labels || [])])]" :key="label" size="small" class="tag">{{ label }}</el-tag><span v-if="!row.tags?.length && !row.labels?.length">—</span></template></el-table-column>
             <el-table-column :label="$tp('标注')" width="100"><template #default="{ row }">{{ row.annotationCount ? $tp('{value0} 个标注', { value0: row.annotationCount }) : $tp('未标注') }}</template></el-table-column>
             <el-table-column :label="$tp('数据集')" width="100"><template #default="{ row }">{{ $tp(splitNames[row.datasetSplit]) || $tp('未划分') }}</template></el-table-column>
             <el-table-column :label="$tp('操作')" width="195" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="showSample(row)">{{ $tp('查看 / 编辑') }}</el-button><el-button v-if="row.mediaType === 'video'" link type="primary" :disabled="busy" @click="openVideoFrames(row)">{{ $tp('视频切图') }}</el-button></template></el-table-column>
           </el-table>
           <el-pagination v-model:current-page="query.page" v-model:page-size="query.size" :page-sizes="[20, 50, 100]" :total="sampleTotal" layout="total, sizes, prev, pager, next" @current-change="run(loadSamples)" @size-change="search" />
+        </el-tab-pane>
+        <el-tab-pane :label="$tp('合成样本审核')" name="synthetic">
+          <SyntheticReview v-if="tab === 'synthetic'" :key="reviewKey" :dataset-id="String(project.id)"
+            @upload="sampleActions?.openSynthetic()" @changed="run(refresh)" />
+        </el-tab-pane>
+        <el-tab-pane :label="$tp('质量与增强效果')" name="analysis">
+          <IterationAnalysis v-if="tab === 'analysis'" :dataset-id="project.id" :can-train="canTraining" />
         </el-tab-pane>
         <el-tab-pane :label="$tp('数据集划分与版本')" name="versions">
           <div class="dataset-intro"><div><h3>{{ $tp('训练集与验证集') }}</h3><p>{{ $tp('仅划分满足条件且已有标注的图片。视频保留为原始素材；相同文件内容不会分入两个集合。') }}</p></div><div class="actions">
@@ -92,7 +109,7 @@
           </el-table>
         </el-tab-pane>
       </el-tabs>
-      <DatasetImportHistory ref="datasetHistory" :dataset-id="project.id" @completed="run(refresh)" />
+      <DatasetImportHistory v-show="tab === 'samples' || tab === 'versions'" ref="datasetHistory" :dataset-id="project.id" @completed="run(refresh)" />
     </template>
 
     </template>
@@ -138,7 +155,11 @@
         <el-form-item :label="$tp('样本标签')"><el-select v-model="sampleForm.tags" multiple filterable allow-create default-first-option :reserve-keyword="false"><el-option v-for="label in sampleForm.tags" :key="label" :value="label" /></el-select></el-form-item>
       </el-form><p>{{ activeSample.annotationCount }} {{ $tp('个标注') }}</p>
       <p class="hint">{{ $tp('样本 ID：') }}{{ activeSample.id }}</p>
-      <VideoFrameOrigins v-if="activeSample.mediaType === 'image'" :dataset-id="project.id" :sample-id="activeSample.id" />
+      <template v-if="activeSample.mediaType === 'image'">
+        <p class="hint">{{ $tp('样本质量') }} · {{ $tp(qualityNames[activeSample.qualityStatus] || '待审核') }} {{ activeSample.qualityIssues }} {{ activeSample.qualityNote }}</p>
+        <div class="actions"><el-button v-for="(label, action) in qualityNames" :key="action" size="small" :disabled="busy || action === activeSample.qualityStatus" @click="reviewQuality(action)">{{ $tp(label) }}</el-button></div>
+        <VideoFrameOrigins :dataset-id="project.id" :sample-id="activeSample.id" />
+      </template>
       <el-button v-if="activeSample.mediaType === 'video'" type="primary" plain @click="openVideoFrames(activeSample)">{{ $tp('视频切图') }}</el-button>
       </div></div>
       <el-collapse v-if="activeSample.instances?.length"><el-collapse-item :title="$tp('查看标注内容')"><pre>{{ JSON.stringify(activeSample.instances.map(item => ({ labelId: item.labelId, type: item.annotationType, data: item.annotationData })), null, 2) }}</pre></el-collapse-item></el-collapse>
@@ -176,12 +197,23 @@ import VideoFrameOrigins from './components/VideoFrameOrigins.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as api from '@/api/dataManagement'
+import SampleActions from './components/SampleActions.vue'
+import SyntheticReview from './components/SyntheticReview.vue'
+import IterationAnalysis from './components/IterationAnalysis.vue'
+import { canAccessPage } from '@/utils/menuAccess.mjs'
+import { menuPermissions } from '@/utils/menuAccessState'
+
+const canTraining = computed(() => canAccessPage('/algorithm-training', menuPermissions.value))
+const sampleActions = ref(null), reviewKey = ref(0)
+const showReviews = () => { reviewKey.value++; tab.value = 'synthetic' }
+const returnKinds = { false_positive: '误检', false_negative: '漏检', hard: '难例' }
+const qualityNames = { pending: '待审核', accepted: '合格', low: '低质量', excluded: '剔除' }
 
 const route = useRoute(), router = useRouter()
 const loading = ref(false), busy = ref(false), project = ref(null), projects = ref([]), projectTotal = ref(0), tab = ref('samples')
 const projectQuery = reactive({ keyword: '', page: 1 })
 const samples = ref([]), selected = ref([]), sampleTotal = ref(0), stats = ref({}), versions = ref([])
-const emptyQuery = () => ({ keyword: '', tag: '', source: '', mediaType: '', qualityStatus: '', annotationStatus: '', datasetSplit: '', page: 1, size: 20 })
+const emptyQuery = () => ({ keyword: '', tag: '', source: '', mediaType: '', returnKind: '', qualityStatus: '', annotationStatus: '', datasetSplit: '', page: 1, size: 20 })
 const query = reactive(emptyQuery())
 const annotationTypes = { object_detection: '物体检测', image_classification: '图像分类', instance_segmentation: '实例分割', semantic_segmentation: '语义分割' }
 const splitNames = { unassigned: '未划分', train: '训练集', val: '验证集' }
@@ -273,6 +305,18 @@ const frameDialog = ref(false), frameVideo = ref(null), datasetHistory = ref(nul
 const openVideoFrames = row => { sampleDialog.value = false; frameVideo.value = row; frameDialog.value = true }
 const setSample = sample => { activeSample.value = sample; Object.assign(sampleForm, { imageName: sample.imageName, sampleSource: sample.sampleSource || 'upload', tags: [...(sample.tags || [])] }); sampleDialog.value = true }
 const showSample = row => run(async () => { setSample(await api.getDataSample(project.value.id, row.id)) })
+const reviewQuality = action => run(async () => {
+  const row = activeSample.value
+  const { value } = await ElMessageBox.prompt(uiText('修改后需重新生成训练包。低质量和剔除的图片不会参加训练。'), uiText('标记为{value0}', { value0: uiText(qualityNames[action]) }), {
+    inputValue: row.qualityNote || '', inputPlaceholder: uiText('审核备注（选填）'), inputValidator: text => !text || text.length <= 1000
+  })
+  await api.batchDataSamples(project.value.id, {
+    ids: [row.id], action, note: value || '',
+    expected: { imageName: row.imageName, qualityStatus: row.qualityStatus, qualityNote: row.qualityNote || '', datasetSplit: row.datasetSplit || '', datasetPath: project.value.datasetPath || '' }
+  })
+  Object.assign(activeSample.value, await api.getDataSample(project.value.id, row.id))
+  await refresh()
+})
 const saveSample = () => run(async () => { if (!sampleForm.imageName?.trim() || !sampleForm.sampleSource?.trim()) return warn('名称和来源不能为空'); await api.editDataSample(project.value.id, activeSample.value.id, sampleForm); await refresh(); ElMessage.success(uiText('样本信息已保存')) })
 
 const splitDialog = ref(false), manualIds = ref(''), splitForm = reactive({ mode: 'random', trainPercent: 80, seed: 42, versionName: '数据集划分' })
@@ -332,7 +376,9 @@ h2 { font-size: 22px; margin: 8px 0; } h3 { font-size: 16px; margin: 20px 0 12px
 .stat-grid { display: grid; grid-template-columns: repeat(4, minmax(120px, 1fr)); gap: 14px; margin-bottom: 20px; }
 .stat-card { padding: 17px 20px; border: 1px solid #e8ecf2; background: #f9fafc; border-radius: 8px; }
 .stat-card span { display: block; color: #7c8594; font-size: 13px; } .stat-card strong { display: block; margin-top: 10px; font-size: 25px; font-weight: 600; }
-.sample-toolbar { padding: 10px 0 16px; } .sample-toolbar > span { color: #909399; font-size: 13px; }
+.sample-toolbar { padding: 2px 0 16px; } .sample-toolbar > span { color: #606266; font-size: 13px; }
+.sample-toolbar :deep(.action-trigger .el-button) { height: 32px; font-size: 14px; padding: 8px 12px; }
+.sample-filters .el-button + .el-button { margin-left: 0; }
 .sample-name { display: flex; align-items: center; gap: 12px; } .sample-name .el-image, .media-icon { width: 48px; height: 44px; flex-shrink: 0; border-radius: 5px; }
 .media-icon { display: inline-flex; align-items: center; justify-content: center; background: #edf2fa; color: #667da2; font-size: 12px; }
 small { display: block; color: #909399; margin-top: 4px; } .issue { overflow: hidden; max-width: 190px; text-overflow: ellipsis; white-space: nowrap; }
