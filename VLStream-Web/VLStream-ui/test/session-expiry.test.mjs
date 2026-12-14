@@ -481,8 +481,8 @@ try {
   const header = layoutSource.slice(layoutSource.indexOf('class="header-right"'), layoutSource.indexOf('</el-header>'))
   check(header.includes(`<RightInfoBar v-if="tenantMode === 'multi'"`) && header.includes(`<el-dropdown v-if="tenantMode === 'single'"`)
     && !header.includes('localEventRoute'), 'event route replaced the tenant account header')
-  check(header.includes(`<OortCloudPopover v-if="tenantMode === 'multi' || (tenantMode === 'single' && menuIsSystemAdmin)"`),
-    'OortCloud entry must remain available when the multi-tenant platform toolbar is ready')
+  check(header.includes(`<OortCloudPopover v-if="tenantMode === 'single' && menuIsSystemAdmin"`),
+    'Only single-tenant system admins should see the standalone OortCloud button')
   const expiryCallbackSource = rightInfoSource.slice(rightInfoSource.indexOf('function handleAutomaticExpiry() {'), rightInfoSource.indexOf('async function endLocalSession()'))
   let platformLoginCalls = 0, destroyedSdk = 0
   const automaticSdkExpiry = new Function('isLocalEventScopeActive', 'loginAgain', 'window', 'emit', 'destroyed', `let disposed=false,changingIdentity=false,timer,bar={destroy:destroyed}; ${expiryCallbackSource}\nreturn handleAutomaticExpiry`)(
