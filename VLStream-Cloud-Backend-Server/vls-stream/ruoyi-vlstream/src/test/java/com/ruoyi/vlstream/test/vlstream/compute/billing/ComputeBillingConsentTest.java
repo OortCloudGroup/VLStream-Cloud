@@ -27,13 +27,13 @@ class ComputeBillingConsentTest {
     }
     class Fixture extends NewApiBillingClient {
         String self="{\"success\":true,\"data\":{\"id\":6}}", before="{\"success\":true,\"data\":[]}";
-        String after=grant("ACTIVE","\"[QUERY_BALANCE,CHARGE_GPU]\""), posted;
+        String after=grant("ACTIVE","\"[QUERY_BALANCE,CHARGE_GPU]\""), posted, postResponse="{\"success\":true}";
         int reads, writes, grantHttp=200, postHttp=200;
         Fixture() { super(properties(),json); }
         Reply reply(int status,String body) { try { return new Reply(status,json.readTree(body)); } catch(Exception e) { throw new AssertionError(e); } }
         @Override protected Reply readSelf(SelfAuthorization authorization) { assertSame(proof,authorization);return reply(200,self); }
         @Override protected Reply readUserGrants(SelfAuthorization authorization) { assertSame(proof,authorization);return reply(grantHttp,reads++==0?before:after); }
-        @Override protected Reply postUserGrant(SelfAuthorization authorization,String body) { assertSame(proof,authorization);writes++;posted=body;return reply(postHttp,"{\"success\":true}"); }
+        @Override protected Reply postUserGrant(SelfAuthorization authorization,String body) { assertSame(proof,authorization);writes++;posted=body;return reply(postHttp,postResponse); }
         BillingPayer payer() throws Exception { return BillingPayer.fromVerifiedSelf(actor,json.readTree("{\"id\":6}")); }
         void accept() throws Exception { acceptBillingPermissions(actor,proof,payer()); }
     }
@@ -62,7 +62,9 @@ class ComputeBillingConsentTest {
     }
     @ParameterizedTest @ValueSource(ints={0,401,403,500})
     void grantLookupFailureNeverWrites(int status) {
-        Fixture client=new Fixture();client.grantHttp=status;assertThrows(IllegalStateException.class,client::accept);assertEquals(0,client.writes);
+        Fixture client=new Fixture();client.grantHttp=status;
+        assertEquals("BILLING_GRANT_LOOKUP_FAILED",assertThrows(IllegalStateException.class,client::accept).getMessage());
+        assertEquals(0,client.writes);
     }
     @Test void changedPayerOrActorCannotGrant() {
         Fixture client=new Fixture();client.self="{\"success\":true,\"data\":{\"id\":7}}";
@@ -71,11 +73,19 @@ class ComputeBillingConsentTest {
     }
     @Test void successfulPostWithoutConfirmedGrantIsNotAcceptedOrReposted() {
         Fixture client=new Fixture();client.after=client.before;
-        assertThrows(IllegalStateException.class,client::accept);assertEquals(1,client.writes);
+        assertEquals("BILLING_GRANT_VERIFY_FAILED",assertThrows(IllegalStateException.class,client::accept).getMessage());
+        assertEquals(1,client.writes);
+    }
+    @Test void unknownMerchantIsReportedWithoutTryingAnotherMerchant() {
+        Fixture client=new Fixture();client.postHttp=400;
+        client.postResponse="{\"success\":false,\"message\":\"merchant not found\"}";
+        assertEquals("BILLING_MERCHANT_NOT_FOUND",assertThrows(IllegalStateException.class,client::accept).getMessage());
+        assertEquals(1,client.writes);assertEquals(1,client.reads);
     }
     @Test void uncertainPostIsNotRetried() {
         Fixture client=new Fixture();client.postHttp=0;
-        assertThrows(IllegalStateException.class,client::accept);assertEquals(1,client.writes);assertEquals(1,client.reads);
+        assertEquals("BILLING_GRANT_CREATE_FAILED",assertThrows(IllegalStateException.class,client::accept).getMessage());
+        assertEquals(1,client.writes);assertEquals(1,client.reads);
     }
     @Test void concurrentRevocationObservedAfterPostIsNotRestoredAgain() {
         Fixture client=new Fixture();client.after=grant("REVOKED","[\"QUERY_BALANCE\",\"CHARGE_GPU\"]");

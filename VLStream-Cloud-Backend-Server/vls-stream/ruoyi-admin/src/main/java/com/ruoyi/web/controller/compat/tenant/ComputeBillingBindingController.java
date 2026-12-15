@@ -89,8 +89,11 @@ public class ComputeBillingBindingController {
         if("BILLING_GRANT_REVOKED".equals(code))return new ServiceException("您已撤销 VLS 计费授权，请在平台账户设置中重新授权");
         if("BILLING_GRANT_SCOPES_MISSING".equals(code))return new ServiceException("VLS 计费授权范围不完整，请在平台账户设置中确认余额查询和 GPU 计费权限");
         if("BILLING_MERCHANT_AUTH_FAILED".equals(code))return new ServiceException("平台计费商户认证失败，请联系管理员检查商户凭据与权限");
+        if("BILLING_MERCHANT_NOT_FOUND".equals(code))return new ServiceException("平台未找到 VLS 计费商户，请联系管理员核对计费环境、商户编号和密钥是否匹配");
         if("BILLING_NOT_AUTHORIZED".equals(code))return new ServiceException("平台计费授权尚未生效，请在平台账户设置中检查 VLS 授权");
-        if("BILLING_GRANT_UNCONFIRMED".equals(code))return new ServiceException("平台计费授权结果暂未确认，请稍后重新查询余额");
+        if("BILLING_GRANT_LOOKUP_FAILED".equals(code))return new ServiceException("无法确认平台已有的计费授权，未提交新授权，请联系管理员检查平台授权查询接口");
+        if("BILLING_GRANT_CREATE_FAILED".equals(code))return new ServiceException("平台未确认本次计费授权申请，请在平台账户设置中检查 VLS 授权");
+        if("BILLING_GRANT_VERIFY_FAILED".equals(code))return new ServiceException("平台已受理计费授权，但复查时未确认生效，请稍后重新查询余额");
         if("BILLING_IDENTITY_CHANGED".equals(code))return new ServiceException("平台账户已变化，请重新登录后查询余额");
         return new ServiceException("平台余额暂未确认，请稍后重试");
     }

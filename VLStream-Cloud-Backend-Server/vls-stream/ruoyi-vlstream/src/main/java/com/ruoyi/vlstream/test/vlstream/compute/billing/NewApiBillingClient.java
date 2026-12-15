@@ -353,30 +353,41 @@ public class NewApiBillingClient implements ExternalBillingGateway {
             || !Objects.equals(current.actorId, expectedPayer.actorId) || !Objects.equals(current.tenantId, expectedPayer.tenantId)
             || !Objects.equals(current.platformSubject, expectedPayer.platformSubject))
             throw new IllegalStateException("BILLING_IDENTITY_CHANGED");
-        if (hasExistingGrant(readUserGrants(authorization), current.userId)) return;
+        if (hasExistingGrant(readUserGrants(authorization), current.userId, "LOOKUP")) return;
         com.fasterxml.jackson.databind.node.ObjectNode consent = json.createObjectNode();
         consent.put("merchant_id", properties.getMerchantId());
         consent.putArray("scopes").add("QUERY_BALANCE").add("CHARGE_GPU");
         Reply created = postUserGrant(authorization, consent.toString());
         if (created.status != 200 || !created.body.path("success").isBoolean() || !created.body.path("success").booleanValue())
-            throw new IllegalStateException("BILLING_GRANT_UNCONFIRMED");
-        if (!hasExistingGrant(readUserGrants(authorization), current.userId))
-            throw new IllegalStateException("BILLING_GRANT_UNCONFIRMED");
+            throw grantFailure("CREATE", created, "REJECTED");
+        Reply confirmed = readUserGrants(authorization);
+        if (!hasExistingGrant(confirmed, current.userId, "VERIFY"))
+            throw grantFailure("VERIFY", confirmed, "NOT_FOUND");
     }
-    private boolean hasExistingGrant(Reply reply, String userId) {
+    private IllegalStateException grantFailure(String stage, Reply reply, String reason) {
+        // Only log fixed categories. Upstream errors can contain user details or credentials.
+        String message = reply.body.path("message").asText("");
+        if ("tenant scope required".equals(message) || "tenant scope denied".equals(message)) reason = "TENANT_SCOPE";
+        boolean merchantMissing = "CREATE".equals(stage) && reply.status == 400 && "merchant not found".equals(message);
+        if (merchantMissing) reason = "MERCHANT_NOT_FOUND";
+        LOG.warn("NewAPI billing grant failed stage={} httpStatus={} reason={} dataType={} transport={}",
+            stage, reply.status, reason, reply.body.path("data").getNodeType(), reply.transportFailure);
+        return new IllegalStateException(merchantMissing ? "BILLING_MERCHANT_NOT_FOUND" : "BILLING_GRANT_" + stage + "_FAILED");
+    }
+    private boolean hasExistingGrant(Reply reply, String userId, String stage) {
         if (reply.status != 200 || !reply.body.path("success").isBoolean() || !reply.body.path("success").booleanValue()
-            || !reply.body.path("data").isArray()) throw new IllegalStateException("BILLING_GRANT_UNCONFIRMED");
+            || !reply.body.path("data").isArray()) throw grantFailure(stage, reply, "INVALID_RESPONSE");
         JsonNode found = null;
         for (JsonNode grant : reply.body.path("data")) {
             if (!grant.isObject() || !userId.equals(grant.path("user_id").asText()) || !grant.path("merchant_id").isTextual())
-                throw new IllegalStateException("BILLING_GRANT_UNCONFIRMED");
+                throw grantFailure(stage, reply, "INVALID_OWNER_OR_MERCHANT");
             if (!properties.getMerchantId().equals(grant.path("merchant_id").asText())) continue;
-            if (found != null) throw new IllegalStateException("BILLING_GRANT_UNCONFIRMED");
+            if (found != null) throw grantFailure(stage, reply, "DUPLICATE");
             found = grant;
         }
         if (found == null) return false;
         if ("REVOKED".equals(found.path("status").asText())) throw new IllegalStateException("BILLING_GRANT_REVOKED");
-        if (!"ACTIVE".equals(found.path("status").asText())) throw new IllegalStateException("BILLING_GRANT_UNCONFIRMED");
+        if (!"ACTIVE".equals(found.path("status").asText())) throw grantFailure(stage, reply, "UNKNOWN_STATUS");
         java.util.Set<String> scopes = new java.util.HashSet<>();
         JsonNode raw = found.path("scopes");
         if (raw.isArray()) {

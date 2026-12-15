@@ -308,6 +308,14 @@ class ComputeBillingProductControllerTest {
         assertTrue(assertThrows(ServiceException.class,()->controller.account(consent())).getMessage().contains("商户认证失败"));
         verify(authorization,never()).acceptBillingPermissions(any(),any());
     }
+    @Test void unknownMerchantPointsToConfigurationWithoutRetryingBalance() {
+        when(accounts.check(eq(payer),eq(client),any(),eq(true))).thenThrow(new IllegalStateException("BILLING_NOT_AUTHORIZED"));
+        doThrow(new IllegalStateException("BILLING_MERCHANT_NOT_FOUND")).when(authorization).acceptBillingPermissions(client,payer);
+        String message=assertThrows(ServiceException.class,()->controller.account(consent())).getMessage();
+        assertTrue(message.contains("商户编号"));
+        verify(accounts,times(1)).check(eq(payer),eq(client),any(),eq(true));
+        verify(authorization,times(1)).acceptBillingPermissions(client,payer);
+    }
     @Test void revokedGrantIsReportedWithoutASecondBalanceAttempt() {
         when(accounts.check(eq(payer),eq(client),any(),eq(true))).thenThrow(new IllegalStateException("BILLING_NOT_AUTHORIZED"));
         doThrow(new IllegalStateException("BILLING_GRANT_REVOKED")).when(authorization).acceptBillingPermissions(client,payer);

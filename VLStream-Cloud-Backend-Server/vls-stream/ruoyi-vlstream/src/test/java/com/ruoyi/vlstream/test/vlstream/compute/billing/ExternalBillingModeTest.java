@@ -157,7 +157,7 @@ class ExternalBillingModeTest {
         java.nio.file.Path privateConfig = java.nio.file.Files.createTempFile("private-billing-", ".yml");
         try {
             java.nio.file.Files.write(privateConfig, ("vlstream:\n  compute:\n    external-billing:\n"
-                + "      merchant-id: ${VLS_BILLING_MERCHANT_ID:vls-compute}\n"
+                + "      merchant-id: ${VLS_BILLING_MERCHANT_ID:mch_261204172853mkNJ}\n"
                 + "      api-key: ${VLS_BILLING_API_KEY:packaged-fallback-key}\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
             ApplicationContextRunner imported = context
                 .withInitializer(new org.springframework.boot.test.context.ConfigDataApplicationContextInitializer())
@@ -166,7 +166,7 @@ class ExternalBillingModeTest {
                     "spring.config.import=" + privateConfig.toUri());
             imported.run(c -> {
                 ExternalBillingProperties p = c.getBean(ExternalBillingProperties.class);
-                assertEquals("vls-compute", p.getMerchantId());
+                assertEquals("mch_261204172853mkNJ", p.getMerchantId());
                 assertEquals("packaged-fallback-key", p.getApiKey());
             });
             imported.withPropertyValues("VLS_BILLING_MERCHANT_ID=vls-override", "VLS_BILLING_API_KEY=env-override-key")
@@ -179,7 +179,7 @@ class ExternalBillingModeTest {
             java.nio.file.Files.deleteIfExists(privateConfig);
         }
     }
-    @Test void adminApplicationYmlDefaultsBuiltinMerchantToVlsCompute() throws Exception {
+    @Test void adminApplicationYmlUsesWorkupMerchantWithoutEmbeddingCredentials() throws Exception {
         java.nio.file.Path adminYml = java.nio.file.Paths.get("..", "ruoyi-admin", "src", "main", "resources", "application.yml").normalize();
         assertTrue(java.nio.file.Files.isRegularFile(adminYml), "Expected admin application.yml at " + adminYml.toAbsolutePath());
         java.util.List<org.springframework.core.env.PropertySource<?>> sources =
@@ -187,7 +187,9 @@ class ExternalBillingModeTest {
         org.springframework.core.env.MutablePropertySources propertySources = new org.springframework.core.env.MutablePropertySources();
         sources.forEach(propertySources::addLast);
         org.springframework.core.env.PropertyResolver resolver = new org.springframework.core.env.PropertySourcesPropertyResolver(propertySources);
-        assertEquals("vls-compute", resolver.resolvePlaceholders(String.valueOf(resolver.getProperty("vlstream.compute.external-billing.merchant-id"))));
+        assertEquals("https://workup.oortcloudsmart.com:2443/bus/apaas-newapi",
+            resolver.resolvePlaceholders(String.valueOf(resolver.getProperty("vlstream.compute.external-billing.base-url"))));
+        assertEquals("mch_261204172853mkNJ", resolver.resolvePlaceholders(String.valueOf(resolver.getProperty("vlstream.compute.external-billing.merchant-id"))));
         assertEquals("", resolver.resolvePlaceholders(String.valueOf(resolver.getProperty("vlstream.compute.external-billing.api-key"))));
     }
 }
