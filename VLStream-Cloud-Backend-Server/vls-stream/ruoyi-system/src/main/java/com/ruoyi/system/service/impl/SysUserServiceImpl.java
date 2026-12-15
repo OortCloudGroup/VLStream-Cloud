@@ -8,6 +8,7 @@
 
 package com.ruoyi.system.service.impl;
 
+import cn.dev33.satoken.stp.StpUtil;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ArrayUtil;
 import cn.hutool.core.util.ObjectUtil;
@@ -520,27 +521,26 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         }
     }
 
+    protected void checkRoleAssignmentPermission() {
+        StpUtil.checkPermission("system:user:edit");
+    }
+
     private void validateAssignedRoles(String[] roleIds, com.ruoyi.common.core.domain.model.LoginUser actor) {
         if (actor == null || StringUtils.isBlank(actor.getTenantId())) {
             throw new ServiceException("缺少可信租户上下文");
         }
         if (roleIds == null) throw new ServiceException("角色列表不能为空");
-        java.util.Set<Long> own = new java.util.HashSet<>();
-        if (!LoginHelper.isAdmin(actor.getUserId())) {
-            own.addAll(roleMapper.selectAssignedMenuIds(actor.getUserId()));
-        }
+        // Creation and import can also supply explicit roles.
+        checkRoleAssignmentPermission();
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (String id : roleIds) {
             if (id == null || !id.matches("[1-9][0-9]*") || !seen.add(id)) {
                 throw new ServiceException("角色编号无效或重复");
             }
             SysRole role = roleMapper.selectById(id);
-            if (role == null || role.isAdmin() || !"0".equals(role.getStatus())
-                || !actor.getTenantId().equals(role.getTenantId())
-                || (!LoginHelper.isAdmin(actor.getUserId())
-                    && ("tenant_admin".equalsIgnoreCase(role.getRoleKey())
-                        || !own.containsAll(roleMapper.selectRoleMenuIds(id))))) {
-                throw new ServiceException("不能分配超出本人范围、停用或其他租户的角色");
+            if (role == null || !"0".equals(role.getStatus())
+                || !actor.getTenantId().equals(role.getTenantId())) {
+                throw new ServiceException("角色不存在、停用或不在当前租户范围");
             }
         }
     }

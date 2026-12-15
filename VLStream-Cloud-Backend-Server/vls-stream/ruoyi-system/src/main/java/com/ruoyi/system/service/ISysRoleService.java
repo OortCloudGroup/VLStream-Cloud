@@ -57,6 +57,8 @@ public interface ISysRoleService {
      */
     List<SysRole> selectRoleAll();
 
+    List<SysRole> selectAssignableRoles();
+
     /**
      * user IDGet role
      *

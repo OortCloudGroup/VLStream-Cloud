@@ -28,18 +28,9 @@ export function getRoleList(params) {
     .then((response) => toBladeRows(response, mapRuoyiRole))
 }
 
-/**
- * Query role
- * @param {Object} params Query parameter, tenantId
- * @return s {Promise} Promise object
- */
-export function getRoleTree(params) {
-  const ruoyiParams = {
-    ...params,
-    roleKey: params?.roleAlias || params?.roleKey
-  }
-  return request({ url: '/system/role/list', method: 'get', params: ruoyiParams })
-    .then((response) => toBladeRows(response, mapRuoyiRole))
+export function getAssignableRoles() {
+  return request({ url: '/system/user/roleOptions', method: 'get' })
+    .then((response) => (response.data || []).map(mapRuoyiRole))
 }
 
 /**

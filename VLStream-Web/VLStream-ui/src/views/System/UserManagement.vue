@@ -301,7 +301,7 @@ import {
   grantUserRoles,
   unlockUsers
 } from '@/api/system/user'
-import { getRoleTree } from '@/api/system/role'
+import { getAssignableRoles } from '@/api/system/role'
 import { getDeptTree } from '@/api/system/dept'
 import { getPostSelect } from '@/api/system/post'
 import { getPayload, getRecords, getTotal, normalizeTree, joinIds, isSuccess } from './utils/response'
@@ -387,22 +387,15 @@ const grantForm = reactive({
   roleIds: []
 })
 
-/**
- * Load / item , role 、department 、
- */
 async function loadOptions() {
-  try {
-    const [roleRes, deptRes, postRes] = await Promise.all([
-      getRoleTree(),
-      getDeptTree(),
-      getPostSelect()
-    ])
-    options.roles = normalizeTree(getPayload(roleRes) || [])
-    options.depts = normalizeTree(getPayload(deptRes) || [])
-    options.posts = getPayload(postRes) || []
-  } catch (error) {
-    console.error('加载系统选项参数失败:', error)
-  }
+  const results = await Promise.allSettled([
+    getAssignableRoles().then(roles => { options.roles = normalizeTree(roles) }),
+    getDeptTree().then(res => { options.depts = normalizeTree(getPayload(res) || []) }),
+    getPostSelect().then(res => { options.posts = getPayload(res) || [] })
+  ])
+  results.forEach(result => {
+    if (result.status === 'rejected') console.error('加载系统选项参数失败:', result.reason)
+  })
 }
 
 /**

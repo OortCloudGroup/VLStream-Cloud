@@ -134,6 +134,19 @@ public class SysRoleServiceImpl implements ISysRoleService {
         return this.selectRoleList(new SysRole());
     }
 
+    @Override
+    public List<SysRole> selectAssignableRoles() {
+        LoginUser actor = LoginHelper.getLoginUser();
+        if (actor == null || StringUtils.isBlank(actor.getTenantId())) {
+            throw new ServiceException("缺少可信租户上下文");
+        }
+        return baseMapper.selectList(new LambdaQueryWrapper<SysRole>()
+            .select(SysRole::getRoleId, SysRole::getRoleName)
+            .eq(SysRole::getTenantId, actor.getTenantId())
+            .eq(SysRole::getStatus, "0")
+            .orderByAsc(SysRole::getRoleSort, SysRole::getRoleId));
+    }
+
     /**
      * user IDGet role
      *
@@ -538,19 +551,13 @@ public class SysRoleServiceImpl implements ISysRoleService {
     }
 
     private String validateAssignment(String roleId, String[] userIds, boolean granting) {
-        checkRoleDataScope(roleId);
+        StpUtil.checkPermission("system:role:edit");
         LoginUser actor = LoginHelper.getLoginUser();
         SysRole role = baseMapper.selectById(roleId);
         if (actor == null || StringUtils.isBlank(actor.getTenantId()) || role == null
-            || role.isAdmin() || !actor.getTenantId().equals(role.getTenantId())
+            || !actor.getTenantId().equals(role.getTenantId())
             || (granting && !"0".equals(role.getStatus()))) {
             throw new ServiceException("角色不存在、停用或不在当前租户范围");
-        }
-        if (!LoginHelper.isAdmin(actor.getUserId())
-            && ("tenant_admin".equalsIgnoreCase(role.getRoleKey())
-                || !new HashSet<>(baseMapper.selectAssignedMenuIds(actor.getUserId()))
-                    .containsAll(baseMapper.selectRoleMenuIds(roleId)))) {
-            throw new ServiceException("不能管理超出本人授权范围的角色成员");
         }
         if (userIds == null || userIds.length == 0) {
             throw new ServiceException("请选择用户");
