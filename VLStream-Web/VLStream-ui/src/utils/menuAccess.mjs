@@ -1,3 +1,5 @@
+import { sampleTools } from './sampleTools.mjs'
+
 // Existing menu permissions remain authoritative for pages already in sys_menu.
 const existingPermissions = {
   '/device-management': 'vls:menu:legacy-device-management',
@@ -54,6 +56,7 @@ const trainingPlatformPages = ['/algorithm-standard', '/algorithm-training', '/a
 
 // Detail and legacy routes inherit the relevant visible page's access, not a new implicit grant.
 const routeAliases = {
+  ...Object.fromEntries(sampleTools.map(tool => [tool.path, ['/data-management']])),
   '/device-edit': ['/device-management'],
   '/device-config': ['/device-management'],
   '/device-ai-event': ['/device-management'],
@@ -99,6 +102,7 @@ export function canAccessPage(path, permissions, tenantMode) {
   if (!required) return true // login, workspace, personal account and other baseline routes
   if (!Array.isArray(permissions)) return false
   if (permissions.includes('*:*:*')) return true
+  if (path === '/augmentation-analysis' && !permissions.includes(permissionForPage('/algorithm-training'))) return false
   return required.some(page => permissions.includes(permissionForPage(page)) ||
     (periodicWorkOrderListPermissions[page] && permissions.includes(periodicWorkOrderListPermissions[page])))
 }

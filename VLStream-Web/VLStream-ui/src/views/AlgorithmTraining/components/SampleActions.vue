@@ -1,6 +1,6 @@
 <template>
-  <div class="sample-actions">
-    <el-tooltip :disabled="!augmentBtnReason" :content="augmentBtnReason" placement="top">
+  <div v-show="focus !== 'synthetic'" class="sample-actions">
+    <el-tooltip v-if="!focus || focus === 'augment'" :disabled="!augmentBtnReason" :content="augmentBtnReason" placement="top">
       <span class="action-trigger">
         <el-button type="primary" size="small" :icon="MagicStick" :disabled="Boolean(augmentBtnReason)" @click="openDialog('augment')">
           {{ $tp('常规增强') }}
@@ -8,15 +8,15 @@
       </span>
     </el-tooltip>
 
-    <el-tooltip :disabled="!baseDisabledReason" :content="baseDisabledReason" placement="top">
+    <el-tooltip v-if="!focus || focus === 'return'" :disabled="!baseDisabledReason" :content="baseDisabledReason" placement="top">
       <span class="action-trigger">
-        <el-button size="small" :icon="RefreshLeft" :disabled="Boolean(baseDisabledReason)" @click="openDialog('return')">
+        <el-button :type="focus ? 'primary' : 'default'" size="small" :icon="RefreshLeft" :disabled="Boolean(baseDisabledReason)" @click="openDialog('return')">
           {{ $tp('样本回流') }}
         </el-button>
       </span>
     </el-tooltip>
 
-    <el-tooltip :disabled="!baseDisabledReason" :content="baseDisabledReason" placement="top">
+    <el-tooltip v-if="!focus" :disabled="!baseDisabledReason" :content="baseDisabledReason" placement="top">
       <span class="action-trigger">
         <el-button size="small" :icon="Upload" :disabled="Boolean(baseDisabledReason)" @click="openDialog('synthetic')">
           {{ $tp('上传合成图') }}
@@ -234,6 +234,7 @@ import * as api from '@/api/sampleIteration'
 import { translatePhrase as uiText } from '@/i18n'
 
 const props = defineProps({
+  focus: { type: String, default: '' },
   datasetId: { type: [String, Number], default: '' },
   selected: { type: Array, default: () => [] },
   busy: { type: Boolean, default: false }

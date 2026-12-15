@@ -2,7 +2,7 @@
   <section class="synthetic-review">
     <header class="review-header">
       <div class="header-left">
-        <h3 class="section-title">{{ $tp('合成样本审核') }}</h3>
+        <h3 v-if="!standalone" class="section-title">{{ $tp('合成样本审核') }}</h3>
         <div class="state-tabs" role="tablist">
           <button
             v-for="tab in stateTabs"
@@ -32,7 +32,7 @@
 
     <div v-if="!loading && records.length === 0" class="empty-shell">
       <el-empty :image-size="76" :description="emptyText">
-        <el-button v-if="activeState === 'pending'" type="primary" size="small" :icon="Upload" @click="emit('upload')">
+        <el-button v-if="!standalone && activeState === 'pending'" type="primary" size="small" :icon="Upload" @click="emit('upload')">
           {{ $tp('上传合成图') }}
         </el-button>
       </el-empty>
@@ -278,6 +278,7 @@ import { translatePhrase as uiText } from '@/i18n'
 import * as api from '@/api/sampleIteration'
 
 const props = defineProps({
+  standalone: Boolean,
   datasetId: { type: String, required: true }
 })
 const emit = defineEmits(['changed', 'upload'])

@@ -15,6 +15,7 @@ import { initializeLocalPlatformRealm } from '@/utils/localPlatformRealm'
 import { stripAuthCallbackParams } from '@/utils/authCallbackParams.mjs'
 import { logSafeRequestError } from '@/utils/safeRequestError.mjs'
 import { canAccessPage, isSingleTenantPage } from '@/utils/menuAccess.mjs'
+import { sampleTools } from '@/utils/sampleTools.mjs'
 import { clearMenuPermissions, setMenuPermissions } from '@/utils/menuAccessState'
 import { ElMessage } from 'element-plus'
 import { translatePhrase } from '@/i18n'
@@ -271,6 +272,11 @@ const routes = [
         component: () => import('@/views/AlgorithmWarehouse/AlgorithmTrainingPlatform.vue'),
         meta: { title: '算法训练平台', icon: '算法训练平台' }
       },
+      ...sampleTools.map(({ path, name, title, mode, hint }) => ({
+        path, name,
+        component: () => import('@/views/AlgorithmTraining/DataManagement.vue'),
+        meta: { title, icon: title, parentMenu: 'algorithm-warehouse', sampleTool: mode, hint }
+      })),
       {
         path: '/data-management',
         name: 'DataManagement',

@@ -33,7 +33,7 @@
       />
     </el-sub-menu>
 
-    <el-menu-item v-else :index="item.path">
+    <el-menu-item v-else :index="item.path" :route="datasetMenuTarget(item.path, route)">
       <div class="menu-icon-box">
         <span
           v-if="isSvgIcon(getMenuIcon(item.meta?.icon))"
@@ -54,6 +54,10 @@
 <script setup>
 import { CaretBottom, CaretRight } from '@element-plus/icons-vue'
 import { translatePhrase } from '@/i18n'
+import { useRoute } from 'vue-router'
+import { datasetMenuTarget } from '@/utils/sampleTools.mjs'
+
+const route = useRoute()
 
 defineProps({
   items: {

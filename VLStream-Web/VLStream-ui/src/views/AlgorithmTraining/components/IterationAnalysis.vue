@@ -1,6 +1,6 @@
 <template>
   <div class="ia-root">
-    <section class="ia-section">
+    <section v-if="!effectsOnly" class="ia-section">
       <header class="ia-head">
         <h3 class="ia-title">{{ $tp('回流样本质量分析') }}</h3>
         <el-button size="small" :icon="Refresh" :loading="statsLoading || runsLoading" @click="refreshAll">
@@ -103,10 +103,11 @@
       </template>
     </section>
 
-    <section class="ia-section ia-section-divider">
+    <section class="ia-section" :class="{ 'ia-section-divider': !effectsOnly }">
       <header class="ia-head">
-        <h3 class="ia-title">{{ $tp('模型迭代与增强效果分析') }}</h3>
+        <h3 v-if="!effectsOnly" class="ia-title">{{ $tp('模型迭代与增强效果分析') }}</h3>
         <span v-if="canTrain" class="ia-muted">{{ $tp('仅读取历史训练评估记录，无额外算力消耗') }}</span>
+        <el-button v-if="effectsOnly" size="small" :icon="Refresh" :loading="runsLoading" @click="refreshAll">{{ $tp('刷新') }}</el-button>
       </header>
 
       <div v-if="!canTrain" class="ia-guide">
@@ -341,6 +342,7 @@ import * as api from '@/api/sampleIteration'
 import { translatePhrase as uiText } from '@/i18n'
 
 const props = defineProps({
+  effectsOnly: { type: Boolean, default: false },
   datasetId: { type: [String, Number], required: true },
   canTrain: { type: Boolean, default: false }
 })
@@ -408,6 +410,7 @@ const rowSegments = (row) => {
 }
 
 async function loadStats() {
+  if (props.effectsOnly) return
   const id = datasetIdStr.value
   const seq = ++statsSeq
   if (!id) {

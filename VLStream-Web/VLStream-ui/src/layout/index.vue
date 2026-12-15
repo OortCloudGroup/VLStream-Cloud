@@ -150,7 +150,7 @@
       <!--  -->
       <button v-if="compactVideoNav && videoNavOpen" type="button" class="video-nav-shade" :aria-label="tp('收起侧边栏')" @click="videoNavOpen = false" />
       <div class="layout-content" :inert="compactVideoNav && videoNavOpen ? '' : null">
-        <router-view />
+        <router-view :key="route.meta.sampleTool ? route.path : undefined" />
       </div>
     </div>
   </div>
@@ -172,6 +172,7 @@ import { getCurrentPlatformLogo } from '@/api/platformLogo'
 import { logSafeRequestError } from '@/utils/safeRequestError.mjs'
 import { isLocalEventRoute } from '@/utils/localEventAccess.mjs'
 import { filterMenuRoutes } from '@/utils/menuAccess.mjs'
+import { annotationTools, iterationTools } from '@/utils/sampleTools.mjs'
 import { menuIsSystemAdmin, menuPermissions, navigationUser } from '@/utils/menuAccessState'
 import { sidebarDeviceStats } from '@/utils/sidebarDeviceStats.mjs'
 import { assistantKey } from '@/utils/assistantConversation.mjs'
@@ -190,6 +191,12 @@ import {
   Bell,
   Setting,
   DataAnalysis,
+  MagicStick,
+  DocumentChecked,
+  RefreshLeft,
+  TrendCharts,
+  Histogram,
+  Refresh,
   Connection,
   Search,
   Collection,
@@ -529,6 +536,8 @@ const topMenus = computed(() => allTopMenus
 const tp = source => translatePhrase(source)
 
 // menu
+const toolMenuItem = ({ path, title }) => ({ path, meta: { title, icon: title } })
+
 const menuRoutesMap = {
   'workspace': [],
   'video-aggregation': [
@@ -621,17 +630,17 @@ const menuRoutesMap = {
   'algorithm-warehouse': [
     { path: '/algorithm-management', meta: { title: '算法管理', icon: '算法管理' } },
     { path: '/llm-provider-management', meta: { title: '大模型管理', icon: '算法管理' } },
+    { path: '/data-management', meta: { title: '数据集管理', icon: '算法标注' } },
+    { path: '/smart-annotation', meta: { title: '智能标注', icon: '算法标注' } },
+    { path: '/llm-smart-annotation', meta: { title: '大模型标注', icon: '算法标注' } },
+    { path: '/algorithm-standard', meta: { title: '算法标注', icon: '算法标注' } },
+    ...annotationTools.map(toolMenuItem),
+    { path: '/algorithm-training', meta: { title: '算法训练', icon: '算法训练' } },
+    { path: '/algorithm-model', meta: { title: '算法模型', icon: '算法模型' } },
     {
-      path: '/algorithm-training-platform',
-      meta: { title: '算法训练平台', icon: '算法训练平台' },
-      children: [
-        { path: '/data-management', meta: { title: '数据集管理', icon: '算法标注' } },
-        { path: '/smart-annotation', meta: { title: '智能标注', icon: '算法标注' } },
-        { path: '/llm-smart-annotation', meta: { title: '大模型标注', icon: '算法标注' } },
-        { path: '/algorithm-standard', meta: { title: '算法标注', icon: '算法标注' } },
-        { path: '/algorithm-training', meta: { title: '算法训练', icon: '算法训练' } },
-        { path: '/algorithm-model', meta: { title: '算法模型', icon: '算法模型' } }
-      ]
+      path: 'model-iteration-menu',
+      meta: { title: '模型迭代管理', icon: '模型迭代管理' },
+      children: iterationTools.map(toolMenuItem)
     },
   ],
   'ai-computing': [
@@ -847,6 +856,12 @@ const getMenuIcon = (iconName) => {
     '区域管理': OfficeBuilding,
     '分组管理': Collection,
     '算法训练平台': School,
+    '数据增强': MagicStick,
+    '合成样本审核': DocumentChecked,
+    '模型迭代管理': Refresh,
+    '样本回流': RefreshLeft,
+    '质量分析': Histogram,
+    '增强效果分析': TrendCharts,
     '算法标注': DataAnalysis,
     '算法训练': School,
     '算法模型': Setting,

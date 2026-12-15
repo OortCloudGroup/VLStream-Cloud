@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { canAccessPage, filterMenuRoutes, isManagedMenuRoute, permissionForPage } from '../src/utils/menuAccess.mjs'
+import { datasetMenuTarget, sampleTools } from '../src/utils/sampleTools.mjs'
 import { hiddenGrantedMenuIds, selectedMenuIds, orderedVisibleGrants, changedVisibleGrants, preserveGrantableHiddenGrants } from '../src/utils/menuGrant.mjs'
 import TreeStore from '../node_modules/element-plus/es/components/tree/src/model/tree-store.mjs'
 import { setMenuPermissions, clearMenuPermissions, menuIsSystemAdmin } from '../src/utils/menuAccessState.js'
@@ -37,6 +38,33 @@ test('existing permissions remain valid and new page keys match their full paths
   assert.equal(canAccessPage('/system/roles', ['vls:menu:system:roles']), false)
   assert.equal(canAccessPage('/system/roles', ['*:*:*']), true)
   assert.equal(canAccessPage('/system/roles', null), false)
+})
+
+test('sample tools require dataset access and the comparison also needs training access', () => {
+  const data = 'vls:menu:data-management'
+  const train = 'vls:menu:algorithm-training'
+  assert.equal(new Set(sampleTools.map(tool => tool.path)).size, 5)
+  for (const mode of ['single', 'multi']) {
+    for (const tool of sampleTools) {
+      assert.ok(isManagedMenuRoute(tool.path))
+      assert.equal(canAccessPage(tool.path, [train], mode), false)
+      assert.equal(canAccessPage(tool.path, [data], mode), tool.mode !== 'effects')
+      assert.equal(canAccessPage(tool.path, [data, train], mode), true)
+      assert.equal(canAccessPage(tool.path, [], mode), false)
+    }
+  }
+})
+
+test('switching sample tools preserves only the exact current dataset id', () => {
+  const dataset = '2128562127705743362'
+  const route = { path: '/data-management', query: { project: dataset, view: 'sources' } }
+  for (const { path } of sampleTools) {
+    const target = datasetMenuTarget(path, route)
+    assert.deepEqual(target, { path, query: { dataset } })
+    assert.deepEqual(datasetMenuTarget('/data-management', target), { path: '/data-management', query: { dataset } })
+    assert.equal(datasetMenuTarget(path, { ...route, path: '/algorithm-training' }), path)
+    assert.equal(datasetMenuTarget(path, { ...route, query: { dataset: 'bad' } }), path)
+  }
 })
 
 test('filtered navigation preserves only granted leaves and their ancestors', () => {

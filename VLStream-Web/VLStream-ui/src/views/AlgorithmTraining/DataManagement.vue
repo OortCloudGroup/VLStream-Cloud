@@ -1,11 +1,23 @@
 <template>
-  <div class="data-page" v-loading="loading">
-    <el-tabs v-model="pageView" class="dataset-top-tabs" @tab-change="changePageView">
+  <div class="data-page" :class="{ 'tool-page': tool }" v-loading="loading">
+    <el-tabs v-if="!tool" v-model="pageView" class="dataset-top-tabs" @tab-change="changePageView">
       <el-tab-pane :label="$tp('数据集')" name="datasets" /><el-tab-pane :label="$tp('数据来源')" name="sources" />
     </el-tabs>
     <DatasetSources v-if="pageView === 'sources'" @use-source="useSource" />
     <template v-if="pageView === 'datasets'">
-    <header class="page-heading">
+    <header v-if="tool" class="page-heading tool-heading">
+      <div>
+        <h2>{{ $tp(route.meta.title) }}</h2>
+        <p>{{ $tp(route.meta.hint) }}</p>
+      </div>
+      <div v-if="project" class="dataset-context">
+        <el-link type="primary" :title="project.annotationName" @click="router.push({ path: '/data-management', query: { dataset: project.id } })">
+          <span>{{ project.annotationName }}</span>
+        </el-link>
+        <el-button @click="back">{{ $tp('切换数据集') }}</el-button>
+      </div>
+    </header>
+    <header v-else class="page-heading">
       <div>
         <el-button v-if="project" link @click="back">{{ $tp('← 返回数据集') }}</el-button>
         <h2>{{ project ? project.annotationName : $tp('数据集管理') }}</h2>
@@ -22,26 +34,48 @@
       </div>
     </header>
 
-    <DataWorkflowGuide :can-annotate="true" :has-project="Boolean(project)" :disabled="busy" @navigate="navigateWorkflow" />
+    <DataWorkflowGuide v-if="!tool" :can-annotate="true" :has-project="Boolean(project)" :disabled="busy" @navigate="navigateWorkflow" />
 
     <template v-if="!project">
-      <div class="filters"><el-input v-model="projectQuery.keyword" clearable :placeholder="$tp('数据集名称或编号')" @keyup.enter="loadProjects" @clear="loadProjects" /><el-button @click="loadProjects">{{ $tp('搜索') }}</el-button></div>
+      <div class="filters">
+        <strong v-if="tool">{{ $tp('选择数据集') }}</strong>
+        <el-input v-model="projectQuery.keyword" clearable :placeholder="$tp('数据集名称或编号')" @keyup.enter="searchProjects" @clear="searchProjects" />
+        <el-button @click="searchProjects">{{ $tp('搜索') }}</el-button>
+        <el-button v-if="tool" link type="primary" @click="router.push('/data-management')">{{ $tp('数据集管理') }}</el-button>
+      </div>
       <el-table :data="projects" stripe :empty-text="$tp('暂无数据集，点击右上角新建数据集开始导入数据')">
         <el-table-column prop="annotationName" :label="$tp('数据集名称')" min-width="180"><template #default="{ row }"><el-link type="primary" @click="enter(row)">{{ row.annotationName }}</el-link></template></el-table-column>
-        <el-table-column prop="projectCode" :label="$tp('数据集编号')" min-width="150" />
+        <el-table-column prop="projectCode" :label="$tp('数据集编号')" min-width="150" show-overflow-tooltip />
         <el-table-column :label="$tp('标注配置')" width="160"><template #default="{ row }">{{ typeName(row.annotationType) }}</template></el-table-column>
-        <el-table-column prop="remark" :label="$tp('数据集说明')" min-width="200" show-overflow-tooltip />
+        <el-table-column v-if="tool" prop="totalCount" :label="$tp('样本数')" width="100" align="right" />
+        <el-table-column v-if="tool" prop="annotatedCount" :label="$tp('已标注')" width="100" align="right" />
+        <el-table-column v-else prop="remark" :label="$tp('数据集说明')" min-width="200" show-overflow-tooltip />
         <el-table-column prop="createTime" :label="$tp('创建时间')" width="170" />
-        <el-table-column :label="$tp('操作')" width="340"><template #default="{ row }"><FeaturedPublishActions kind="dataset" :id="row.id" :name="row.annotationName" /><el-button link type="primary" @click="enter(row)">{{ $tp('管理数据') }}</el-button><el-button link @click="openProject(row)">{{ $tp('编辑') }}</el-button></template></el-table-column>
+        <el-table-column :label="$tp('操作')" :width="tool ? 125 : 340" fixed="right">
+          <template #default="{ row }">
+            <el-button v-if="tool" link type="primary" @click="enter(row)">{{ $tp('选择数据集') }}</el-button>
+            <template v-else>
+              <FeaturedPublishActions kind="dataset" :id="row.id" :name="row.annotationName" />
+              <el-button link type="primary" @click="enter(row)">{{ $tp('管理数据') }}</el-button>
+              <el-button link @click="openProject(row)">{{ $tp('编辑') }}</el-button>
+            </template>
+          </template>
+        </el-table-column>
       </el-table>
       <el-pagination v-model:current-page="projectQuery.page" :page-size="20" :total="projectTotal" layout="total, prev, pager, next" @current-change="loadProjects" />
     </template>
 
+    <template v-else-if="tool === 'synthetic'">
+      <SampleActions ref="sampleActions" :dataset-id="project.id" focus="synthetic" @review="showReviews" />
+      <SyntheticReview standalone :key="reviewKey" :dataset-id="String(project.id)" @upload="sampleActions?.openSynthetic()" />
+    </template>
+    <IterationAnalysis v-else-if="tool === 'quality' || tool === 'effects'" :dataset-id="project.id"
+      :can-train="canTraining" :effects-only="tool === 'effects'" />
     <template v-else>
-      <div class="stat-grid">
+      <div v-if="!tool" class="stat-grid">
         <div v-for="item in summaryCards" :key="item.label" class="stat-card"><span>{{ item.label }}</span><strong>{{ item.value }}</strong></div>
       </div>
-      <el-tabs ref="workspaceTabs" v-model="tab">
+      <el-tabs ref="workspaceTabs" v-model="tab" :class="{ 'tool-samples': tool }">
         <el-tab-pane :label="$tp('样本管理')" name="samples">
           <div class="filters sample-filters">
             <el-input v-model="query.keyword" clearable :placeholder="$tp('样本名称')" @keyup.enter="search" />
@@ -56,12 +90,12 @@
           </div>
           <div class="sample-toolbar actions">
             <span>{{ $tp('已选') }} {{ selected.length }} {{ $tp('项') }}</span>
-            <SampleActions ref="sampleActions" :key="project.id" :dataset-id="project.id" :selected="selected" :busy="busy"
+            <SampleActions ref="sampleActions" :key="project.id" :dataset-id="project.id" :selected="selected" :busy="busy" :focus="tool"
               @changed="run(refresh)" @review="showReviews" />
-            <el-button :disabled="!selected.length || busy" type="danger" plain @click="batchAction">{{ $tp('批量删除') }}</el-button>
-            <el-button :disabled="busy" @click="downloadSamples">{{ selected.length ? $tp('导出已选') : $tp('导出筛选结果') }}</el-button>
+            <el-button v-if="!tool" :disabled="!selected.length || busy" type="danger" plain @click="batchAction">{{ $tp('批量删除') }}</el-button>
+            <el-button v-if="!tool" :disabled="busy" @click="downloadSamples">{{ selected.length ? $tp('导出已选') : $tp('导出筛选结果') }}</el-button>
           </div>
-          <el-table :data="samples" row-key="id" stripe @selection-change="selected = $event" :empty-text="$tp('暂无匹配样本，可调整筛选条件或导入图片、视频')">
+          <el-table :data="samples" row-key="id" stripe @selection-change="selected = $event" :empty-text="$tp(emptySamplesText)">
             <el-table-column type="selection" width="45" />
             <el-table-column :label="$tp('样本')" min-width="230"><template #default="{ row }"><div class="sample-name">
               <el-image v-if="row.mediaType === 'image' && row.previewUrl" :src="row.previewUrl" fit="cover" @click="showSample(row)"><template #error><span class="media-icon">{{ $tp('图片') }}</span></template></el-image>
@@ -78,18 +112,18 @@
             <el-table-column :label="$tp('标签 / 类别')" min-width="160"><template #default="{ row }"><el-tag v-for="label in [...new Set([...(row.tags || []), ...(row.labels || [])])]" :key="label" size="small" class="tag">{{ label }}</el-tag><span v-if="!row.tags?.length && !row.labels?.length">—</span></template></el-table-column>
             <el-table-column :label="$tp('标注')" width="100"><template #default="{ row }">{{ row.annotationCount ? $tp('{value0} 个标注', { value0: row.annotationCount }) : $tp('未标注') }}</template></el-table-column>
             <el-table-column :label="$tp('数据集')" width="100"><template #default="{ row }">{{ $tp(splitNames[row.datasetSplit]) || $tp('未划分') }}</template></el-table-column>
-            <el-table-column :label="$tp('操作')" width="195" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="showSample(row)">{{ $tp('查看 / 编辑') }}</el-button><el-button v-if="row.mediaType === 'video'" link type="primary" :disabled="busy" @click="openVideoFrames(row)">{{ $tp('视频切图') }}</el-button></template></el-table-column>
+            <el-table-column :label="$tp('操作')" :width="tool ? 115 : 195" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="showSample(row)">{{ $tp('查看 / 编辑') }}</el-button><el-button v-if="row.mediaType === 'video'" link type="primary" :disabled="busy" @click="openVideoFrames(row)">{{ $tp('视频切图') }}</el-button></template></el-table-column>
           </el-table>
           <el-pagination v-model:current-page="query.page" v-model:page-size="query.size" :page-sizes="[20, 50, 100]" :total="sampleTotal" layout="total, sizes, prev, pager, next" @current-change="run(loadSamples)" @size-change="search" />
         </el-tab-pane>
-        <el-tab-pane :label="$tp('合成样本审核')" name="synthetic">
+        <el-tab-pane v-if="!tool" :label="$tp('合成样本审核')" name="synthetic">
           <SyntheticReview v-if="tab === 'synthetic'" :key="reviewKey" :dataset-id="String(project.id)"
             @upload="sampleActions?.openSynthetic()" @changed="run(refresh)" />
         </el-tab-pane>
-        <el-tab-pane :label="$tp('质量与增强效果')" name="analysis">
+        <el-tab-pane v-if="!tool" :label="$tp('质量与增强效果')" name="analysis">
           <IterationAnalysis v-if="tab === 'analysis'" :dataset-id="project.id" :can-train="canTraining" />
         </el-tab-pane>
-        <el-tab-pane :label="$tp('数据集划分与版本')" name="versions">
+        <el-tab-pane v-if="!tool" :label="$tp('数据集划分与版本')" name="versions">
           <div class="dataset-intro"><div><h3>{{ $tp('训练集与验证集') }}</h3><p>{{ $tp('仅划分满足条件且已有标注的图片。视频保留为原始素材；相同文件内容不会分入两个集合。') }}</p></div><div class="actions">
             <el-button type="primary" :disabled="busy" @click="openSplit">{{ $tp('划分数据集') }}</el-button><el-button :disabled="busy" @click="versionDialog = true">{{ $tp('保存当前版本') }}</el-button>
             <el-button :disabled="busy" @click="publish">{{ $tp('生成训练包') }}</el-button>
@@ -109,7 +143,7 @@
           </el-table>
         </el-tab-pane>
       </el-tabs>
-      <DatasetImportHistory v-show="tab === 'samples' || tab === 'versions'" ref="datasetHistory" :dataset-id="project.id" @completed="run(refresh)" />
+      <DatasetImportHistory v-if="!tool" v-show="tab === 'samples' || tab === 'versions'" ref="datasetHistory" :dataset-id="project.id" @completed="run(refresh)" />
     </template>
 
     </template>
@@ -210,11 +244,21 @@ const returnKinds = { false_positive: '误检', false_negative: '漏检', hard: 
 const qualityNames = { pending: '待审核', accepted: '合格', low: '低质量', excluded: '剔除' }
 
 const route = useRoute(), router = useRouter()
+const tool = route.meta.sampleTool
+const emptySamplesText = {
+  augment: '暂无匹配图片，请调整筛选条件或切换到有标注的数据集。',
+  return: '暂无匹配图片，可点击「样本回流」上传新图片。'
+}[tool] || '暂无匹配样本，可调整筛选条件或导入图片、视频'
 const loading = ref(false), busy = ref(false), project = ref(null), projects = ref([]), projectTotal = ref(0), tab = ref('samples')
 const projectQuery = reactive({ keyword: '', page: 1 })
 const samples = ref([]), selected = ref([]), sampleTotal = ref(0), stats = ref({}), versions = ref([])
 const emptyQuery = () => ({ keyword: '', tag: '', source: '', mediaType: '', returnKind: '', qualityStatus: '', annotationStatus: '', datasetSplit: '', page: 1, size: 20 })
-const query = reactive(emptyQuery())
+const sampleDefaults = () => ({
+  ...emptyQuery(),
+  mediaType: tool ? 'image' : '',
+  annotationStatus: tool === 'augment' ? 'annotated' : ''
+})
+const query = reactive(sampleDefaults())
 const annotationTypes = { object_detection: '物体检测', image_classification: '图像分类', instance_segmentation: '实例分割', semantic_segmentation: '语义分割' }
 const splitNames = { unassigned: '未划分', train: '训练集', val: '验证集' }
 const typeName = value => uiText(annotationTypes[value]) || value
@@ -224,11 +268,20 @@ const summaryCards = computed(() => [{ label: '全部样本', value: stats.value
 const run = async task => { if (busy.value) return; busy.value = true; try { return await task() } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error(error.message || uiText('操作失败，请重试')) } finally { busy.value = false } }
 const loadProjects = async () => { loading.value = true; try { const result = await api.listDataProjects(projectQuery); projects.value = result.records; projectTotal.value = result.total } catch (error) { ElMessage.error(error.message) } finally { loading.value = false } }
 const loadSamples = async () => { const result = await api.listDataSamples(project.value.id, query); samples.value = result.records; sampleTotal.value = result.total; selected.value = [] }
-const refresh = async () => { const id = project.value.id; const [summary, history, current] = await Promise.all([api.dataStatistics(id), api.listDataVersions(id), api.getDataProject(id)]); stats.value = summary; versions.value = history; project.value = current; await loadSamples() }
-const enter = row => run(async () => { project.value = row; Object.assign(query, emptyQuery()); await router.replace({ query: { dataset: row.id } }); await refresh() })
+const refresh = async () => {
+  if (['synthetic', 'quality', 'effects'].includes(tool)) return
+  const id = project.value.id
+  const [summary, history, current] = await Promise.all([api.dataStatistics(id), tool ? [] : api.listDataVersions(id), api.getDataProject(id)])
+  stats.value = summary
+  versions.value = history
+  project.value = current
+  await loadSamples()
+}
+const searchProjects = () => { projectQuery.page = 1; return loadProjects() }
+const enter = row => run(async () => { project.value = row; Object.assign(query, sampleDefaults()); await router.replace({ query: { dataset: row.id } }); await refresh() })
 const back = async () => { project.value = null; await router.replace({ query: {} }); await loadProjects() }
 const search = () => run(async () => { query.page = 1; await loadSamples() })
-const resetSearch = () => { Object.assign(query, emptyQuery()); search() }
+const resetSearch = () => { Object.assign(query, sampleDefaults()); search() }
 const annotate = () => project.value && router.push(project.value.annotationType === 'object_detection' ? { path: '/algorithm-standard', query: { annotationId: project.value.id } } : { path: '/dataset-annotation', query: { dataset: project.value.id } })
 
 const workspaceTabs = ref(null)
@@ -281,7 +334,7 @@ const saveProject = () => run(async () => {
 })
 
 const importDialog = ref(false), selectedImportSource = ref(null)
-const pageView = ref(route.query.view === 'sources' ? 'sources' : 'datasets')
+const pageView = ref(!tool && route.query.view === 'sources' ? 'sources' : 'datasets')
 const changePageView = () => router.replace({ query: { ...route.query, view: pageView.value === 'sources' ? 'sources' : undefined } })
 const showSources = () => { importDialog.value = false; pageView.value = 'sources'; changePageView() }
 const openImport = () => { importDialog.value = true }
@@ -362,11 +415,29 @@ const openCompare = row => run(async () => { compareFrom.value = row; compareTo.
 const visibleChanges = computed(() => (comparison.value?.changed || []).map(item => ({ ...item, fields: (item.fields || []).filter(field => field !== '质量') })).filter(item => item.fields.length))
 const comparisonRows = computed(() => comparison.value ? [...comparison.value.added.map(item => ({ ...item, kind: uiText('新增') })), ...comparison.value.removed.map(item => ({ ...item, kind: uiText('移除') })), ...visibleChanges.value.map(item => ({ ...item, kind: uiText('修改') }))] : [])
 
-onMounted(async () => { if ((route.query.dataset || route.query.project) && /^\d+$/.test(String(route.query.dataset || route.query.project))) await run(async () => { project.value = await api.getDataProject(route.query.dataset || route.query.project); await refresh() }); else await loadProjects() })
+onMounted(async () => {
+  const id = route.query.dataset || route.query.project
+  if (id && /^\d+$/.test(String(id))) {
+    await run(async () => { project.value = await api.getDataProject(id); await refresh() })
+  }
+  if (!project.value) await loadProjects()
+})
 </script>
 
 <style scoped>
 .data-page { padding: 24px; min-height: 100%; background: #fff; color: #303133; overflow: auto; }
+.tool-samples > :deep(.el-tabs__header) { display: none; }
+.tool-page .tool-heading { border-bottom: 1px solid #ebeef5; padding-bottom: 16px; }
+.tool-heading h2 { margin-top: 0; }
+.dataset-context { display: flex; align-items: center; gap: 14px; flex-shrink: 0; }
+.dataset-context span { max-width: 30vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tool-page .sample-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto auto; }
+.tool-page .sample-filters :is(.el-input, .el-select) { width: 100%; }
+.tool-page .sample-filters > :nth-child(5) { grid-column: 1; }
+@media (max-width: 1100px) {
+  .tool-page .sample-filters { display: flex; }
+  .tool-page .sample-filters :is(.el-input, .el-select) { width: 165px; }
+}
 .page-heading, .dataset-intro { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-bottom: 20px; }
 h2 { font-size: 22px; margin: 8px 0; } h3 { font-size: 16px; margin: 20px 0 12px; }
 .page-heading p, .dataset-intro p, .hint { color: #7c8594; font-size: 13px; line-height: 1.7; }
