@@ -129,6 +129,28 @@ class ComputeBillingProductControllerTest {
         verify(authorization,times(4)).billingPayer(client);
         verifyNoInteractions(client,accounts,paid);
     }
+    @Test void freshWorkUpInstallationNeedsNoMerchantSecretForSelfCheck() {
+        properties.setBaseUrl(ExternalBillingProperties.WORKUP_URL);
+        properties.setMerchantId("vls-compute");
+        properties.setApiKey(null);
+        assertEquals(ExternalBillingProperties.WORKUP_MERCHANT, properties.getMerchantId());
+        assertTrue((Boolean) controller.capabilities().getData().get("accountAvailable"));
+        assertEquals("本环境支持查询本人余额，暂未开放付费开机",controller.capabilities().getData().get("unavailableReason"));
+        assertFalse((Boolean) controller.capabilities().getData().get("paidAdmissionEnabled"));
+        ComputeBillingBindingController.AccountCheck consent = new ComputeBillingBindingController.AccountCheck();
+        assertThrows(ServiceException.class, () -> controller.account(consent));
+        consent.acceptBillingPermissions = true;
+        when(authorization.workUpAccount(client, payer)).thenThrow(new IllegalStateException("BILLING_NOT_AUTHORIZED"))
+            .thenReturn(null);
+        controller.account(consent);
+        verify(authorization).acceptBillingPermissions(client, payer);
+        verify(authorization,times(2)).workUpAccount(client, payer);
+        verify(client,never()).config();
+        properties.setBaseUrl("https://other.invalid");
+        assertEquals("vls-compute",properties.getMerchantId());
+        assertFalse(properties.workUpMerchant());
+    }
+
     private void configureBilling() {
         properties.setBaseUrl("https://billing-fixture.invalid");properties.setMerchantId("fixture-merchant");
         properties.setApiKey("fixture-merchant-token");properties.setMaximumHoldQuota("1000000");

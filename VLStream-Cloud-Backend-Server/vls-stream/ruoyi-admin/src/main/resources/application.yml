@@ -65,7 +65,7 @@ user:
 # Spring配置
 spring:
   config:
-    import: classpath:application-compute-legacy.yml,optional:classpath:private/compute-billing/application.yml,optional:file:./ruoyi-admin/config/application.yml
+    import: optional:classpath:application-compute-legacy.yml,optional:file:./ruoyi-admin/config/application.yml,optional:file:./config/vls-managed.yml,optional:file:/run/secrets/vls-managed.yml
   application:
     name: ${ruoyi.name}
   # 资源信息
@@ -147,7 +147,9 @@ vlstream:
   # 已配置的旧密钥优先使用，仍需保持原值；不要提交真实密钥。
   compute:
     catalog:
-      # 目录请求直接使用 vls.model-hub 的 deployment 地址和应用身份。
+      # The gateway and the backend execution identity have different privileges.
+      execution-app-id: ${VLS_COMPUTE_EXECUTION_APP_ID:}
+      execution-secret: ${VLS_COMPUTE_EXECUTION_SECRET:}
       refresh-millis: 15000
       maximum-age-millis: 60000
       snapshot-file: ${user.dir}/data/security/compute-catalog.snapshot
@@ -155,7 +157,7 @@ vlstream:
     # maximum-run-seconds 只是技术上限，maximum-hold-quota 留空表示不设固定上限。
     # 商户密钥与供应商 Token 不写入仓库：启动时用 --spring.config.additional-location
     # 指向私有配置，或放在工作目录 config/application.yml（该路径已加入 .gitignore）。
-    # Maven 默认将本机 ruoyi-admin/config/application.yml 打入 JAR 的私有资源目录。
+    # 登录后通过 WorkUp 查询本人余额。仅中心端和受管付费后端持有商户密钥。
     external-billing:
       base-url: ${VLS_BILLING_BASE_URL:https://workup.oortcloudsmart.com:2443/bus/apaas-newapi}
       merchant-id: ${VLS_BILLING_MERCHANT_ID:mch_261204172853mkNJ}

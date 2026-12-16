@@ -340,6 +340,24 @@ public class NewApiBillingClient implements ExternalBillingGateway {
     protected Reply read(String path, String bearer) {
         return request("GET", path, bearer, null, null);
     }
+    public static final String WALLET_PATH = "/vlsCompute/platform-wallet/self";
+
+    /** Only a verified user's own SSO proof goes to the fixed WorkUp host. */
+    public ComputeBillingAccountService.Account workUpAccount(ComputePlatformAuthorization.Context actor,
+                                                               SelfAuthorization authorization, BillingPayer payer) {
+        if (!properties.workUpMerchant() || authorization == null || !authorization.matches(actor)
+            || payer == null || !payer.actorId.equals(actor.getVlsUserId()) || !payer.tenantId.equals(actor.getVlsTenantId())
+            || !payer.platformSubject.equals(actor.getPlatformUserId()))
+            throw new IllegalStateException("BILLING_IDENTITY_CHANGED");
+        Map<String, String> headers = authorization.headers();
+        headers.remove("Authorization");
+        Reply reply = request("POST", WALLET_PATH, headers, null, null, true);
+        if (reply.status == 403 && "USER_GRANT_REQUIRED".equals(reply.body.path("error").asText()))
+            throw new IllegalStateException("BILLING_NOT_AUTHORIZED");
+        if (reply.status != 200) throw new IllegalStateException("BILLING_BALANCE_UNCONFIRMED");
+        return ComputeBillingAccountService.fromWorkUp(payer, reply.body);
+    }
+
     protected Reply readSelf(SelfAuthorization authorization) {
         if (authorization == null) throw new IllegalArgumentException("Verified self identity required");
         return request("GET", "/api/user/self", authorization.headers(), null, null, true);
@@ -347,7 +365,8 @@ public class NewApiBillingClient implements ExternalBillingGateway {
     /** Explicit user consent only. Missing first-use grants may be created; existing grants are never widened or restored. */
     public void acceptBillingPermissions(ComputePlatformAuthorization.Context actor, SelfAuthorization authorization,
                                          BillingPayer expectedPayer) {
-        requireMerchantConfiguration();
+        // The grant endpoint authenticates the user, never the merchant.
+        if (!properties.workUpMerchant()) requireMerchantConfiguration();
         BillingPayer current = resolveSelf(actor, authorization);
         if (expectedPayer == null || !Objects.equals(current.userId, expectedPayer.userId)
             || !Objects.equals(current.actorId, expectedPayer.actorId) || !Objects.equals(current.tenantId, expectedPayer.tenantId)
@@ -419,11 +438,13 @@ public class NewApiBillingClient implements ExternalBillingGateway {
         return request(method, path, headers, key, requestBody, false);
     }
     private Reply request(String method, String path, Map<String,String> headers, String key, String requestBody, boolean selfIdentity) {
+        boolean wallet = selfIdentity && properties.workUpMerchant() && "POST".equals(method)
+            && WALLET_PATH.equals(path) && requestBody == null;
         if (selfIdentity) {
             boolean selfRead = "GET".equals(method) && "/api/user/self".equals(path) && requestBody == null;
             boolean grantRequest = "/api/user/external-billing/authorizations".equals(path)
                 && (("GET".equals(method) && requestBody == null) || ("POST".equals(method) && requestBody != null));
-            if (key != null || !(selfRead || grantRequest))
+            if (key != null || !(selfRead || grantRequest || wallet))
                 throw new IllegalArgumentException("Only verified self and user consent may use user identity");
             requireIdentityConfiguration();
         } else requireMerchantConfiguration();
@@ -432,7 +453,8 @@ public class NewApiBillingClient implements ExternalBillingGateway {
             URI base = URI.create(properties.getBaseUrl());
             if (!"https".equalsIgnoreCase(base.getScheme()) || base.getHost() == null || base.getUserInfo() != null || base.getQuery() != null || base.getFragment() != null)
                 throw new IllegalArgumentException("Billing endpoint must be trusted HTTPS");
-            String url = base.toString().replaceAll("/+$", "") + path;
+            String url = wallet ? "https://workup.oortcloudsmart.com:2443/bus/apaas-vls-server" + WALLET_PATH
+                : base.toString().replaceAll("/+$", "") + path;
             connection = openConnection(URI.create(url));
             connection.setInstanceFollowRedirects(false); connection.setRequestMethod(method);
             connection.setConnectTimeout(5000); connection.setReadTimeout(5000);

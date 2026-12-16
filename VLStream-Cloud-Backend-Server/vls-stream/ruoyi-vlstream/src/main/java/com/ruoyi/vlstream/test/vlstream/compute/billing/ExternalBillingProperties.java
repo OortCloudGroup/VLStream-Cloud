@@ -11,6 +11,23 @@ import org.springframework.stereotype.Component;
 @Component
 @ConfigurationProperties(prefix = "vlstream.compute.external-billing")
 public class ExternalBillingProperties {
+    public static final String WORKUP_URL = "https://workup.oortcloudsmart.com:2443/bus/apaas-newapi";
+    public static final String WORKUP_MERCHANT = "mch_261204172853mkNJ";
+
+    // Resolve the retired alias only on its original billing service. Custom
+    // merchants, other origins and stored charge snapshots keep their own IDs.
+    public String getMerchantId() {
+        return "vls-compute".equals(merchantId) && workUpOrigin() ? WORKUP_MERCHANT : merchantId;
+    }
+
+    public boolean workUpMerchant() {
+        return workUpOrigin() && WORKUP_MERCHANT.equals(getMerchantId());
+    }
+
+    private boolean workUpOrigin() {
+        return WORKUP_URL.equals(baseUrl) || (WORKUP_URL + "/").equals(baseUrl);
+    }
+
     private String baseUrl;
     private String merchantId;
     private String apiKey;

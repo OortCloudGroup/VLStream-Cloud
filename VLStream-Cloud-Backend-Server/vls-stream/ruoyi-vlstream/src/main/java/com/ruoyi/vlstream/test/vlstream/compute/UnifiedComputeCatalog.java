@@ -112,7 +112,7 @@ public class UnifiedComputeCatalog {
         boolean legacy = !data.has("executionEnvironment") && !data.has("executionAppId");
         boolean coordinator = "deployment-v1".equals(data.path("leaseCoordination").asText());
         if ((data.has("leaseCoordination") && (!coordinator || legacy))
-            || (properties.usesDeploymentLeases() && !coordinator))
+            || ((properties.usesDeploymentLeases() || properties.separateIdentity()) && !coordinator))
             throw new IllegalArgumentException("Invalid execution lease coordination");
         String environment;
         if (legacy) {
@@ -121,7 +121,7 @@ public class UnifiedComputeCatalog {
         } else {
             environment = data.path("executionEnvironment").asText("");
             String appId = data.path("executionAppId").asText("");
-            if (!validEnvironment(environment) || blank(appId) || !appId.equals(properties.getDeployment().getAppId()))
+            if (!validEnvironment(environment) || blank(appId) || !appId.equals(properties.callerAppId()))
             throw new IllegalArgumentException("Invalid execution catalog assignment");
         }
         String previous = properties.getEnvironmentId();
@@ -201,6 +201,7 @@ public class UnifiedComputeCatalog {
     JsonNode request(String action, byte[] payload) {
         ModelHubProperties deployment = properties.getDeployment();
         if (blank(deployment.getAppId()) || blank(deployment.getSecretKey())) throw new IllegalArgumentException("Execution application identity required");
+        String executionApp = properties.callerAppId();
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory() {
             @Override protected void prepareConnection(HttpURLConnection connection, String method) throws java.io.IOException {
                 super.prepareConnection(connection, method); connection.setInstanceFollowRedirects(false);
@@ -216,6 +217,10 @@ public class UnifiedComputeCatalog {
             request.getHeaders().set("requesttype", "app");
             request.getHeaders().set("appid", deployment.getAppId());
             request.getHeaders().set("secretkey", deployment.getSecretKey());
+            if (properties.separateIdentity()) {
+                request.getHeaders().set("X-Vls-Execution-Id", executionApp);
+                request.getHeaders().set("X-Vls-Execution-Key", properties.getExecutionSecret());
+            }
             // The platform gateway validates its access token before deployment checks the service app.
             // Direct deployment connections may omit it; never substitute a logged-in user's token.
             if (!blank(deployment.getGuestToken())) request.getHeaders().set("accesstoken", deployment.getGuestToken());
@@ -250,7 +255,8 @@ public class UnifiedComputeCatalog {
     private String callerFingerprint() {
         ModelHubProperties deployment = properties.getDeployment();
         return ModelArtifactObjectStore.hash(deployment.getBaseUrl().trim().replaceAll("/+$", "")
-            + "\n" + deployment.getAppId() + "\n" + deployment.getSecretKey());
+            + "\n" + deployment.getAppId() + "\n" + deployment.getSecretKey()
+            + (properties.separateIdentity() ? "\n" + properties.callerAppId() + "\n" + properties.getExecutionSecret() : ""));
     }
 
     private Path snapshotPath() { return Paths.get(properties.getSnapshotFile()).toAbsolutePath().normalize(); }

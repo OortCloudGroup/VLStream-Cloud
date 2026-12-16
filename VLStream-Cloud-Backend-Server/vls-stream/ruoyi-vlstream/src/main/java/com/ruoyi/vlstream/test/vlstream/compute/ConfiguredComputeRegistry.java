@@ -399,7 +399,7 @@ public class ConfiguredComputeRegistry {
             + source.getPrivateKeyFile() + "\n" + source.getPublicKeyFingerprint() + "\n" + source.getQueueRoot());
     }
 
-    private Map<String, Object> specifications(Map<String, Object> source, boolean platform) {
+    static Map<String, Object> specifications(Map<String, Object> source, boolean platform) {
         if (source == null) return platform ? Collections.emptyMap() : null;
         Map<String, Object> result = new LinkedHashMap<>();
         for (String key : Arrays.asList("gpuLabel", "shared", "cpu", "cpuCount", "cpuUnit", "cpuModel", "memory",
@@ -619,12 +619,27 @@ public class ConfiguredComputeRegistry {
         for(ComputeNode node:jdbc.query("SELECT * FROM vls_compute_node WHERE id=?",new BeanPropertyRowMapper<>(ComputeNode.class),id))
             if(migrationPending(node))throw new ServiceException("旧算力记录尚未映射到配置资源，请管理员核对节点ID；不能移除",403);
     }
+    // Old shared assets were created under the installation tenant. Only a pinned,
+    // explicitly mapped platform asset can follow the catalog owner across that upgrade.
+    // The row, its owner and all historical job tenants remain untouched.
+    private boolean verifiedPlatformAlias(ComputeNode configured, ComputeNode row) {
+        ConfiguredComputeProperties.Resource source = configured.getCatalogDefinition();
+        return configured.isPlatformCatalogManaged() && source != null && source.isCompanyPool()
+            && source.isPublished() && !source.isDeleted() && !empty(source.getTenantId())
+            && "000000".equals(row.getTenantId()) && "PLATFORM".equals(row.getResourceScope())
+            && row.getId() != null && row.getId() > 0 && source.getLegacyNodeIds().contains(row.getId())
+            && Objects.equals(aliases.get(row.getId()), configured.getId())
+            && ComputeDeploymentSshIdentity.KEY.equals(row.getAuthMode()) && !row.isPasswordConfigured()
+            && !empty(row.getHostKey()) && Objects.equals(configured.getHostKey(), row.getHostKey());
+    }
+
     private boolean sameTarget(ComputeNode configured, ComputeNode row) {
         if(official(configured))return "autodl".equals(row.getProvider())&&Objects.equals(configured.getProviderInstanceId(),row.getProviderInstanceId())
             &&Objects.equals(configured.getHost(),row.getHost())&&configured.getPort()==row.getPort()&&Objects.equals(configured.getUsername(),row.getUsername())
             &&Objects.equals(configured.getPythonPath(),row.getPythonPath())&&Objects.equals(configured.getWorkDir(),row.getWorkDir());
         return configured.getHost() != null && "self".equals(row.getProvider())
-            && Objects.equals(configured.getTenantId(), row.getTenantId()) && Objects.equals(configured.getHost(), row.getHost())
+            && (Objects.equals(configured.getTenantId(), row.getTenantId()) || verifiedPlatformAlias(configured, row))
+            && Objects.equals(configured.getHost(), row.getHost())
             && configured.getPort() == row.getPort() && Objects.equals(configured.getUsername(), row.getUsername())
             && configured.getGpuIndex() == row.getGpuIndex() && Objects.equals(configured.getPythonPath(), row.getPythonPath())
             && Objects.equals(configured.getWorkDir(), row.getWorkDir()) && ComputeSharedQueueService.MODE.equals(row.getSchedulingMode())

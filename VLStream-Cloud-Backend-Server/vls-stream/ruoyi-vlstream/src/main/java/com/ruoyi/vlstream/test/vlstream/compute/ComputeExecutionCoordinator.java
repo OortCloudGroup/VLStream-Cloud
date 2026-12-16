@@ -34,7 +34,7 @@ public class ComputeExecutionCoordinator {
     public String scopeFingerprint() {
         if (!properties.configured()) throw unavailable();
         ModelHubProperties remote = properties.getDeployment();
-        return ModelArtifactObjectStore.hash(remote.getBaseUrl().trim().replaceAll("/+$", "") + "\n" + remote.getAppId());
+        return ModelArtifactObjectStore.hash(remote.getBaseUrl().trim().replaceAll("/+$", "") + "\n" + properties.callerAppId());
     }
 
     public boolean acquire(Long nodeId, String jobRef) {

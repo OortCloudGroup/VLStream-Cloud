@@ -186,28 +186,14 @@
         <finalName>vls-stream</finalName>
 <!--        <finalName>${project.artifactId}</finalName>-->
         <plugins>
-            <!-- Private deployment defaults travel with the JAR, not with Git. -->
+            <!-- Never ship local credentials, even after a non-clean upgrade. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-resources-plugin</artifactId>
-                <executions>
-                    <execution>
-                        <id>embed-compute-billing</id>
-                        <phase>process-resources</phase>
-                        <goals><goal>copy-resources</goal></goals>
-                        <configuration>
-                            <outputDirectory>${project.build.outputDirectory}/private/compute-billing</outputDirectory>
-                            <overwrite>true</overwrite>
-                            <resources>
-                                <resource>
-                                    <directory>${project.basedir}/config</directory>
-                                    <filtering>false</filtering>
-                                    <includes><include>application.yml</include></includes>
-                                </resource>
-                            </resources>
-                        </configuration>
-                    </execution>
-                </executions>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>${maven-jar-plugin.version}</version>
+                <configuration>
+                    <excludes><exclude>private/compute-billing/**</exclude></excludes>
+                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.springframework.boot</groupId>

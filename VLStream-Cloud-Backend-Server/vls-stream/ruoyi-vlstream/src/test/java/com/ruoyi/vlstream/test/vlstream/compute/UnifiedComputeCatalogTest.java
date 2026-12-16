@@ -98,6 +98,38 @@ public class UnifiedComputeCatalogTest {
         jdbc.update("INSERT INTO vls_cloud_training_job VALUES('active',?,?,?,'RUNNING')", node.getId(), options, node.getWorkDir() + "/active");
     }
 
+    @Test void publicDirectoryProjectsOnlyDisplayFieldsAndNeverGrantsExecution() throws Exception {
+        WorkUpPublicMarket directory = new WorkUpPublicMarket(properties, registry, json);
+        ObjectNode row = json.createObjectNode().put("name","Shared").put("billingType","FREE")
+            .put("id","-99").put("canManage",true).put("schedulable",true).put("canClaim",true);
+        row.putObject("specifications").put("gpuLabel","P100").put("password","private");
+        ComputeMarketService.Resource result = directory.project(row, 0);
+        assertEquals("public-0", result.getId());
+        assertEquals("UNKNOWN",result.getExecutionOccupancy());
+        assertFalse(result.isCanManage() || result.isCanClaim() || result.isSchedulable() || result.isCanOperate());
+        assertEquals(Collections.singletonMap("gpuLabel","P100"),result.getSpecifications());
+        assertTrue(registry.allIds().isEmpty());
+    }
+
+    @Test void legacyPlatformRowNeedsBothExplicitAliasAndVerifiedExecutionTarget() throws Exception {
+        ConfiguredComputeProperties.Resource value = resource(1);
+        install(value, value);
+        ComputeNode old = new ComputeNode();
+        org.springframework.beans.BeanUtils.copyProperties(registry.resolve(-300L), old);
+        old.setId(300L); old.setConfigurationManaged(false); old.setTenantId("000000");
+        old.setAuthMode(ComputeDeploymentSshIdentity.KEY); old.setConfigurationPassword(null);
+        assertTrue(registry.replaces(old));
+        assertEquals("000000", old.getTenantId());
+        old.setTenantId("another-tenant"); assertFalse(registry.replaces(old));
+        old.setTenantId("000000"); old.setResourceScope("PRIVATE"); assertFalse(registry.replaces(old));
+        old.setResourceScope("PLATFORM"); old.setHostKey(null); assertFalse(registry.replaces(old));
+        old.setHostKey("different"); assertFalse(registry.replaces(old));
+        old.setHostKey(value.getHostKey()); old.setPasswordCipher("other"); assertFalse(registry.replaces(old));
+        old.setPasswordCipher(null); old.setId(301L); assertFalse(registry.replaces(old));
+        old.setId(300L); old.setWorkDir("/other"); assertFalse(registry.replaces(old));
+        old.setWorkDir(value.getWorkDir()); old.setGpuIndex(1); assertFalse(registry.replaces(old));
+    }
+
     @Test void additionalPrivateNetworkMachineUsesApprovedCatalogIdentityAndPasswordWithoutHardcodedHosts() throws Exception {
         ConfiguredComputeProperties.Resource value = resource(1);
         value.setSpecifications(new LinkedHashMap<>()); value.getSpecifications().put("cpuCount", 32); value.getSpecifications().put("password", "never-public");
@@ -333,6 +365,46 @@ public class UnifiedComputeCatalogTest {
             commit.countDown(); submit.get(5, TimeUnit.SECONDS); refresh.get(5, TimeUnit.SECONDS);
             assertEquals("192.168.55.10", registry.resolve(-300L).getHost());
         } finally { commit.countDown(); pool.shutdownNow(); }
+    }
+
+    @Test void separateIdentityRequiresBothValuesAndCoordinatedAssignment() throws Exception {
+        properties.setExecutionAppId("vm-app");
+        UnifiedComputeCatalog catalog = new UnifiedComputeCatalog(properties, registry, cipher, json);
+        assertThrows(IllegalStateException.class, () -> catalog.request("executionCatalog", new byte[0]));
+        String secret = "fixture-execution-secret-000000000001";
+        properties.setExecutionSecret(secret);
+        properties.setSnapshotFile(testDirectory().resolve("vm.snapshot").toString());
+        ObjectNode response = document(resource(1));
+        ObjectNode data = (ObjectNode) response.path("data");
+        Set<String> calls = ConcurrentHashMap.newKeySet();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/compute/v1/", exchange -> {
+            com.sun.net.httpserver.Headers h = exchange.getRequestHeaders();
+            boolean ok = "catalog-app".equals(h.getFirst("appid")) && "catalog-app-secret".equals(h.getFirst("secretkey"))
+                && "vm-app".equals(h.getFirst("X-Vls-Execution-Id")) && secret.equals(h.getFirst("X-Vls-Execution-Key"));
+            if (ok) calls.add(exchange.getRequestURI().getPath());
+            byte[] body = response.toString().getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(ok ? 200 : 403, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        properties.getDeployment().setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort());
+        try {
+            data.put("executionAppId", "vm-app");
+            catalog.refresh();
+            assertNull(properties.getEnvironmentId());
+            data.put("leaseCoordination", "deployment-v1").put("executionAppId", "catalog-app");
+            catalog.refresh();
+            assertNull(properties.getEnvironmentId());
+            data.put("executionAppId", "vm-app");
+            catalog.refresh();
+            assertTrue(properties.usesDeploymentLeases());
+            registry.requireAdmission(registry.resolve(-300L));
+            for (String action : Arrays.asList("executionAcquire", "executionOccupancy", "executionRelease"))
+                catalog.request(action, "{}".getBytes(StandardCharsets.UTF_8));
+            assertEquals(4, calls.size());
+        } finally { server.stop(0); }
     }
 
     @Test void authenticatedHttpCatalogCachesOnlyEncryptedContentAndRecoversDuringOutage() throws Exception {

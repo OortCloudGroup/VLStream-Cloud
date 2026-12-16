@@ -108,6 +108,13 @@ public class ComputePlatformAuthorizationService implements ComputePlatformAutho
         Context actor=requireIdentity();
         return billing.resolveSelf(actor, verifiedSelf(actor).authorization);
     }
+    public com.ruoyi.vlstream.test.vlstream.compute.billing.ComputeBillingAccountService.Account workUpAccount(
+            com.ruoyi.vlstream.test.vlstream.compute.billing.NewApiBillingClient billing,
+            com.ruoyi.vlstream.test.vlstream.compute.billing.BillingPayer payer) {
+        Context actor = requireIdentity();
+        return billing.workUpAccount(actor, verifiedSelf(actor).authorization, payer);
+    }
+
     public void acceptBillingPermissions(com.ruoyi.vlstream.test.vlstream.compute.billing.NewApiBillingClient billing,
                                          com.ruoyi.vlstream.test.vlstream.compute.billing.BillingPayer payer) {
         Context actor=requireIdentity();

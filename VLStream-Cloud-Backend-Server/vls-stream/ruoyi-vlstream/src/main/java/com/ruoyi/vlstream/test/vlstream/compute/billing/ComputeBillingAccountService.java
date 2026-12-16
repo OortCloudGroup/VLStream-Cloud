@@ -71,6 +71,24 @@ public class ComputeBillingAccountService {
         return new Account(payer, actual, result.charge);
     }
 
+    static Account fromWorkUp(BillingPayer payer, JsonNode view) {
+        if (!payer.userId.equals(view.path("userId").asText()))
+            throw new IllegalStateException("BILLING_IDENTITY_CHANGED");
+        com.fasterxml.jackson.databind.node.ObjectNode config = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode();
+        config.set("quota_unit", view.get("quotaUnit"));
+        config.set("settlement_currency", view.get("currency"));
+        config.set("conversion_version", view.get("conversionVersion"));
+        com.fasterxml.jackson.databind.node.ObjectNode conversion = config.putObject("quota_per_currency_unit");
+        conversion.set("numerator", view.get("numerator"));
+        conversion.set("denominator", view.get("denominator"));
+        com.fasterxml.jackson.databind.node.ObjectNode balance = config.objectNode();
+        balance.set("balance_quota", view.get("balanceQuota"));
+        balance.set("held_quota", view.get("heldQuota"));
+        balance.set("available_quota", view.get("availableQuota"));
+        balance.set("balance_version", view.get("balanceVersion"));
+        return new Account(payer, config, balance);
+    }
+
     private static String amount(JsonNode node, String name) {
         return ExactQuota.integer(BillingSnapshot.required(node, name), false).toString();
     }

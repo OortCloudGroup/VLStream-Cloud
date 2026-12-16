@@ -15,6 +15,21 @@ import org.springframework.stereotype.Component;
 @ConfigurationProperties(prefix = "vlstream.compute.catalog")
 public class ComputeCatalogProperties {
     private final ModelHubProperties deployment;
+    private String executionAppId;
+    private String executionSecret;
+
+    boolean separateIdentity() {
+        return executionAppId != null && !executionAppId.isEmpty()
+            || executionSecret != null && !executionSecret.isEmpty();
+    }
+
+    String callerAppId() {
+        if (!separateIdentity()) return deployment.getAppId();
+        if (executionAppId == null || executionAppId.trim().isEmpty() || executionAppId.equals(deployment.getAppId())
+            || executionSecret == null || executionSecret.trim().length() < 32 || executionSecret.equals(deployment.getSecretKey()))
+            throw new IllegalStateException("Invalid compute execution identity");
+        return executionAppId;
+    }
     @Getter(AccessLevel.NONE)
     @Setter(AccessLevel.NONE)
     private volatile String assignedEnvironmentId;

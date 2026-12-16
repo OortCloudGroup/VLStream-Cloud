@@ -14,6 +14,7 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class CompanyComputeMarketProjection {
     private final CompanyComputeOfferService offers;
+    @org.springframework.beans.factory.annotation.Autowired private WorkUpPublicMarket publicMarket;
 
     @Around(value = "execution(* com.ruoyi.vlstream.test.vlstream.compute.ComputeMarketService.list(boolean)) && args(selection)", argNames = "call,selection")
     @SuppressWarnings("unchecked")
@@ -25,6 +26,13 @@ public class CompanyComputeMarketProjection {
             catch (NumberFormatException invalidId) { return false; }
         });
         if (selection) return result;
+        if (publicMarket != null) {
+            List<ComputeMarketService.Resource> publicOffers = publicMarket.offers();
+            if (!publicOffers.isEmpty()) {
+                result.addAll(publicOffers);
+                return result;
+            }
+        }
         // The authenticated list is not paginated; fetch in bounded SQL batches without dropping supply.
         for (int offset = 0; ; offset += 200) {
             List<ComputeMarketService.Resource> batch = offers.marketResources(200, offset);

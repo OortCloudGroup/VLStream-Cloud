@@ -50,8 +50,11 @@ public class ComputeBillingBindingController {
         Map<String,Object> view=new LinkedHashMap<>();
         boolean clientAvailable=clients.getIfAvailable()!=null;
         view.put("identityAvailable",properties.hasIdentityConfiguration()&&clientAvailable);
-        view.put("accountAvailable",properties.hasMerchantConfiguration()&&clientAvailable);
+        view.put("accountAvailable",(properties.workUpMerchant() || properties.hasMerchantConfiguration()) && clientAvailable);
         String reason=properties.unavailableReason();
+        if (!workUpHost && properties.workUpMerchant() && !properties.hasMerchantConfiguration()) {
+            reason = "本环境支持查询本人余额，暂未开放付费开机";
+        }
         if(reason==null)try {
             if(properties.getHoldStopLeadSeconds()<billingPolicy.checkedStopBudgetSeconds(properties.getVerifiedProviderStopSeconds()))
                 reason="余额到期停机提前量未覆盖可靠停机预算";
@@ -60,6 +63,9 @@ public class ComputeBillingBindingController {
         view.put("unavailableReason",reason==null&&!clientAvailable?"平台计费客户端不可用，请检查服务启动错误":reason);
         return R.data(view);
     }
+    @org.springframework.beans.factory.annotation.Value("${vls.workup.wallet.enabled:false}")
+    private boolean workUpHost;
+
     public static class AccountCheck {
         public boolean acceptBillingPermissions;
     }
@@ -67,6 +73,18 @@ public class ComputeBillingBindingController {
     @PostMapping("/account/check")
     public R<ComputeBillingAccountService.Account> account(@RequestBody AccountCheck request){
         if(request==null||!request.acceptBillingPermissions)throw new ServiceException("请先确认平台余额查询与GPU计费权限");
+        if (!workUpHost && properties.workUpMerchant()) {
+            NewApiBillingClient client = identityClient();
+            BillingPayer payer = newOperationPayer(client);
+            try {
+                try { return R.data(authorization.workUpAccount(client, payer)); }
+                catch (IllegalStateException missing) {
+                    if (!"BILLING_NOT_AUTHORIZED".equals(missing.getMessage())) throw missing;
+                    authorization.acceptBillingPermissions(client, payer);
+                    return R.data(authorization.workUpAccount(client, payer));
+                }
+            } catch (IllegalStateException failure) { throw accountFailure(failure); }
+        }
         NewApiBillingClient client=merchantClient();
         BillingPayer payer=newOperationPayer(client);
         com.fasterxml.jackson.databind.JsonNode config=client.config();

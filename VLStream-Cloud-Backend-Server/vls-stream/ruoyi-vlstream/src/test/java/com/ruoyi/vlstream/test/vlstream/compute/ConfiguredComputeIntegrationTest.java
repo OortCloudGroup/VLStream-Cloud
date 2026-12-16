@@ -184,11 +184,15 @@ public class ConfiguredComputeIntegrationTest {
         ComputeCatalogProperties bound=new ComputeCatalogProperties(deployment);
         org.springframework.boot.context.properties.bind.Binder.get(environment).bind("vlstream.compute.catalog",org.springframework.boot.context.properties.bind.Bindable.ofInstance(bound));
         assertTrue(bound.configured());assertFalse(deployment.getAppId().isEmpty());assertFalse(deployment.getSecretKey().isEmpty());
-        for(org.springframework.core.env.PropertySource<?> source:new org.springframework.boot.env.YamlPropertySourceLoader().load("legacy-compute-yml",new org.springframework.core.io.FileSystemResource(build.resolve("ruoyi-admin/src/main/resources/application-compute-legacy.yml").toFile())))environment.getPropertySources().addLast(source);
-        ConfiguredComputeProperties legacy=org.springframework.boot.context.properties.bind.Binder.get(environment).bind("vlstream.compute.company-resources",org.springframework.boot.context.properties.bind.Bindable.of(ConfiguredComputeProperties.class)).get();
-        assertEquals(3,legacy.getResources().size());
-        assertEquals(Arrays.asList(-173L,-99L,-6000L),legacy.getResources().stream().map(ConfiguredComputeProperties.Resource::getNodeId).collect(java.util.stream.Collectors.toList()));
-        assertEquals(new java.math.BigDecimal("13.00"),legacy.getResources().get(2).getFixedPrice().getPerInstanceHour());
+        assertTrue(environment.getProperty("spring.config.import").contains("optional:classpath:application-compute-legacy.yml"));
+        // Older installations may retain this operator-owned file. A clean checkout has no private asset list.
+        if (java.nio.file.Files.isRegularFile(build.resolve("ruoyi-admin/src/main/resources/application-compute-legacy.yml"))) {
+            for(org.springframework.core.env.PropertySource<?> source:new org.springframework.boot.env.YamlPropertySourceLoader().load("legacy-compute-yml",new org.springframework.core.io.FileSystemResource(build.resolve("ruoyi-admin/src/main/resources/application-compute-legacy.yml").toFile())))environment.getPropertySources().addLast(source);
+            ConfiguredComputeProperties legacy=org.springframework.boot.context.properties.bind.Binder.get(environment).bind("vlstream.compute.company-resources",org.springframework.boot.context.properties.bind.Bindable.of(ConfiguredComputeProperties.class)).get();
+            assertEquals(3,legacy.getResources().size());
+            assertEquals(Arrays.asList(-173L,-99L,-6000L),legacy.getResources().stream().map(ConfiguredComputeProperties.Resource::getNodeId).collect(java.util.stream.Collectors.toList()));
+            assertEquals(new java.math.BigDecimal("13.00"),legacy.getResources().get(2).getFixedPrice().getPerInstanceHour());
+        }
         environment.getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource("deployment-target",Collections.singletonMap("VLS_MODEL_HUB_BASE_URL","https://deployment.example/bus/apaas-deployment-service")));
         org.springframework.boot.context.properties.bind.Binder.get(environment).bind("vls.model-hub",org.springframework.boot.context.properties.bind.Bindable.ofInstance(deployment));
         assertSame(deployment,bound.getDeployment());

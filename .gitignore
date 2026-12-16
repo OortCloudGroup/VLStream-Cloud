@@ -47,6 +47,10 @@ Thumbs.db
 /tools/compute/*
 !/tools/compute/bootstrap-autodl.sh
 !/tools/compute/prepare-presets.py
+!/tools/compute/provision_compute.py
+!/tools/compute/test_provision_compute.py
+!/tools/compute/Test-ComputePackage.ps1
+**/vls-managed.yml
 !/tools/ipc/
 /tools/ipc/*
 !/tools/ipc/prepare_gateway_deployment.py
@@ -60,6 +64,7 @@ Antigravity/
 **/data/security/
 /VLStream-Cloud-Backend-Server/vls-stream/ruoyi-admin/src/test/**
 !/VLStream-Cloud-Backend-Server/vls-stream/ruoyi-admin/src/test/**/
+!/VLStream-Cloud-Backend-Server/vls-stream/ruoyi-admin/src/test/java/com/ruoyi/web/controller/compat/tenant/WorkUpWalletFilterTest.java
 !/VLStream-Cloud-Backend-Server/vls-stream/ruoyi-admin/src/test/java/com/ruoyi/web/controller/compat/LocationTaskEventDeletionTest.java
 !/VLStream-Cloud-Backend-Server/vls-stream/ruoyi-admin/src/test/java/com/ruoyi/web/controller/compat/EventLocationServiceTest.java
 !/VLStream-Cloud-Backend-Server/vls-stream/ruoyi-admin/src/test/java/com/ruoyi/web/controller/compat/TenantActiveSafetyEventReportServiceTest.java
