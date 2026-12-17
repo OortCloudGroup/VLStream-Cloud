@@ -36,9 +36,9 @@ html {
   --common-border-radius: 6px;
 
   /* 主题色及表格操作列按钮背景 */
-  --el-color-primary: #1A53FF;
-  --el-color-primary-hb: #E8EDFF;
-  --el-color-primary-hb2: #D1DCFF;
+  --el-color-primary: #4086F5;
+  --el-color-primary-hb: #ECF3FE;
+  --el-color-primary-hb2: #D5E4FD;
 
   /* 地图颜色-原来的色值 */
   --data-resources-item-background-color_1: #031e42;
@@ -92,16 +92,16 @@ html {
 
 :root[theme='streamCloud'] {
   /*主题色*/
-  --el-color-primary: #1A53FF !important;
+  --el-color-primary: #4086F5 !important;
 
   /*鼠标悬浮到按钮 的颜色 */
-  --el-color-primary-light-3: rgba(26, 83, 255, 0.7) !important;
+  --el-color-primary-light-3: rgba(64, 134, 245, 0.7) !important;
   /*鼠标按下的颜色*/
-  --el-color-primary-dark-2: #1A53FF !important;
+  --el-color-primary-dark-2: #336BC4 !important;
   /* disable 的颜色*/
-  --el-color-primary-light-5: #1A53FF !important;
-  --el-color-primary-hb: #E8EDFF !important;
-  --el-color-primary-hb2: #D1DCFF !important;
+  --el-color-primary-light-5: #A0C2FA !important;
+  --el-color-primary-hb: #ECF3FE !important;
+  --el-color-primary-hb2: #D5E4FD !important;
   --header-right_info: #fff !important;
 }
 

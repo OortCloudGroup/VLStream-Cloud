@@ -15,7 +15,14 @@
     popper-class="popover_panel"
   >
     <template #reference>
-      <button type="button" class="apps-entry" :aria-label="uiText('应用')" @click="handleEntryClick"><img :src="gridIcon" alt=""></button>
+      <button type="button" class="apps-entry" :aria-label="uiText('应用')" @click="handleEntryClick">
+        <svg class="apps-entry-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="2" y="2" width="9" height="9" rx="2.6" fill="currentColor"/>
+          <rect x="13.6" y="2.6" width="7.8" height="7.8" rx="2" stroke="currentColor" stroke-width="1.8"/>
+          <rect x="2" y="13.6" width="9" height="9" rx="2.6" fill="currentColor"/>
+          <rect x="13.6" y="13.6" width="9" height="9" rx="2.6" fill="currentColor"/>
+        </svg>
+      </button>
     </template>
     <PlatformModuleAppsPopover v-if="appsVisible" :user-id="platformUserId" :tenant-id="platformTenantId" @open-app="openApp" @more-apps="openAppMarket" />
   </el-popover>
@@ -29,7 +36,6 @@ import { getPlatformAccessToken } from '@/utils/request'
 import { openApaasWebPage } from '@/utils/apaasApiBase'
 import { redirectToPlatformLogin } from '@/utils/platformSession'
 import { translatePhrase as uiText } from '@/i18n'
-import gridIcon from '@/assets/img/svg/platform-grid-blue.svg'
 import PlatformModuleAppsPopover from './PlatformModuleAppsPopover.vue'
 
 const appsVisible = ref(false)
@@ -90,11 +96,16 @@ const openAppMarket = async() => {
   align-items: center;
   justify-content: center;
   border: 0;
+  color: #55565a;
   background: transparent;
   cursor: pointer;
+  transition: color 0.2s ease;
 
-  &:hover { border-radius: 4px; }
+  &:hover {
+    color: var(--el-color-primary, #4086F5);
+    border-radius: 4px;
+  }
 
-  img { width: 24px; height: 24px; display: block; }
+  .apps-entry-icon { width: 24px; height: 24px; display: block; }
 }
 </style>

@@ -207,20 +207,21 @@ const select = async code => {
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: #2856a5;
+  color: var(--el-text-color-regular, #303133);
   font-size: 14px;
   line-height: 1;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
 .locale-picker-trigger:hover,
 .locale-picker-trigger.is-open {
-  background: #f3f7fd;
+  color: var(--el-color-primary, #4086F5);
+  background: var(--vls-shell-hover-bg, rgba(23, 34, 64, 0.06));
 }
 
 .locale-picker-trigger:focus-visible {
-  outline: 2px solid #2856a5;
+  outline: 2px solid var(--el-color-primary, #4086F5);
   outline-offset: 2px;
 }
 
@@ -331,7 +332,7 @@ const select = async code => {
 }
 
 .locale-picker-item.is-selected {
-  color: #2856a5;
+  color: var(--el-color-primary, #4086F5);
   font-weight: 600;
 }
 
@@ -351,7 +352,7 @@ const select = async code => {
 }
 
 .locale-picker-check {
-  color: #2856a5;
+  color: var(--el-color-primary, #4086F5);
   flex-shrink: 0;
 }
 

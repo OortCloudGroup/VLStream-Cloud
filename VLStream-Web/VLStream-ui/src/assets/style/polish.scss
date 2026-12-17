@@ -4,17 +4,17 @@
 // styling belongs in the page component.
 
 :root {
-  /* Brand scale derived from #1A53FF (Element Plus only ships tints for its
+  /* Brand scale derived from #4086F5 (Element Plus only ships tints for its
      default blue, so hover/disabled states previously fell back to #409eff). */
-  --el-color-primary: #1A53FF;
-  --el-color-primary-light-3: #5F87FF;
-  --el-color-primary-light-5: #8DA9FF;
-  --el-color-primary-light-7: #BACBFF;
-  --el-color-primary-light-8: #D1DDFF;
-  --el-color-primary-light-9: #E8EEFF;
-  --el-color-primary-dark-2: #1542CC;
-  --el-color-primary-hb: #EEF2FF;
-  --el-color-primary-hb2: #DDE6FF;
+  --el-color-primary: #4086F5;
+  --el-color-primary-light-3: #79AAF8;
+  --el-color-primary-light-5: #A0C2FA;
+  --el-color-primary-light-7: #C6DBFC;
+  --el-color-primary-light-8: #D9E7FD;
+  --el-color-primary-light-9: #ECF3FE;
+  --el-color-primary-dark-2: #336BC4;
+  --el-color-primary-hb: #ECF3FE;
+  --el-color-primary-hb2: #D5E4FD;
 
   --el-color-success: #16A34A;
   --el-color-success-light-3: #5CBF80;
@@ -49,7 +49,7 @@
   --el-fill-color-light: #F6F8FB;
   --el-fill-color-lighter: #F9FAFC;
   --el-fill-color-blank: #FFFFFF;
-  --el-bg-color-page: #F5F7FA;
+  --el-bg-color-page: #F1F2F6;
 
   --el-border-radius-base: 8px;
   --el-border-radius-small: 6px;
@@ -64,9 +64,11 @@
   --el-overlay-color-lighter: rgba(15, 23, 42, 0.35) !important;
   --el-transition-duration: 0.22s;
 
-  --vls-page-bg: #F5F7FA;
+  --vls-page-bg: #F1F2F6;
+  --vls-shell-bg: #F1F2F6;
+  --vls-shell-hover-bg: rgba(23, 34, 64, 0.06);
   --vls-surface: #FFFFFF;
-  --vls-ring: 0 0 0 3px rgba(26, 83, 255, 0.14);
+  --vls-ring: 0 0 0 3px rgba(64, 134, 245, 0.16);
   --vls-shadow-sm: 0 1px 2px rgba(23, 34, 64, 0.04), 0 1px 3px rgba(23, 34, 64, 0.04);
   --vls-ease: cubic-bezier(0.2, 0, 0, 1);
 }
@@ -85,7 +87,7 @@ body,
 }
 
 ::selection {
-  background: rgba(26, 83, 255, 0.16);
+  background: rgba(64, 134, 245, 0.16);
 }
 
 /* Thin, quiet scrollbars for inner scroll areas (page scrollbars stay hidden). */
@@ -110,7 +112,7 @@ body,
 }
 
 :focus-visible {
-  outline: 2px solid rgba(26, 83, 255, 0.5);
+  outline: 2px solid rgba(64, 134, 245, 0.5);
   outline-offset: 2px;
 }
 
@@ -136,11 +138,11 @@ body,
 
 .el-button--primary:not(.is-plain):not(.is-link):not(.is-text):not(.is-disabled) {
   background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0));
-  box-shadow: 0 1px 2px rgba(26, 83, 255, 0.18), 0 2px 6px -1px rgba(26, 83, 255, 0.24);
+  box-shadow: 0 1px 2px rgba(64, 134, 245, 0.18), 0 2px 6px -1px rgba(64, 134, 245, 0.24);
 }
 
 .el-button--primary:not(.is-plain):not(.is-link):not(.is-text):not(.is-disabled):hover {
-  box-shadow: 0 2px 4px rgba(26, 83, 255, 0.2), 0 6px 14px -4px rgba(26, 83, 255, 0.4);
+  box-shadow: 0 2px 4px rgba(64, 134, 245, 0.2), 0 6px 14px -4px rgba(64, 134, 245, 0.36);
 }
 
 .el-button:not(.is-link):not(.is-text):not(.is-disabled):active {
@@ -299,7 +301,7 @@ body,
   background-color: var(--el-color-primary);
   border-color: var(--el-color-primary);
   color: #FFFFFF;
-  box-shadow: 0 2px 6px -1px rgba(26, 83, 255, 0.4);
+  box-shadow: 0 2px 6px -1px rgba(64, 134, 245, 0.36);
 }
 
 .el-pagination.is-background .btn-prev:disabled,
@@ -564,8 +566,8 @@ body,
   box-sizing: border-box;
   width: 32px;
   height: 32px;
-  border: 3px solid var(--el-color-primary-light-8, #D1DDFF);
-  border-top-color: var(--el-color-primary, #1A53FF);
+  border: 3px solid var(--el-color-primary-light-8, #D9E7FD);
+  border-top-color: var(--el-color-primary, #4086F5);
   border-radius: 50%;
   animation: vls-loading-spin 1s linear infinite;
   will-change: transform;
@@ -597,7 +599,7 @@ html.vls-low-performance .rtsp-player-container .loading-spinner {
 
 html.vls-low-performance .el-loading-spinner:not(:has(.el-loading-text))::after {
   content: var(--vls-loading-label, "Loading");
-  color: var(--el-color-primary, #1A53FF);
+  color: var(--el-color-primary, #4086F5);
   font-size: 12px;
   line-height: 1.5;
 }

@@ -21,8 +21,8 @@
           <template v-else>
             <div class="logo-icon">
             <svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <circle cx="20" cy="20" r="18" fill="white" stroke="#1A53FF" stroke-width="2"/>
-              <text x="20" y="25" text-anchor="middle" fill="#1A53FF" font-family="Arial, sans-serif" font-size="14" font-weight="bold">VLS</text>
+              <circle cx="20" cy="20" r="18" fill="white" stroke="currentColor" stroke-width="2"/>
+              <text x="20" y="25" text-anchor="middle" fill="currentColor" font-family="Arial, sans-serif" font-size="14" font-weight="bold">VLS</text>
             </svg>
             </div>
             <h2>VLStream Cloud</h2>
@@ -899,7 +899,7 @@ const getMenuIcon = (iconName) => {
   height: 100vh;
   display: flex;
   flex-direction: column;
-  background: var(--vls-page-bg, #f5f7fa);
+  background: var(--vls-page-bg, #f1f2f6);
 }
 
 .header-content {
@@ -921,11 +921,7 @@ const getMenuIcon = (iconName) => {
 }
 
 .logo h2 {
-  color: #1A53FF;
-  background: linear-gradient(90deg, #1A53FF 0%, #4C6FFF 60%, #6A5CFF 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
+  color: var(--el-color-primary, #4086F5);
   font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.2px;
@@ -942,6 +938,7 @@ const getMenuIcon = (iconName) => {
   display: flex;
   align-items: center;
   justify-content: center;
+  color: var(--el-color-primary, #4086F5);
 }
 
 .logo-icon svg {
@@ -963,13 +960,16 @@ const getMenuIcon = (iconName) => {
 }
 
 /*  */
-.sidebar-toggle {
+.logo .sidebar-toggle {
   margin-inline-start: 12px;
   flex-shrink: 0;
+  color: #55565a;
+  transition: color 0.2s ease, opacity 0.2s ease;
 }
 
-.sidebar-toggle:hover {
-  color: var(--el-color-primary);
+.logo .sidebar-toggle:hover {
+  color: var(--el-color-primary, #4086F5);
+  opacity: 1;
 }
 
 /* menu */
@@ -1008,7 +1008,7 @@ const getMenuIcon = (iconName) => {
 
 .menu-item:hover {
   color: var(--el-color-primary);
-  background-color: var(--el-fill-color-light);
+  background-color: var(--vls-shell-hover-bg, rgba(23, 34, 64, 0.06));
 }
 
 .menu-item.active {
@@ -1025,8 +1025,8 @@ const getMenuIcon = (iconName) => {
   height: 3px;
   width: 20px;
   border-radius: 3px 3px 0 0;
-  background: linear-gradient(90deg, #1A53FF, #6A5CFF);
-  box-shadow: 0 -2px 8px rgba(26, 83, 255, 0.35);
+  background: var(--el-color-primary, #4086F5);
+  box-shadow: 0 -1px 6px rgba(64, 134, 245, 0.25);
   transform: translateX(-50%);
 }
 
@@ -1096,7 +1096,7 @@ const getMenuIcon = (iconName) => {
     font-size: 18px;
   }
 
-  .sidebar-toggle {
+  .logo .sidebar-toggle {
     margin-inline-start: 4px;
   }
 
@@ -1147,7 +1147,7 @@ const getMenuIcon = (iconName) => {
   overflow: hidden;
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: 0;
   transition: all 0.3s ease;
   position: relative;
   background: transparent;
@@ -1177,7 +1177,7 @@ const getMenuIcon = (iconName) => {
   display: flex;
   flex-direction: column;
   --el-menu-bg-color: transparent;
-  --el-menu-hover-bg-color: var(--el-fill-color-light);
+  --el-menu-hover-bg-color: var(--vls-shell-hover-bg, rgba(23, 34, 64, 0.06));
   --el-menu-active-color: var(--el-color-primary);
 }
 
@@ -1271,12 +1271,12 @@ const getMenuIcon = (iconName) => {
 
 .layout-sidebar :deep(.el-menu-item:hover),
 .layout-sidebar :deep(.el-sub-menu > .el-sub-menu__title:hover) {
-  background-color: var(--el-fill-color-light) !important;
+  background-color: var(--vls-shell-hover-bg, rgba(23, 34, 64, 0.06)) !important;
   color: var(--el-text-color-primary) !important;
 }
 
 .layout-sidebar :deep(.el-menu-item.is-active) {
-  background-color: var(--el-color-primary-hb) !important;
+  background-color: var(--el-color-primary-hb2, #d5e4fd) !important;
   color: var(--el-color-primary) !important;
   font-weight: 600;
 }
@@ -1302,7 +1302,7 @@ const getMenuIcon = (iconName) => {
 }
 
 .layout-sidebar :deep(.el-menu-item.is-active:hover) {
-  background-color: var(--el-color-primary-hb) !important;
+  background-color: var(--el-color-primary-hb2, #d5e4fd) !important;
   color: var(--el-color-primary) !important;
 }
 
@@ -1314,7 +1314,7 @@ const getMenuIcon = (iconName) => {
 }
 
 .layout-sidebar :deep(.el-sub-menu.is-active > .el-sub-menu__title:hover) {
-  background-color: var(--el-fill-color-light) !important;
+  background-color: var(--vls-shell-hover-bg, rgba(23, 34, 64, 0.06)) !important;
   color: var(--el-text-color-primary) !important;
 }
 
@@ -1373,18 +1373,18 @@ const getMenuIcon = (iconName) => {
 }
 
 .layout-content {
-  background: #ffffff;
+  background: var(--vls-surface, #ffffff);
   border-radius: 16px 16px 0 0;
-  border: 1px solid var(--el-border-color);
+  border: 1px solid rgba(23, 34, 64, 0.04);
   border-bottom: none;
-  box-shadow: 0 1px 2px rgba(23, 34, 64, 0.04), 0 12px 32px -20px rgba(23, 34, 64, 0.16);
+  box-shadow: 0 2px 10px rgba(23, 34, 64, 0.04), 0 1px 2px rgba(23, 34, 64, 0.03);
   overflow-y: auto;
   flex: 1;
   transition: margin 0.3s ease;
   min-width: 0;
-  margin-top: 12px;
+  margin-top: 8px;
   margin-inline-end: 16px;
-  height: calc(100% - 12px);
+  height: calc(100% - 8px);
   padding: 0;
   box-sizing: border-box;
   display: flex;
@@ -1403,7 +1403,7 @@ const getMenuIcon = (iconName) => {
   inset: 0 auto 0 0;
   z-index: 82;
   max-width: 82vw;
-  background: var(--el-bg-color, white);
+  background: var(--vls-shell-bg, var(--vls-page-bg, #f1f2f6));
   box-shadow: 4px 0 18px rgb(26 47 79 / .14);
 }
 .video-nav-shade {
@@ -1431,7 +1431,7 @@ const getMenuIcon = (iconName) => {
 }
 
 .layout-sidebar .el-menu-item.is-active {
-  background-color: var(--el-color-primary-hb) !important;
+  background-color: var(--el-color-primary-hb2, #d5e4fd) !important;
   color: var(--el-color-primary) !important;
 }
 
