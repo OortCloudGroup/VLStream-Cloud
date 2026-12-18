@@ -183,9 +183,52 @@ def inference_classes(rule, counting):
     alerts = rule['classes']
     if not counting:
         return alerts or None
+    targets = {zone['classId'] for zone in counting.get('zones', [])}
+    if 'ax' in counting:
+        targets.add(counting['classId'])
     if not counting['keepAlerts']:
-        return [counting['classId']]
-    return sorted(set(alerts) | {counting['classId']}) if alerts else None
+        return sorted(targets)
+    return sorted(set(alerts) | targets) if alerts else None
+
+
+def alert_batches(intervals, key, rule, detected, zone_alerts, at):
+    """Archive each zone independently, coalescing a matching full-frame alert on this frame."""
+    model, seconds = rule['modelId'], rule['reportInterval']
+    covered = set()
+    for zone_id, entries in zone_alerts.items():
+        scope = (model, zone_id)
+        eligible = intervals.eligible(key, scope, entries, at, seconds)
+        if eligible:
+            yield eligible
+            intervals.recorded(key, scope, eligible, at)
+            covered.update((item['classId'], tuple(item['box'])) for item in eligible)
+    counting = rule.get('lineCrossing')
+    if counting:
+        if not counting['keepAlerts']:
+            return
+        if rule['classes']:
+            detected = [item for item in detected if item['classId'] in rule['classes']]
+    eligible = intervals.eligible(key, model, detected, at, seconds)
+    remaining = [item for item in eligible if (item['classId'], tuple(item['box'])) not in covered]
+    if remaining:
+        yield remaining
+    intervals.recorded(key, model, eligible, at)
+
+
+def bound_event_labels(event):
+    # CloudDeviceWorker accepts a 1 MiB event.json, including the later clip descriptor.
+    # A custom model's complete label map can already consume that budget by itself.
+    if len(json.dumps(event, ensure_ascii=False, separators=(',', ':')).encode('utf-8')) > 1024 * 1024 - 4096:
+        used = {str(item['classId']) for item in event['detections']}
+        event['labels'] = {key: event['labels'][key][:255] for key in used}
+
+
+def check_event_capacity(manifest_value, acknowledged):
+    count = len(manifest_value['events'])
+    if count >= 10000:
+        raise RuntimeError('EVENT_STORAGE_LIMIT')
+    if count - len(acknowledged) >= 200:
+        raise RuntimeError('EVIDENCE_BACKLOG_LIMIT')
 
 
 def prune_archived(root, value):
@@ -290,12 +333,9 @@ async def detect(root, config, base_state):
             if instant - last_prune > 10000:
                 prune_archived(root, manifest_value)
                 last_prune = instant
-            if len(manifest_value['events']) >= 10000:
-                raise RuntimeError('EVENT_STORAGE_LIMIT')
             await finish_clips()
             acknowledged = read_json(root / 'acknowledged.json').get('events', [])
-            if len(manifest_value['events']) - len(acknowledged) >= 200:
-                raise RuntimeError('EVIDENCE_BACKLOG_LIMIT')
+            check_event_capacity(manifest_value, acknowledged)
             for key, history in captures.items():
                 latest = history.latest
                 if not latest or instant - latest[0] > 15000:
@@ -329,34 +369,33 @@ async def detect(root, config, base_state):
                     boxes = result[0].boxes
                     detected = [dict(classId=int(box.cls.item()), confidence=round(float(box.conf.item()), 5),
                         box=[round(float(number), 2) for number in box.xyxy[0].tolist()]) for box in boxes]
+                    zone_alerts = {}
                     if counting:
                         counted_frames[pair_key] = (frame_generation, frame_at)
                         height, width = frame.shape[:2]
                         binding = rule['bindingId']
-                        crossings = counters[binding].observe(detected, frame_at, width, height, frame_generation)
-                        outbox.observe(binding, counting['classId'], frame_at, crossings)
-                        if not counting['keepAlerts']:
-                            continue
-                        if rule['classes']:
-                            detected = [item for item in detected if item['classId'] in rule['classes']]
-                    eligible = intervals.eligible(key, fixed['modelId'], detected, frame_at, fixed['reportInterval'])
-                    if not eligible:
-                        continue
-                    event_id = str(uuid.uuid4())
-                    directory = root / 'events' / event_id
-                    directory.mkdir(parents=True, mode=0o700)
-                    await asyncio.to_thread(save_event_images, directory, frame, eligible)
-                    event = dict(id=event_id, cameraKey=key, modelId=fixed['modelId'], detectedAt=frame_at, detections=eligible,
-                        cameraName=details[key]['name'], modelName=fixed['name'], labels=fixed['labels'], mediaState='PENDING',
-                        requestedPreSeconds=fixed['preSeconds'], requestedPostSeconds=fixed['postSeconds'],
-                        bindingId=fixed['bindingId'],
-                        files={role: file_evidence(directory / (role + '.jpg')) for role in ('original', 'annotated')})
-                    atomic_json(directory / 'event.json', event)
-                    manifest_value['events'].append(dict(id=event_id))
-                    total_events += 1
-                    atomic_json(root / 'manifest.json', manifest_value)
-                    pending.append(event)
-                    intervals.recorded(key, fixed['modelId'], eligible, frame_at)
+                        counter = counters[binding]
+                        crossings = counter.observe(detected, frame_at, width, height, frame_generation)
+                        outbox.observe(binding, counter.line_class, frame_at, crossings, counting.get('zones', []))
+                        zone_alerts = counter.zone_alerts
+                    for eligible in alert_batches(intervals, key, rule, detected, zone_alerts, frame_at):
+                        # One frame may qualify for several independently configured zones.
+                        check_event_capacity(manifest_value, acknowledged)
+                        event_id = str(uuid.uuid4())
+                        directory = root / 'events' / event_id
+                        directory.mkdir(parents=True, mode=0o700)
+                        await asyncio.to_thread(save_event_images, directory, frame, eligible)
+                        event = dict(id=event_id, cameraKey=key, modelId=fixed['modelId'], detectedAt=frame_at, detections=eligible,
+                            cameraName=details[key]['name'], modelName=fixed['name'], labels=fixed['labels'], mediaState='PENDING',
+                            requestedPreSeconds=fixed['preSeconds'], requestedPostSeconds=fixed['postSeconds'],
+                            bindingId=fixed['bindingId'],
+                            files={role: file_evidence(directory / (role + '.jpg')) for role in ('original', 'annotated')})
+                        bound_event_labels(event)
+                        atomic_json(directory / 'event.json', event)
+                        manifest_value['events'].append(dict(id=event_id))
+                        total_events += 1
+                        atomic_json(root / 'manifest.json', manifest_value)
+                        pending.append(event)
             await asyncio.sleep(.02)
         if final == 'COMPLETED' and (len(pairs) != len(captures) * len(models) or any(not item.latest or now() - item.latest[0] > 15000 for item in captures.values())):
             final = 'FAILED'

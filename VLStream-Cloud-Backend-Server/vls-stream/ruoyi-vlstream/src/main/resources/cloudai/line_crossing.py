@@ -1,7 +1,7 @@
-"""Directional passages for a single video binding and its per-run durable outbox."""
+"""Line crossings and polygon visits for one video binding and its per-run durable outbox."""
 
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 from pathlib import Path
 import sqlite3
@@ -27,6 +27,53 @@ class DirectedLine:
         return 0 <= x * self.dx + y * self.dy <= self.length * self.length
 
 
+class Zone:
+    def __init__(self, rule):
+        self.id = rule['id']
+        self.name = rule['name']
+        self.alerts = rule['alerts']
+        self.inertia = rule['inertia']
+        self.dwell_ms = rule['loiteringTime'] * 1000
+        vertices = [(point['x'], point['y']) for point in rule['points']]
+        self.edges = list(zip(vertices, vertices[1:] + vertices[:1]))
+        xs, ys = zip(*vertices)
+        self.bounds = min(xs), min(ys), max(xs), max(ys)
+
+    def contains(self, x, y):
+        left, top, right, bottom = self.bounds
+        if not (left <= x <= right and top <= y <= bottom):
+            return False
+        # Cast a horizontal ray. Half-open edges count a shared vertex only once.
+        inside = False
+        for (ax, ay), (bx, by) in self.edges:
+            cross = (bx - ax) * (y - ay) - (by - ay) * (x - ax)
+            if abs(cross) <= 1e-12 and min(ax, bx) <= x <= max(ax, bx) and min(ay, by) <= y <= max(ay, by):
+                return True
+            if (ay > y) != (by > y) and (cross > 0) == (by > ay):
+                inside = not inside
+        return inside
+
+
+@dataclass
+class ZoneVisit:
+    inside: bool = False
+    consecutive: int = 0
+    since: int = 0
+
+    def observe(self, zone, inside, at):
+        if self.inside == inside:
+            self.consecutive = 0
+            return None
+        if not self.consecutive:
+            self.since = at
+        self.consecutive += 1
+        if self.consecutive < zone.inertia or (inside and at - self.since < zone.dwell_ms):
+            return None
+        self.inside = inside
+        self.consecutive = 0
+        return 'IN' if inside else 'OUT'
+
+
 @dataclass
 class Track:
     box: tuple
@@ -39,6 +86,7 @@ class Track:
     last_off_line: tuple = None
     on_line: tuple = None
     crossing: tuple = None
+    visits: dict = field(default_factory=dict)
 
     def follow(self, box, at):
         elapsed = at - self.at
@@ -121,38 +169,67 @@ class LineCounter:
         self.rule = rule
         self.context = None
         self.last_frame = None
-        self.tracks = []
+        self.line_class = rule['classId'] if 'ax' in rule else None
+        self.zones = {}
+        for zone in rule.get('zones', []):
+            self.zones.setdefault(zone['classId'], []).append(Zone(zone))
+        self.tracks = {}
+        self.zone_alerts = {}
 
     def observe(self, detections, at, width, height, stream_generation):
+        self.zone_alerts.clear()
         context = (width, height, stream_generation)
         if self.context != context:
-            self.line = DirectedLine(self.rule, width, height)
+            if self.line_class is not None:
+                self.line = DirectedLine(self.rule, width, height)
             self.tracks.clear()
             self.last_frame = None
             self.context = context
         if self.last_frame is not None and at <= self.last_frame:
             return []
-        self.last_frame = at
-        boxes = []
+        by_class = {}
         for detection in detections:
+            category = detection['classId']
             box = detection['box']
-            if (detection['classId'] == self.rule['classId'] and len(box) == 4 and
+            if ((category == self.line_class or category in self.zones) and len(box) == 4 and
                     all(math.isfinite(v) for v in box) and box[2] > box[0] and box[3] > box[1]):
-                boxes.append(tuple(box))
-        self.tracks = [track for track in self.tracks if at - track.at <= self.max_gap_ms]
-        matched = match_tracks(self.tracks, boxes, at, (width, height)) if boxes and self.tracks else []
-        observed, used_boxes = [], set()
-        for i, j in matched:
-            track = self.tracks[i]
-            track.follow(boxes[j], at)
-            observed.append(track)
-            used_boxes.add(j)
-        for j, box in enumerate(boxes):
-            if j not in used_boxes:
+                by_class.setdefault(category, []).append(detection)
+        passages = []
+        for category, objects in by_class.items():
+            # One association per class, shared by all its zones and the optional line.
+            for track, detection in self._follow(category, objects, at, (width, height)):
+                if category == self.line_class:
+                    crossing = track.passage(self.line)
+                    if crossing:
+                        passages.append(crossing)
+                x, y = (track.box[0] + track.box[2]) / (2 * width), track.box[3] / height
+                for zone in self.zones.get(category, ()):
+                    visit = track.visits.setdefault(zone.id, ZoneVisit())
+                    direction = visit.observe(zone, zone.contains(x, y), at)
+                    if direction:
+                        passages.append(dict(zoneId=zone.id, direction=direction, detectedAt=at))
+                        if direction == 'IN' and zone.alerts:
+                            self.zone_alerts.setdefault(zone.id, []).append(dict(detection, zoneId=zone.id, zoneName=zone.name))
+        self.last_frame = at
+        return passages
+
+    def _follow(self, category, objects, at, image_size):
+        tracks = [track for track in self.tracks.get(category, ()) if at - track.at <= self.max_gap_ms]
+        self.tracks[category] = tracks
+        boxes = [tuple(item['box']) for item in objects]
+        matches = {j: tracks[i] for i, j in match_tracks(tracks, boxes, at, image_size)} if tracks else {}
+        for index, box in enumerate(boxes):
+            track = matches.get(index)
+            if track is None:
                 track = Track(box, at)
-                self.tracks.append(track)
-                observed.append(track)
-        return [event for track in observed if (event := track.passage(self.line)) is not None]
+                tracks.append(track)
+            else:
+                if track.at != self.last_frame:
+                    # A miss breaks a pending confirmation but cannot create an exit.
+                    for visit in track.visits.values():
+                        visit.consecutive = 0
+                track.follow(box, at)
+            yield track, objects[index]
 
 
 class PassageOutbox:
@@ -164,19 +241,28 @@ class PassageOutbox:
         self.db = sqlite3.connect(Path(root) / self.filename)
         self.db.execute('PRAGMA journal_mode=WAL')
         self.db.execute('CREATE TABLE IF NOT EXISTS passage(seq INTEGER PRIMARY KEY AUTOINCREMENT, '
-                        'binding TEXT NOT NULL, class_id INTEGER NOT NULL, observed_at INTEGER NOT NULL, direction TEXT)')
+                        'binding TEXT NOT NULL, class_id INTEGER NOT NULL, observed_at INTEGER NOT NULL, direction TEXT, zone_id TEXT)')
+        if not self._has_zones(self.db):
+            self.db.execute('ALTER TABLE passage ADD COLUMN zone_id TEXT')
         self.last_minute = {}
 
-    def observe(self, binding, class_id, at, crossings):
+    @staticmethod
+    def _has_zones(db):
+        return any(column[1] == 'zone_id' for column in db.execute('PRAGMA table_info(passage)'))
+
+    def observe(self, binding, class_id, at, crossings, zones=()):
         minute = at // 60000
         coverage = self.last_minute.get(binding) != minute
         if not crossings and not coverage:
             return
-        records = [(binding, class_id, event['detectedAt'], event['direction']) for event in crossings]
+        subjects = {None: class_id} if class_id is not None else {}
+        subjects.update((zone['id'], zone['classId']) for zone in zones)
+        records = [(binding, subjects[event.get('zoneId')], event['detectedAt'], event['direction'], event.get('zoneId'))
+                   for event in crossings]
         if coverage:
-            records.append((binding, class_id, at, None))
+            records.extend((binding, category, at, None, zone_id) for zone_id, category in subjects.items())
         with self.db:
-            self.db.executemany('INSERT INTO passage(binding,class_id,observed_at,direction) VALUES(?,?,?,?)', records)
+            self.db.executemany('INSERT INTO passage(binding,class_id,observed_at,direction,zone_id) VALUES(?,?,?,?,?)', records)
             backlog = self.db.execute('SELECT COUNT(*) FROM passage').fetchone()[0]
         self.last_minute[binding] = minute
         # The last observed frame is durable before stopping under prolonged backend outages.
@@ -196,10 +282,13 @@ class PassageOutbox:
             # A status poll can arrive between file creation and the initial schema transaction.
             if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='passage'").fetchone():
                 return result
-            rows = db.execute('SELECT seq,binding,class_id,observed_at,direction FROM passage ORDER BY seq LIMIT ?',
+            zone_column = 'zone_id' if cls._has_zones(db) else 'NULL'
+            rows = db.execute(f'SELECT seq,binding,class_id,observed_at,direction,{zone_column} FROM passage ORDER BY seq LIMIT ?',
                               (cls.batch_size,))
-            for seq, binding, class_id, at, direction in rows:
+            for seq, binding, class_id, at, direction, zone_id in rows:
                 record = dict(seq=seq, bindingId=binding, classId=class_id, detectedAt=at)
+                if zone_id:
+                    record['zoneId'] = zone_id
                 if direction is None:
                     result['passageCoverage'].append(record)
                 else:

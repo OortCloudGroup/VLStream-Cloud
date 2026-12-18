@@ -1,6 +1,8 @@
 """Regression cases use detection boxes and a real SQLite journal, without camera hardware."""
 import asyncio
 import importlib.util
+import json
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -14,6 +16,9 @@ from line_crossing import LineCounter, PassageOutbox
 
 
 RULE = dict(ax=.2, ay=.5, bx=.8, by=.5, classId=0, positiveIn=True, keepAlerts=False)
+ZONE = dict(id='b5e93d7a-826a-480d-9b06-ee34381f1101', name='入口', classId=0,
+            points=[dict(x=x, y=y) for x, y in ((.2, .5), (.8, .5), (.8, .8), (.2, .8))],
+            inertia=2, loiteringTime=0, alerts=True)
 
 
 def box(x, y, category=0):
@@ -75,7 +80,108 @@ class LineCounterTest(unittest.TestCase):
         self.assertEqual(['IN'], [e['direction'] for e in walk(LineCounter(RULE), frames)])
 
 
+class ZoneCounterTest(unittest.TestCase):
+    def test_line_and_independent_zones_share_the_same_observations(self):
+        vehicle_zone = dict(ZONE, id='parking', classId=1, alerts=False)
+        counter = LineCounter(dict(RULE, zones=[ZONE, dict(ZONE, id='second'), vehicle_zone]))
+        frames = [[box(400, y), box(400, y, 1), box(700, y)] for y in (440, 465, 495, 525, 555)]
+        events = walk(counter, frames)
+        self.assertCountEqual([None, None, ZONE['id'], ZONE['id'], 'second', 'second', 'parking'],
+                              [event.get('zoneId') for event in events])
+        self.assertTrue(all(event['direction'] == 'IN' for event in events))
+        self.assertEqual({ZONE['id'], 'second'}, set(counter.zone_alerts))
+        for zone_id, detections in counter.zone_alerts.items():
+            self.assertEqual([dict(item, zoneId=zone_id, zoneName='入口') for item in (frames[-1][0], frames[-1][2])],
+                             detections)
+        self.assertEqual([], walk(counter, [[box(400, 550)]], start=100500))
+        self.assertFalse(counter.zone_alerts)
+
+    def test_concave_polygon_uses_feet_including_boundary_and_excludes_notch(self):
+        polygon = [(0, .1), (1, .1), (1, .9), (.6, .9), (.6, .5), (.4, .5), (.4, .9), (0, .9)]
+        rule = dict(ZONE, points=[dict(x=x, y=y) for x, y in polygon], inertia=1)
+        for x, y, expected in [(500, 530, False), (400, 530, True), (600, 500, True), (490, 500, True),
+                               (700, 700, True), (500, 495, True), (250, 930, False)]:
+            with self.subTest(x=x, y=y):
+                counter = LineCounter(dict(classId=0, zones=[rule]))
+                self.assertEqual(expected, bool(walk(counter, [[box(x, y)]])))
+
+    def test_dwell_consecutive_frames_and_loss(self):
+        counter = LineCounter(dict(classId=0, zones=[dict(ZONE, loiteringTime=1, inertia=3)]))
+        inside, outside = [box(450, 510)], [box(450, 490)]
+        frames = [inside, inside, [], inside, inside, inside, inside, inside, outside, inside,
+                  outside, [], outside, outside, outside]
+        events = walk(counter, frames, step=250)
+        self.assertEqual([('IN', 101750), ('OUT', 103500)], [(e['direction'], e['detectedAt']) for e in events])
+        self.assertEqual([], walk(counter, [inside, inside, inside, outside, inside], start=103750, step=250))
+        self.assertEqual([], walk(counter, [outside] * 4, start=105000, generation=2))
+
+    def test_confirmation_resets_on_miss_and_reconnect_without_false_exit(self):
+        counter = LineCounter(dict(classId=0, zones=[ZONE]))
+        inside, outside = [box(450, 510)], [box(450, 490)]
+        self.assertEqual([], walk(counter, [inside, [], inside]))
+        self.assertEqual(['IN'], [e['direction'] for e in walk(counter, [inside, outside, [], outside], start=100300)])
+        self.assertEqual([], walk(counter, [outside, outside], start=100700, generation=2))
+        self.assertEqual(['IN'], [e['direction'] for e in walk(counter, [inside] * 3, start=100900, generation=2)])
+        self.assertEqual([], walk(counter, [outside] * 3, start=102000, generation=2))
+
+
 class PassageOutboxTest(unittest.TestCase):
+    def test_eight_zones_with_300_targets_drain_in_bounded_replayable_batches(self):
+        zones = [dict(ZONE, id=f'b5e93d7a-826a-480d-9b06-ee34381f110{i}', inertia=1) for i in range(8)]
+        counter = LineCounter(dict(RULE, zones=zones))
+        detections = [box(250 + i % 30 * 15, 530 + i // 30 * 15) for i in range(300)]
+        entries = counter.observe(detections, 100000, 1000, 1000, 1)
+        self.assertEqual(2400, len(entries))
+        self.assertEqual([300] * 8, [len(group) for group in counter.zone_alerts.values()])
+        with tempfile.TemporaryDirectory() as temp:
+            outbox = PassageOutbox(temp)
+            try:
+                outbox.observe('north', 0, 100000, entries, zones)
+            finally:
+                outbox.close()
+            sequences = []
+            while True:
+                batch = PassageOutbox.read(temp)
+                records = batch['passages'] + batch['passageCoverage']
+                if not records:
+                    break
+                self.assertLessEqual(len(records), 128)
+                self.assertEqual(batch, PassageOutbox.read(temp))
+                current = sorted(item['seq'] for item in records)
+                self.assertEqual(len(sequences) + 1, current[0])
+                sequences.extend(current)
+                PassageOutbox.acknowledge(temp, current[-1])
+            self.assertEqual(list(range(1, 2410)), sequences)
+
+    def test_zone_coverage_and_legacy_recovery(self):
+        with tempfile.TemporaryDirectory() as temp:
+            legacy = sqlite3.connect(Path(temp) / PassageOutbox.filename)
+            try:
+                legacy.execute('CREATE TABLE passage(seq INTEGER PRIMARY KEY AUTOINCREMENT, binding TEXT, '
+                               'class_id INTEGER, observed_at INTEGER, direction TEXT)')
+                legacy.execute("INSERT INTO passage(binding,class_id,observed_at,direction) VALUES('old',0,1,'OUT')")
+                legacy.commit()
+            finally:
+                legacy.close()
+            old = PassageOutbox.read(temp)['passages'][0]
+            self.assertNotIn('zoneId', old)
+            zones = [ZONE, dict(ZONE, id='parking', classId=1)]
+            outbox = PassageOutbox(temp)
+            try:
+                outbox.observe('north', 0, 100000, [], zones)
+                outbox.observe('north', 0, 100100, [dict(detectedAt=100100, zoneId='parking', direction='IN')], zones)
+                outbox.observe('south', None, 100200, [], zones)
+            finally:
+                outbox.close()
+            report = PassageOutbox.read(temp)
+            self.assertEqual([old, dict(seq=5, bindingId='north', zoneId='parking', classId=1,
+                                        direction='IN', detectedAt=100100)], report['passages'])
+            self.assertEqual([None, ZONE['id'], 'parking', ZONE['id'], 'parking'],
+                             [item.get('zoneId') for item in report['passageCoverage']])
+            self.assertEqual([0, 0, 1, 0, 1], [item['classId'] for item in report['passageCoverage']])
+            PassageOutbox.acknowledge(temp, 7)
+            self.assertEqual({'passages': [], 'passageCoverage': []}, PassageOutbox.read(temp))
+
     def test_zero_coverage_and_retry_then_restart(self):
         with tempfile.TemporaryDirectory() as temp:
             self.assertEqual({'passages': [], 'passageCoverage': []}, PassageOutbox.read(temp))
@@ -126,16 +232,31 @@ class PassageOutboxTest(unittest.TestCase):
 
 
 class InferenceLoopTest(unittest.TestCase):
+    def test_zone_evidence_remains_downloadable_for_large_label_catalogs(self):
+        runner = self.load_runner()
+        labels = {str(i): 'X' * 99 for i in range(9700)}
+        labels['0'] = 'person'
+        entries = [dict(box(450, 540), zoneId=ZONE['id'], zoneName='门' * 32, confidence=.9) for _ in range(300)]
+        event = dict(detections=entries, labels=labels)
+        runner.bound_event_labels(event)
+        self.assertEqual({'0': 'person'}, event['labels'])
+        self.assertEqual(300, len(event['detections']))
+        self.assertEqual('门' * 32, event['detections'][-1]['zoneName'])
+        self.assertLess(len(json.dumps(event).encode()), 1024 * 1024 - 4096)
+        with self.assertRaisesRegex(RuntimeError, 'EVIDENCE_BACKLOG_LIMIT'):
+            runner.check_event_capacity(dict(events=[{}] * 200), [])
+
     def test_counting_binding_uses_real_runner_loop(self):
         for keep_alerts in (False, True):
             with self.subTest(keep_alerts=keep_alerts), tempfile.TemporaryDirectory() as temp:
                 asyncio.run(self.run_inference(Path(temp), keep_alerts))
 
-    async def run_inference(self, root, keep_alerts, started_at=100000):
-        import numpy as np
-        import itertools
-        import scipy.optimize  # Load native extensions before temporarily substituting CUDA modules.
-        from contextlib import nullcontext
+    def test_zones_without_a_line_use_real_runner_and_event_manifest(self):
+        zones = [ZONE, dict(ZONE, id='second'), dict(ZONE, id='parking', classId=1, inertia=1, alerts=False)]
+        with tempfile.TemporaryDirectory() as temp:
+            asyncio.run(self.run_inference(Path(temp), False, zones=zones))
+
+    def load_runner(self):
         sys.path.insert(0, str(RESOURCES / 'training'))
         self.addCleanup(sys.path.remove, str(RESOURCES / 'training'))
         spec = importlib.util.spec_from_file_location('continuous_test_runner', RESOURCES / 'clouddevice/cloud_ai_runner.py')
@@ -144,6 +265,30 @@ class InferenceLoopTest(unittest.TestCase):
         locks = {} if importlib.util.find_spec('fcntl') else {'fcntl': MagicMock()}
         with patch.dict(sys.modules, locks):
             spec.loader.exec_module(runner)
+        return runner
+
+    def test_per_zone_intervals_do_not_suppress_other_zones_or_double_report(self):
+        runner = self.load_runner()
+        intervals = runner.ReportIntervals()
+        rule = dict(modelId='model', reportInterval=10, lineCrossing=dict(keepAlerts=True), classes=[])
+        person = box(500, 500)
+        vehicle = box(600, 550, 1)
+        first = dict(person, zoneId='first', zoneName='Front')
+        second = dict(person, zoneId='second', zoneName='Back')
+
+        def batches(at, entries):
+            return list(runner.alert_batches(intervals, 'cam', rule, [person, vehicle], entries, at))
+        self.assertEqual([[first], [vehicle]], batches(100000, {'first': [first]}))
+        self.assertEqual([[second]], batches(101000, {'first': [first], 'second': [second]}))
+        self.assertEqual([], batches(102000, {'first': [first], 'second': [second]}))
+        self.assertEqual([[first], [vehicle]], batches(110000, {'first': [first], 'second': [second]}))
+
+    async def run_inference(self, root, keep_alerts, started_at=100000, zones=None):
+        import numpy as np
+        import itertools
+        import scipy.optimize  # Load native extensions before temporarily substituting CUDA modules.
+        from contextlib import nullcontext
+        runner = self.load_runner()
         used_classes = []
         processed = asyncio.Event()
         loop = asyncio.get_running_loop()
@@ -160,7 +305,7 @@ class InferenceLoopTest(unittest.TestCase):
             def predict(self, source, classes, **kwargs):
                 used_classes.append(classes)
                 detections = [box(450, source.y)]
-                if source.y == 555 and keep_alerts:
+                if source.y == 555 and (keep_alerts or zones):
                     detections.append(box(550, 600, 1))
                 boxes = [SimpleNamespace(cls=np.array(d['classId']), conf=np.array(.9),
                                          xyxy=np.array([d['box']])) for d in detections]
@@ -181,7 +326,7 @@ class InferenceLoopTest(unittest.TestCase):
             await stop.wait()
 
         def save_images(directory, frame, eligible):
-            self.assertEqual([1], [d['classId'] for d in eligible])
+            self.assertEqual([0] if zones else [1], [d['classId'] for d in eligible])
             for name in ('annotated.jpg', 'original.jpg'):
                 (directory / name).write_bytes(b'test image')
 
@@ -191,6 +336,8 @@ class InferenceLoopTest(unittest.TestCase):
         model = dict(modelId='1', name='detector', sha256=runner.digest(weights), labels={'0': 'person', '1': 'vehicle'})
         rule = dict(model, bindingId='north', cameraKey='cam', confidence=.5, classes=[1], reportInterval=30,
                     sampleFps=2, preSeconds=0, postSeconds=0, lineCrossing=dict(RULE, keepAlerts=keep_alerts))
+        if zones:
+            rule['lineCrossing'] = dict(classId=0, zones=zones, keepAlerts=keep_alerts)
         config = dict(models=[model], cameras=[dict(grantId='cam', name='North test door')], rules=[rule],
                       preSeconds=0, postSeconds=0, executionScope='local:single')
         fake_modules = {'torch': SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: True, device_count=lambda: 1)),
@@ -203,10 +350,20 @@ class InferenceLoopTest(unittest.TestCase):
             outcome = await asyncio.wait_for(runner.detect(root, config, {}), 6)
             self.assertEqual('CANCELLED', outcome)
             runner.final_result(root, outcome, 'Synthetic source stopped')
-        self.assertEqual([[0, 1] if keep_alerts else [0]] * len(ys), used_classes)
-        self.assertEqual(1 if keep_alerts else 0, len(runner.manifest(root)['events']))
+        self.assertEqual([[0, 1] if keep_alerts or zones else [0]] * len(ys), used_classes)
         with patch.object(runner, 'confirmed_exit', return_value=nullcontext()):
             batch = runner.status(root)
+        manifest = runner.manifest(root)['events']
+        if zones:
+            reports = [runner.read_json(root / 'events' / event['id'] / 'event.json') for event in manifest]
+            self.assertEqual([(ZONE['id'], '入口'), ('second', '入口')],
+                             [(d['zoneId'], d['zoneName']) for report in reports for d in report['detections']])
+            self.assertEqual([(ZONE['id'], 'IN'), ('second', 'IN'), ('parking', 'IN'),
+                              (ZONE['id'], 'OUT'), ('second', 'OUT')],
+                             [(item['zoneId'], item['direction']) for item in batch['passages']])
+            self.assertEqual([zone['id'] for zone in zones], [item['zoneId'] for item in batch['passageCoverage']])
+            return config, batch
+        self.assertEqual(1 if keep_alerts else 0, len(manifest))
         self.assertEqual(['IN', 'OUT'], [item['direction'] for item in batch['passages']])
         self.assertEqual(['north'], [item['bindingId'] for item in batch['passageCoverage']])
         return config, batch

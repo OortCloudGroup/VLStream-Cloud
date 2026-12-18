@@ -164,10 +164,15 @@ public class CloudDeviceService {
     static void retainLine(JsonNode previous, ObjectNode next) {
         if (!previous.hasNonNull("lineCrossing")) return;
         JsonNode line = previous.path("lineCrossing");
-        String id = line.path("classId").asText();
+        checkPassageClass(previous, next, line);
+        for (JsonNode zone : line.path("zones")) checkPassageClass(previous, next, zone);
+        next.set("lineCrossing", CloudPassageRules.validate(line, next.path("labels")));
+    }
+
+    private static void checkPassageClass(JsonNode previous, JsonNode next, JsonNode rule) {
+        String id = rule.path("classId").asText();
         if (!previous.path("labels").path(id).equals(next.path("labels").path(id)))
-            throw new ServiceException("新模型的通行目标类别已变化，请先关闭该摄像机的过线规则，再按新模型重新配置");
-        next.set("lineCrossing", CloudDevicePassages.validateLine(line, next.path("labels")));
+            throw new ServiceException("新模型的通行目标类别已变化，请先关闭该摄像机的通行规则，再按新模型重新配置");
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -184,7 +189,7 @@ public class CloudDeviceService {
         if (line.isNull()) {
             if (rule.remove("lineCrossing") == null) return;
         } else {
-            ObjectNode validated = CloudDevicePassages.validateLine(line, rule.path("labels"));
+            ObjectNode validated = CloudPassageRules.validate(line, rule.path("labels"));
             if (validated.equals(rule.get("lineCrossing"))) return;
             rule.set("lineCrossing", validated);
         }

@@ -29,10 +29,10 @@ public class CloudDeviceController {
     @GetMapping("/events") public R<?> events(@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int size){return R.data(events.page(page,size,null,null,null,null));}
     @GetMapping("/events/{id}") public R<?> event(@PathVariable Long id){return R.data(events.detail(id));}
 
-    @PutMapping("/bindings/{id}/line-crossing")
+    @PutMapping({"/bindings/{id}/line-crossing", "/bindings/{id}/passage-rules"})
     public R<?> lineCrossing(@PathVariable String id, @RequestBody JsonNode body) {
         if (!body.has("lineCrossing") || !body.path("revision").isIntegralNumber() || !body.path("revision").canConvertToInt())
-            throw new ServiceException("请提供配置版本和过线规则");
+            throw new ServiceException("请提供配置版本和通行规则");
         service.setLine(id, body.path("revision").intValue(), body.get("lineCrossing"));
         return R.success("通行规则已保存");
     }

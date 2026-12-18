@@ -39,6 +39,7 @@ public class CloudDeviceEvents {
         for (JsonNode detection : report.path("detections")) {
             double score = detection.path("confidence").asDouble(-1);
             if (!Double.isFinite(score) || score < 0 || score > 1 || !model.path("labels").has(detection.path("classId").asText())) throw new ServiceException("检测类别或置信度无效");
+            validateZoneAlert(binding.path("lineCrossing"), detection);
         }
         // Serialize ingestion on the durable run, so even expired worker leases cannot duplicate an event.
         jdbc.queryForList("SELECT id FROM vls_cloud_device_run WHERE id=? AND tenant_id=? FOR UPDATE", runId, tenant);
@@ -86,6 +87,19 @@ public class CloudDeviceEvents {
         if (application.isMultiTenant()) {
             if (event != null) application.publishCloudAiEvidence(event, device, images, videos);
         } else localEvents.completeEvidence(tenant, event.getId(), images, videos);
+    }
+
+    static void validateZoneAlert(JsonNode rule, JsonNode detection) {
+        if (!detection.hasNonNull("zoneId")) {
+            if (detection.hasNonNull("zoneName") || rule.isObject() && !rule.path("keepAlerts").asBoolean())
+                throw new ServiceException("检测告警缺少有效区域");
+            return;
+        }
+        JsonNode zone = CloudPassageRules.zone(rule, detection);
+        if (!zone.path("alerts").asBoolean() || !zone.path("name").equals(detection.path("zoneName"))
+                || !zone.path("classId").equals(detection.path("classId"))) {
+            throw new ServiceException("区域告警与本次运行的通行规则不符");
+        }
     }
 
     public Map<String,Object> page(int page, int size, String search, String status, String sceneId, String runId) {
