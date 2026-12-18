@@ -1,97 +1,130 @@
 <template>
-  <el-dialog
-    v-model="visible"
-    title="双向过线统计"
-    width="min(860px, 96vw)"
-    align-center
-    :show-close="!saving"
-    :close-on-press-escape="!saving"
-    :close-on-click-modal="false"
-    @close="cancelCapture"
-    @closed="$emit('close')"
-  >
-    <div class="binding">
-      <div><strong>{{ binding.camera.name }}</strong><span>{{ binding.rule.name }}</span></div>
-      <el-switch v-model="enabled" aria-label="启用双向过线统计" active-text="启用统计" :disabled="saving" />
-    </div>
-    <el-form v-if="enabled" label-position="top" :disabled="saving" class="rule-form">
-      <el-form-item label="统计对象">
-        <el-select v-model="classId" filterable placeholder="选择模型能识别的类别">
-          <el-option v-for="(label, key) in binding.rule.labels" :key="key" :value="Number(key)" :label="detectionClassLabel(label, currentLocale)" />
-        </el-select>
-      </el-form-item>
-      <div class="image-toolbar">
-        <strong>画面标定</strong>
-        <div>
-          <el-button v-if="canCapture" size="small" :disabled="saving" @click="capturing ? cancelCapture() : startCapture()">
-            {{ capturing ? '取消实时取帧' : '从实时画面取帧' }}
-          </el-button>
-          <el-button size="small" :disabled="saving" @click="fileInput.click()">选择本机截图</el-button>
-        </div>
-        <input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp" hidden @change="chooseImage" />
+  <el-dialog v-model="visible" :title="$tp('通行规则')" class="passage-editor" append-to-body
+             width="min(96vw, 1580px)" align-center :show-close="!saving"
+             :close-on-press-escape="!saving" :close-on-click-modal="false"
+             @close="cancelCapture" @closed="$emit('close')">
+    <template #header="{ titleId, titleClass }">
+      <div class="heading">
+        <strong :id="titleId" :class="titleClass">{{ $tp('通行规则') }}</strong>
+        <span data-i18n-ignore><el-icon><VideoCamera /></el-icon>{{ binding.camera.name }}</span>
+        <small data-i18n-ignore>{{ binding.rule.name }}</small>
       </div>
-      <div class="canvas-area" v-loading="fetching && !capturing && !source">
-        <div v-if="capturing" class="live" @playing.capture="waitForFrame">
-          <VlsDevicePlayer
-            v-if="binding.camera.protocol === 'VLSTREAM'"
-            :device="{ id: binding.camera.deviceRowId, online: binding.camera.online === true }"
-            :stream-id="binding.camera.streamId"
-          />
-          <RtspDevicePlayer v-else :device-id="binding.camera.deviceRowId" :protocol="binding.camera.protocol" />
+    </template>
+    <section class="workspace" :inert="saving || !enabled ? '' : null" :class="{ disabled: !enabled }">
+      <div class="studio">
+        <div class="tools">
+          <el-button :icon="Plus" :type="isZone && !selected.closed ? 'primary' : 'default'" plain
+                     :disabled="zones.length >= 8" @click="createShape('zone')">{{ $tp('画区域') }}</el-button>
+          <el-button :icon="EditPen" :type="selected?.id === 'line' ? 'primary' : 'default'" plain
+                     @click="createShape('line')">{{ $tp('画线') }}</el-button>
+          <span class="separator" />
+          <el-button text :icon="RefreshLeft" :disabled="!history.length" :title="$tp('撤销上一步')"
+                     :aria-label="$tp('撤销上一步')" @click="undo" />
+          <el-button text :icon="Delete" :disabled="!selected?.points.length" @click="redraw">{{ $tp('重画') }}</el-button>
+          <div v-if="source || existing || capturing" class="sources">
+            <el-button v-if="canCapture" text :icon="Camera" @click="capturing ? cancelCapture() : startCapture()">
+              {{ $tp(capturing ? '取消取帧' : '实时取帧') }}
+            </el-button>
+            <el-button text :icon="Picture" @click="fileInput.click()">{{ $tp('本机截图') }}</el-button>
+          </div>
+          <input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp" hidden @change="chooseImage" />
         </div>
-        <div v-else-if="source" class="picture">
-          <img :key="source" :src="source" alt="当前摄像机标定参考画面" @load="imageLoaded" @error="imageFailed" />
-          <svg
-            v-if="dimensions"
-            :viewBox="`0 0 1000 ${height}`"
-            preserveAspectRatio="none"
-            aria-label="计数线，点选两个端点完成画线"
-            @click="placePoint"
-          >
-            <g v-if="drawing">
-              <line class="outline" :x1="drawing.a.x" :y1="drawing.a.y" :x2="drawing.b.x" :y2="drawing.b.y" />
-              <line class="gate" :x1="drawing.a.x" :y1="drawing.a.y" :x2="drawing.b.x" :y2="drawing.b.y" />
-              <path :d="drawing.arrow" class="arrow-outline" />
-              <path :d="drawing.arrow" class="arrow" />
-            </g>
-            <circle v-for="(p, index) in points" :key="index" class="point" :cx="p.x * 1000" :cy="p.y * height" r="6" />
-          </svg>
+        <div class="stage" v-loading="fetching && !capturing && !source">
+          <div v-if="capturing" class="live" @playing.capture="waitForFrame">
+            <VlsDevicePlayer v-if="binding.camera.protocol === 'VLSTREAM'"
+              :device="{ id: binding.camera.deviceRowId, online: binding.camera.online === true }"
+              :stream-id="binding.camera.streamId" />
+            <RtspDevicePlayer v-else :device-id="binding.camera.deviceRowId" :protocol="binding.camera.protocol" />
+          </div>
+          <div v-else-if="source || existing" class="picture" :style="{ '--ratio': aspect }">
+            <img v-if="source" :key="source" :src="source" alt="摄像机标定画面" draggable="false" @load="imageLoaded" @error="imageFailed" />
+            <PassageOverlay v-if="dimensions || !source" :shapes="shapes" :selected="selected" :colors="colors" :aspect="aspect"
+                            @select="select" @add="place" @move="movePoint" @checkpoint="checkpoint" @finish="finish" />
+          </div>
+          <div v-else-if="!fetching" class="empty">
+            <el-icon :size="40"><VideoCamera /></el-icon>
+            <strong>{{ $tp('选择标定画面') }}</strong>
+            <span>{{ imageMessage || $tp('使用摄像机原图绘制计数线和检测区域') }}</span>
+            <div>
+              <el-button v-if="canCapture" type="primary" :icon="Camera" @click="startCapture">{{ $tp('实时取帧') }}</el-button>
+              <el-button :type="canCapture ? 'default' : 'primary'" :icon="Picture" @click="fileInput.click()">{{ $tp('本机截图') }}</el-button>
+            </div>
+          </div>
         </div>
-        <span v-else class="empty-picture">{{ imageMessage || '可选择这路摄像机的原始截图进行标定' }}</span>
+        <div class="status" aria-live="polite">
+          <el-icon><InfoFilled /></el-icon>
+          <span :class="{ warning: !!error || !!geometryError }">{{ error || geometryError || instruction }}</span>
+          <el-button v-if="isZone && !selected.closed && selected.points.length >= 3" size="small" type="primary"
+                     :disabled="!!geometryError" @click="finish">{{ $tp('完成区域') }}</el-button>
+          <small v-else-if="source && !capturing">{{ localUrl ? frameLabel : $tp('最近原图') + (capturedAt ? ' · ' + formatTime(capturedAt, currentLocale) : '') }}</small>
+        </div>
       </div>
-      <p v-if="capturing" class="source-note">正在获取所选视频源的首帧。</p>
-      <p v-else-if="source" class="source-note">
-        {{ localUrl ? frameLabel : `该摄像机最近原图${capturedAt ? ' · ' + formatTime(capturedAt) : ''}` }}
-      </p>
-      <div class="line-tools">
-        <span>{{ instruction }}</span>
-        <el-button size="small" :disabled="!points.length || saving" @click="points = []">重画</el-button>
-        <el-button size="small" :disabled="!drawing || saving" @click="positiveIn = !positiveIn">翻转进入方向</el-button>
-      </div>
-      <details v-if="dimensions" class="coordinates">
-        <summary>按坐标设置端点</summary>
-        <div v-for="(point, index) in coordinates" :key="index" class="coordinate-row">
-          <span>端点 {{ index === 0 ? 'A' : 'B' }}</span>
-          <label v-for="axis in ['x', 'y']" :key="axis">
-            {{ axis.toUpperCase() }} %
-            <el-input-number
-              :model-value="point ? Math.round(point[axis] * 10000) / 100 : undefined"
-              :aria-label="`端点 ${index === 0 ? 'A' : 'B'} ${axis} 百分比`"
-              :min="0" :max="100" :step="1" :precision="2" :controls="false"
-              @change="value => setCoordinate(index, axis, value)"
-            />
-          </label>
+      <aside class="inspector">
+        <div class="list-title"><b>{{ $tp('规则列表') }}</b><small>{{ $tp('区域') }} {{ zones.length }} / 8</small></div>
+        <div ref="ruleList" class="rules">
+          <div v-for="shape in shapes" :key="shape.id" class="rule" :class="{ selected: shape === selected }">
+            <button type="button" :aria-pressed="shape === selected" @click="select(shape)">
+              <i :class="{ line: shape.id === 'line' }" :style="{ backgroundColor: colors[shape.id] }" />
+              <span data-i18n-ignore :title="shapeName(shape)">{{ shapeName(shape) }}</span>
+              <small>{{ detectionClassLabel(binding.rule.labels[shape.classId], currentLocale) }}</small>
+            </button>
+            <el-button text :icon="Delete" :aria-label="$tp('删除') + ' ' + shapeName(shape)" @click="remove(shape)" />
+          </div>
+          <p v-if="!shapes.length">{{ $tp('点击画线或画区域添加规则') }}</p>
         </div>
-      </details>
-      <el-checkbox v-model="keepAlerts">同时保留原有检测告警</el-checkbox>
-      <p class="sampling">启用后，本路模型按至少 8 帧/秒处理通行统计。</p>
-      <p v-if="!binding.enabled" class="sampling">当前算法已停用。保存规则后可在已配置算法列表启用。</p>
-    </el-form>
-    <p v-else>关闭后停止记录新的通行。已启用的绑定恢复原检测告警，历史日报仍可查询。</p>
-    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
+        <el-form v-if="selected" label-position="top" class="settings" @submit.prevent>
+          <el-form-item v-if="isZone" :label="$tp('区域名称')">
+            <el-input v-model="selected.name" maxlength="32" />
+          </el-form-item>
+          <el-form-item :label="$tp('统计对象')">
+            <el-select v-model="selected.classId" filterable :placeholder="$tp('请选择统计对象')">
+              <el-option v-for="(label, key) in binding.rule.labels" :key="key" :value="Number(key)" :label="detectionClassLabel(label, currentLocale)" />
+            </el-select>
+          </el-form-item>
+          <template v-if="isZone">
+            <div class="pair">
+              <el-form-item :label="$tp('确认帧数')">
+                <el-input-number v-model="selected.inertia" :min="1" :max="10" :precision="0" controls-position="right" />
+              </el-form-item>
+              <el-form-item :label="$tp('停留时间（秒）')">
+                <el-input-number v-model="selected.loiteringTime" :min="0" :max="600" :precision="0" controls-position="right" />
+              </el-form-item>
+            </div>
+            <p>{{ $tp('连续帧数和停留时间均达标才计入。') }}</p>
+            <label class="toggle">{{ $tp('入区告警') }}<el-switch v-model="selected.alerts" :aria-label="$tp('入区告警')" /></label>
+          </template>
+          <template v-else>
+            <el-button :icon="Switch" :disabled="!selected.closed" @click="selected.positiveIn = !selected.positiveIn">{{ $tp('翻转方向') }}</el-button>
+            <p>{{ $tp('箭头指向进入一侧，反向通过计为离开。') }}</p>
+            <details v-if="dimensions || existing">
+              <summary>{{ $tp('按坐标设置端点') }}</summary>
+              <div v-for="(point, index) in [selected.points[0], selected.points[1]]" :key="index" class="coordinate-row">
+                <b>{{ index ? 'B' : 'A' }}</b>
+                <label v-for="axis in ['x', 'y']" :key="axis">{{ axis.toUpperCase() }} %
+                  <el-input-number :model-value="point ? point[axis] * 100 : undefined" :min="0" :max="100"
+                                   :step="1" :precision="2" :controls="false" @change="value => setCoordinate(index, axis, value)" />
+                </label>
+              </div>
+            </details>
+          </template>
+        </el-form>
+        <div class="general">
+          <label class="toggle">{{ $tp('保留全画面告警') }}<el-switch v-model="keepAlerts" :aria-label="$tp('保留全画面告警')" /></label>
+          <p>{{ $tp('开启后，区域外也按原检测规则告警。') }}</p>
+        </div>
+      </aside>
+    </section>
     <template #footer>
-      <el-button :disabled="saving" @click="visible = false">取消</el-button>
-      <el-button type="primary" :disabled="!canSave" :loading="saving" @click="save">保存规则</el-button>
+      <div class="actions">
+        <el-switch v-model="enabled" :aria-label="$tp('启用统计')" :disabled="saving" />
+        <span>{{ $tp('启用统计') }}</span>
+        <small v-if="!enabled">{{ $tp('保存后移除通行规则，恢复原检测告警，历史日报仍可查询。') }}</small>
+        <small v-else-if="validation && (selected?.closed || selected?.points.length || shapes.length > 1)">{{ validation }}</small>
+        <small v-else-if="!binding.enabled">{{ $tp('算法已停用，启用后开始统计。') }}</small>
+        <small v-else>{{ $tp('启用后每秒至少采样 8 帧') }}</small>
+        <el-button :disabled="saving" @click="visible = false">{{ $tp('取消') }}</el-button>
+        <el-button type="primary" :disabled="!canSave" :loading="saving" @click="save">{{ $tp('保存规则') }}</el-button>
+      </div>
     </template>
   </el-dialog>
 </template>
@@ -102,8 +135,12 @@ import { ElMessage } from 'element-plus'
 import { cloudDevice } from '@/api/cloudDevice'
 import { cloudError } from '@/api/cloudAi'
 import { formatTime } from './presentation'
-import { currentLocale } from '@/i18n'
+import { currentLocale, translatePhrase as t } from '@/i18n'
 import { detectionClassLabel } from '@/i18n/detectionClasses'
+
+import { Camera, Delete, EditPen, InfoFilled, Picture, Plus, RefreshLeft, Switch, VideoCamera } from '@element-plus/icons-vue'
+import PassageOverlay from './PassageOverlay.vue'
+import { polygonError, readShapes, serializeShapes, shapeError } from './passageRules.mjs'
 
 const VlsDevicePlayer = defineAsyncComponent(() => import('@/components/VlsDevicePlayer.vue'))
 const RtspDevicePlayer = defineAsyncComponent(() => import('@/components/RtspDevicePlayer.vue'))
@@ -112,16 +149,27 @@ const props = defineProps({ binding: { type: Object, required: true } })
 const emit = defineEmits(['saved', 'close'])
 const existing = props.binding.rule.lineCrossing
 const labels = Object.entries(props.binding.rule.labels || {})
-const initialCategory = labels.length === 1 ? labels[0] : props.binding.rule.systemPreset
-  ? labels.find(([, name]) => String(name).toLowerCase() === 'person')
-  : null
+const defaultClass = labels.find(([, name]) => String(name).toLowerCase() === 'person') || labels[0]
 const visible = ref(true)
 const enabled = ref(true)
-const classId = ref(existing?.classId ?? (initialCategory ? Number(initialCategory[0]) : null))
-const positiveIn = ref(existing?.positiveIn ?? true)
 const keepAlerts = ref(existing?.keepAlerts ?? false)
-const points = ref(existing ? [{ x: existing.ax, y: existing.ay }, { x: existing.bx, y: existing.by }] : [])
-const coordinates = computed(() => [points.value[0], points.value[1]])
+const shapes = ref(readShapes(existing))
+if (!existing) shapes.value.push({ id: 'line', classId: Number(defaultClass?.[0] ?? 0), points: [], positiveIn: true, closed: false })
+const selection = ref(shapes.value[0]?.id)
+const ruleList = ref(null)
+watch(selection, () => {
+  ruleList.value?.querySelector('.rule.selected')?.scrollIntoView({ block: 'nearest' })
+}, { flush: 'post' })
+const selected = computed(() => shapes.value.find(item => item.id === selection.value))
+const isZone = computed(() => !!selected.value && selected.value.id !== 'line')
+const zones = computed(() => shapes.value.filter(item => item.id !== 'line'))
+const palette = ['#20d6a3', '#459fff', '#ff7474', '#c492ff', '#ff994f', '#28d2ed', '#f186bf', '#bbdd39']
+const colors = computed(() => {
+  const result = { line: '#ffcf53' }
+  zones.value.forEach((zone, index) => { result[zone.id] = palette[index] })
+  return result
+})
+const history = ref([])
 const fileInput = ref(null)
 const remoteUrl = ref('')
 const localUrl = ref('')
@@ -138,7 +186,7 @@ const canCapture = computed(() => {
 })
 const source = computed(() => localUrl.value || remoteUrl.value)
 const dimensions = ref(null)
-const height = computed(() => dimensions.value ? 1000 * dimensions.value.h / dimensions.value.w : 1000)
+const aspect = computed(() => dimensions.value ? dimensions.value.w / dimensions.value.h : 16 / 9)
 const capturedAt = ref(null)
 const imageMessage = ref('')
 const fetching = ref(false)
@@ -146,43 +194,137 @@ const saving = ref(false)
 const error = ref('')
 let active = true
 
-const drawing = computed(() => {
-  if (points.value.length !== 2) return null
-  const [a, b] = points.value.map(p => ({ x: p.x * 1000, y: p.y * height.value }))
-  const dx = b.x - a.x
-  const dy = b.y - a.y
-  const length = Math.hypot(dx, dy)
-  if (!length) return null
-  const sign = positiveIn.value ? 1 : -1
-  const nx = -sign * dy / length
-  const ny = sign * dx / length
-  const span = Math.min(42, height.value * 0.1)
-  const cx = (a.x + b.x) / 2
-  const cy = (a.y + b.y) / 2
-  const tip = [cx + nx * span, cy + ny * span]
-  const wing = offset => [tip[0] - span * (0.38 * nx + offset * ny), tip[1] - span * (0.38 * ny - offset * nx)]
-  const arrow = `M ${cx - nx * span} ${cy - ny * span} L ${tip} M ${wing(0.25)} L ${tip} L ${wing(-0.25)}`
-  return { a, b, arrow }
-})
-const validLine = computed(() => {
-  if (points.value.length !== 2) return false
-  const [a, b] = points.value
-  return Math.hypot(b.x - a.x, b.y - a.y) >= 0.05
+
+function shapeName(shape) {
+  return shape.id === 'line' ? t('计数线') : shape.name || t('区域')
+}
+
+function checkpoint() {
+  history.value.push(JSON.stringify({ shapes: shapes.value, selection: selection.value }))
+  if (history.value.length > 60) history.value.shift()
+  error.value = ''
+}
+
+function undo() {
+  if (!history.value.length) return
+  const snapshot = JSON.parse(history.value.pop())
+  shapes.value = snapshot.shapes
+  selection.value = snapshot.selection
+  error.value = ''
+}
+
+function select(shape) {
+  selection.value = shape.id
+  error.value = ''
+}
+
+function zoneId() {
+  if (crypto.randomUUID) return crypto.randomUUID()
+  // HTTP camera consoles on a LAN can lack the secure-context randomUUID API.
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 15) | 64
+  bytes[8] = (bytes[8] & 63) | 128
+  return Array.from(bytes, (b, i) => ([4, 6, 8, 10].includes(i) ? '-' : '') + b.toString(16).padStart(2, '0')).join('')
+}
+
+function createShape(type) {
+  const current = selected.value
+  const line = shapes.value.find(item => item.id === 'line')
+  if (type === 'line' && line) return select(line)
+  if (type === 'zone' && zones.value.length >= 8) return
+  if (current && !current.closed && current.points.length) {
+    if (!isZone.value || current.points.length < 3 || geometryError.value) {
+      error.value = t('请先完成或删除当前规则')
+      return
+    }
+    finish()
+  }
+  checkpoint()
+  if (current && !current.points.length) shapes.value.splice(shapes.value.indexOf(current), 1)
+  const classId = current?.classId ?? Number(defaultClass?.[0] ?? 0)
+  const shape = { id: 'line', points: [], closed: false, classId }
+  if (type === 'line') {
+    shape.positiveIn = true
+  } else {
+    let index = 1
+    const prefix = t('区域') + ' '
+    while (zones.value.some(zone => zone.name === prefix + index)) index++
+    Object.assign(shape, { id: zoneId(), name: prefix + index, inertia: 3, loiteringTime: 0, alerts: true })
+  }
+  shapes.value.push(shape)
+  select(shape)
+}
+
+function remove(shape) {
+  checkpoint()
+  shapes.value.splice(shapes.value.indexOf(shape), 1)
+  if (selection.value === shape.id) selection.value = shapes.value.at(-1)?.id
+}
+
+function redraw() {
+  checkpoint()
+  selected.value.points = []
+  selected.value.closed = false
+}
+
+function place(point) {
+  if (!selected.value || selected.value.closed || (!dimensions.value && !existing)) return
+  if (selected.value.points.length >= 32) {
+    error.value = t('每个区域最多 32 个顶点')
+    return
+  }
+  checkpoint()
+  selected.value.points.push(point)
+  if (!isZone.value && selected.value.points.length === 2) selected.value.closed = true
+}
+
+function movePoint(index, point) {
+  selected.value.points[index] = point
+}
+
+function finish() {
+  if (!isZone.value || polygonError(selected.value.points)) return
+  checkpoint()
+  selected.value.closed = true
+}
+
+function setCoordinate(index, axis, value) {
+  if (!Number.isFinite(value)) return
+  checkpoint()
+  const points = selected.value.points
+  while (points.length <= index) points.push({ x: 0.5, y: 0.5 })
+  points[index][axis] = value / 100
+  selected.value.closed = points.length === 2
+}
+
+const geometryError = computed(() => {
+  if (isZone.value && selected.value.points.length >= 3) return t(polygonError(selected.value.points))
+  return ''
 })
 const instruction = computed(() => {
-  if (!points.value.length) return '在通道两边依次点击计数线的两个端点。'
-  if (points.value.length === 1) return '请点击计数线的第二个端点。'
-  return validLine.value ? '箭头指向进入一侧，反向通过计为离开。' : '两个端点过近，请延长计数线。'
+  if (capturing.value) return t('正在获取摄像机画面…')
+  if (!source.value && existing) return imageMessage.value || t('仅显示规则轮廓，请取帧或选择截图进行标定')
+  if (!source.value) return t('本机截图仅用于本次标定')
+  if (!selected.value) return t('点击画线或画区域添加规则')
+  if (selected.value.closed) return t('拖动顶点调整位置')
+  if (isZone.value) return t('依次点击画面，点击首点闭合区域')
+  return t(selected.value.points.length ? '点击第二个端点完成画线' : '在通道两侧各点一次，画出计数线')
 })
-const canSave = computed(() => !capturing.value && (enabled.value
-  ? classId.value != null && validLine.value
-  : Boolean(existing)))
+const validation = computed(() => {
+  if (!shapes.value.length) return t('点击画线或画区域添加规则')
+  for (const shape of shapes.value) {
+    const reason = shapeError(shape, shapes.value)
+    if (reason) return shapeName(shape) + ' · ' + t(reason)
+  }
+  return ''
+})
+const canSave = computed(() => !capturing.value && (enabled.value ? !validation.value : !!existing))
 
 onMounted(async () => {
   fetching.value = true
   try {
     const frame = await cloudDevice.calibration(props.binding.id)
-    if (!active) return
+    if (!active || !visible.value) return
     remoteUrl.value = frame?.url || ''
     capturedAt.value = frame?.detectedAt
   } catch (cause) {
@@ -197,18 +339,18 @@ function chooseImage(event) {
   event.target.value = ''
   if (!file) return
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-    error.value = '请选择 JPG、PNG 或 WebP 图片'
+    error.value = t('请选择 JPG、PNG 或 WebP 图片')
     return
   }
   cancelCapture()
-  useImage(file, '本机截图，仅用于本次标定')
+  useImage(file, '本机截图')
 }
 
 function useImage(blob, label) {
   if (localUrl.value) URL.revokeObjectURL(localUrl.value)
   dimensions.value = null
   error.value = ''
-  frameLabel.value = label
+  frameLabel.value = t(label)
   localUrl.value = URL.createObjectURL(blob)
 }
 
@@ -226,8 +368,8 @@ function startCapture() {
   capturing.value = true
   captureTimer = setTimeout(() => {
     cancelCapture()
-    error.value = '取帧超时，请核对视频源连接或选择该摄像机的本机截图'
-  }, 45000)
+    error.value = t('取帧超时，请核对视频源连接或选择该摄像机的本机截图')
+  }, 30000)
 }
 
 function waitForFrame(event) {
@@ -257,10 +399,10 @@ function captureFrame(video) {
     frame.toBlob(blob => {
       if (version !== captureVersion || !active) return
       if (blob) useImage(blob, '当前视频源实时取帧')
-      else error.value = '取帧失败，可选择本机截图'
+      else error.value = t('取帧失败，可选择本机截图')
     }, 'image/jpeg', 0.9)
   } catch {
-    error.value = '浏览器未能读取此视频帧，可选择本机截图'
+    error.value = t('浏览器未能读取此视频帧，可选择本机截图')
   } finally {
     clearTimeout(captureTimer)
     stopWaitingForFrame = () => {}
@@ -278,24 +420,11 @@ function imageFailed() {
   if (localUrl.value) {
     URL.revokeObjectURL(localUrl.value)
     localUrl.value = ''
-    error.value = '本机截图读取失败，请重新选择'
+    error.value = t('本机截图读取失败，请重新选择')
   } else {
     remoteUrl.value = ''
-    imageMessage.value = '最近原图暂时无法读取，可选择本机截图'
+    imageMessage.value = t('最近原图暂时无法读取，可选择本机截图')
   }
-}
-
-function placePoint(event) {
-  if (saving.value || points.value.length === 2) return
-  const rect = event.currentTarget.getBoundingClientRect()
-  const norm = (position, origin, extent) => Math.min(1, Math.max(0, (position - origin) / extent))
-  points.value.push({ x: norm(event.clientX, rect.left, rect.width), y: norm(event.clientY, rect.top, rect.height) })
-}
-
-function setCoordinate(index, axis, value) {
-  if (!Number.isFinite(value)) return
-  while (points.value.length <= index) points.value.push({ x: 0.5, y: 0.5 })
-  points.value[index][axis] = value / 100
 }
 
 async function save() {
@@ -303,17 +432,14 @@ async function save() {
   saving.value = true
   error.value = ''
   try {
-    const [a, b] = points.value
-    const rule = enabled.value ? {
-      classId: classId.value, ax: a.x, ay: a.y, bx: b.x, by: b.y,
-      positiveIn: positiveIn.value, keepAlerts: keepAlerts.value
-    } : null
+    const rule = enabled.value ? serializeShapes(shapes.value, keepAlerts.value) : null
     await cloudDevice.setLineCrossing(props.binding.id, props.binding.revision, rule)
-    ElMessage.success('通行规则已保存')
+    ElMessage.success(t('通行规则已保存'))
     emit('saved')
     visible.value = false
   } catch (cause) {
     error.value = cloudError(cause)
+    if (!enabled.value) ElMessage.error(error.value)
   } finally {
     saving.value = false
   }
@@ -326,32 +452,89 @@ onBeforeUnmount(() => {
 })
 </script>
 
+<style>
+body:has(.passage-editor) > .assistant-capsule { visibility: hidden; }
+.el-dialog.passage-editor { padding: 0; border-radius: 14px; color: var(--el-text-color-primary); }
+.passage-editor > .el-dialog__header { padding: 0 58px 0 22px !important; min-height: 54px; border-bottom: 1px solid var(--el-border-color-lighter) !important; }
+.passage-editor > .el-dialog__body { padding: 0; }
+.passage-editor > .el-dialog__footer { padding: 12px 20px; border-top: 1px solid var(--el-border-color-lighter); }
+</style>
+
 <style scoped>
-.binding, .image-toolbar, .line-tools, .coordinate-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-.binding { justify-content: space-between; padding-bottom: 14px; border-bottom: 1px solid var(--el-border-color-lighter); }
-.binding strong { color: var(--el-text-color-primary); }
-.binding span { margin-left: 10px; color: var(--el-text-color-secondary); }
-.rule-form { margin-top: 14px; }
-.rule-form .el-select { width: min(300px, 100%); }
-.image-toolbar { justify-content: space-between; margin-bottom: 8px; }
-.canvas-area { display: grid; place-items: center; min-height: 180px; background: #17222e; border-radius: 6px; overflow: hidden; }
-.picture { position: relative; max-width: 100%; line-height: 0; }
-.live { width: 100%; max-height: 38vh; overflow: auto; }
-.picture img { display: block; max-width: 100%; max-height: 38vh; width: auto; height: auto; }
-.picture svg { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
-.picture line, .picture path, .picture circle { vector-effect: non-scaling-stroke; }
-.outline, .arrow-outline { stroke: #17222e; stroke-width: 5px; }
-.gate { stroke: #fff; stroke-width: 2px; }
-.arrow, .arrow-outline { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.arrow { stroke: #4de7b2; stroke-width: 3px; }
-.point { fill: #fff; stroke: #17222e; stroke-width: 2px; }
-.empty-picture { color: #d9e3ee; padding: 24px; text-align: center; }
-.source-note, .sampling { margin: 6px 0; color: var(--el-text-color-secondary); font-size: 13px; }
-.line-tools { margin: 12px 0; }
-.line-tools span { flex: 1 1 240px; }
-.line-tools .el-button { margin: 0; }
-.coordinates summary { width: fit-content; cursor: pointer; color: var(--el-text-color-secondary); }
-.coordinates { margin-bottom: 12px; }
-.coordinate-row { margin-top: 8px; }
-.coordinate-row .el-input-number { width: 85px; margin-left: 4px; }
+.heading, .heading span, .tools, .sources, .status, .actions, .rule, .rule button, .toggle, .list-title, .coordinate-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.heading { flex: 1; gap: 14px; }
+.heading strong { flex: none; font-weight: 600; font-size: 17px; }
+.heading span { border-left: 1px solid var(--el-border-color); padding-left: 14px; color: var(--el-text-color-regular); gap: 7px; }
+.heading span, .heading small, .rule span, .rule small, .status small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+small, p, .status { color: var(--el-text-color-secondary); font-size: 13px; line-height: 1.55; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) clamp(290px, 22vw, 338px); height: min(65vw, 100dvh - 152px, 810px); }
+.workspace.disabled { opacity: 0.48; }
+.studio { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: 0 18px; background: var(--el-fill-color-lighter); min-width: 0; }
+.tools { min-height: 54px; gap: 6px; flex-wrap: wrap; padding: 8px 0; }
+.tools .el-button, .actions .el-button, .rule .el-button { margin: 0; }
+.tools .el-button { padding: 7px 11px; }
+.sources { margin-left: auto; gap: 0; }
+.separator { width: 1px; height: 17px; background: var(--el-border-color); margin: 0 4px; }
+.stage { display: grid; place-items: center; border-radius: 9px; background: #101b29; overflow: hidden; container-type: size; }
+.picture { position: relative; width: min(100cqw, 100cqh * var(--ratio)); aspect-ratio: var(--ratio); }
+.picture img, .live { display: block; width: 100%; height: 100%; }
+.live { overflow: hidden; display: grid; align-items: center; }
+.live :deep(video) { object-fit: contain; width: 100%; max-height: 100cqh; }
+.empty { display: grid; justify-items: center; gap: 12px; padding: 16px; color: #adbed3; font-size: 13px; text-align: center; }
+.empty strong { color: #eff6ff; font-size: 17px; font-weight: 500; }
+.empty > div { margin-top: 8px; }
+.status { min-height: 42px; gap: 7px; padding: 5px 0; color: var(--el-text-color-regular); }
+.status small { margin-left: auto; min-width: 0; }
+.status .el-icon { color: var(--el-color-primary); }
+.warning { color: var(--el-color-danger); }
+.inspector { min-height: 0; display: flex; flex-direction: column; padding: 0 18px 12px; overflow-y: auto; border-left: 1px solid var(--el-border-color-lighter); }
+.inspector > * { flex: none; }
+.list-title, .toggle { justify-content: space-between; }
+.list-title { min-height: 54px; font-size: 15px; }
+.rules { max-height: 156px; overflow: auto; }
+.rule { border-radius: 7px; padding: 0 4px 0 10px; height: 38px; gap: 2px; }
+.rule:hover { background: var(--el-fill-color-light); }
+.rule.selected { background: var(--el-color-primary-light-9); color: var(--el-color-primary); }
+.rule button:first-child { flex: 1; height: 100%; font: inherit; text-align: left; background: transparent; border: 0; padding: 0; color: inherit; cursor: pointer; }
+.rule i { width: 11px; height: 11px; border-radius: 3px; flex: none; }
+.rule .line { transform: rotate(-42deg); height: 3px; }
+.rule span { flex: 1; }
+.rule small { max-width: 40%; }
+.rule .el-button { padding: 7px; color: var(--el-text-color-secondary); }
+.settings, .general { border-top: 1px solid var(--el-border-color-lighter); margin-top: 15px; padding-top: 14px; }
+.settings { padding-bottom: 14px; }
+.settings .el-form-item { margin-bottom: 13px; }
+.settings :deep(.el-form-item__label) { margin: 0 0 6px; line-height: 20px; font-size: 13px; }
+.settings .el-select, .settings .el-input-number { width: 100%; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; }
+.inspector p { margin: 4px 0; font-size: 12px; }
+.toggle { margin-top: 8px; color: var(--el-text-color-primary); font-size: 14px; }
+.general { margin-top: auto; padding: 5px 0 2px; }
+details { margin-top: 14px; }
+summary { cursor: pointer; font-size: 13px; }
+.coordinate-row { margin-top: 10px; font-size: 12px; }
+.coordinate-row .el-input-number { width: 72px; }
+.actions { gap: 10px; text-align: left; }
+.actions small { flex: 1; }
+.actions .el-button:first-of-type { margin-left: auto; }
+.actions .el-button--primary.is-disabled { opacity: 0.5; }
+.actions > span { flex: none; }
+@media (max-width: 1000px) {
+  .workspace { height: calc(100dvh - 148px); grid-template-columns: minmax(0, 1fr) 266px; }
+  .studio { padding: 0 10px; }
+  .sources { margin-left: 0; }
+}
+@media (max-width: 760px) {
+  .workspace { display: block; overflow: auto; }
+  .stage { height: min(54vw, 47vh); min-height: 202px; }
+  .inspector { overflow: visible; border: none; }
+  .actions, .status { flex-wrap: wrap; }
+  .heading small, .status small { display: none; }
+  .actions small { font-size: 11px; }
+}
 </style>

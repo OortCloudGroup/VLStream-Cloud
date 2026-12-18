@@ -18,7 +18,7 @@ export const cloudDevice = {
   event: id => call(request, { url: `/cloud-device/events/${encodeURIComponent(id)}` }),
   calibration: id => call(request, { url: `/cloud-device/bindings/${encodeURIComponent(id)}/calibration` }),
   setLineCrossing: (id, revision, lineCrossing) => call(request, {
-    url: `/cloud-device/bindings/${encodeURIComponent(id)}/line-crossing`,
+    url: `/cloud-device/bindings/${encodeURIComponent(id)}/${lineCrossing?.zones?.length ? 'passage-rules' : 'line-crossing'}`,
     method: 'put',
     data: { revision, lineCrossing }
   }),
