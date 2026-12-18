@@ -6,101 +6,190 @@
 -->
 
 <template>
-  <div class="login-container">
-    <div class="login-locale-switcher">
-      <LocalePicker class="login-locale-picker" variant="login" />
-    </div>
-    <header class="login-brand" aria-label="VLStream Cloud"><span class="brand-symbol" aria-hidden="true">VLS</span><span>VLStream <em>Cloud</em></span></header>
-    <section class="vision-story" :aria-label="$tp('视觉智能平台')">
-      <div class="optical-scene" aria-hidden="true">
-        <div class="optical-orbit orbit-outer"></div><div class="optical-orbit orbit-inner"></div>
-        <div class="optical-plane plane-back"></div>
-        <div class="optical-lens"><div class="lens-rim"></div><div class="lens-glass"><div class="lens-core"></div></div><div class="lens-reflection"></div></div>
-        <div class="optical-plane plane-front"><div class="perception-grid"></div></div>
-        <span class="optical-point point-one"></span><span class="optical-point point-two"></span><span class="optical-point point-three"></span>
+  <div class="login-shell">
+    <aside class="hero-pane" :aria-label="$tp('智能 AI 视频汇聚物联网平台')">
+      <div class="hero-frame">
+        <img class="hero-artwork" :src="loginHeroImg" alt="" />
+        <div class="hero-scrim" aria-hidden="true"></div>
+        <div class="hero-overlay">
+          <div class="hero-brand" aria-label="VLStream Cloud">
+            <span class="brand-mark" aria-hidden="true">
+              <svg width="36" height="36" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="20" cy="20" r="18" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="2" />
+                <text x="20" y="25" text-anchor="middle" fill="#4086F5" font-family="Arial, sans-serif" font-size="14" font-weight="bold">VLS</text>
+              </svg>
+            </span>
+            <span class="brand-title">VLStream Cloud</span>
+          </div>
+
+          <div class="hero-copy">
+            <h2>{{ $tp('全域视频汇聚，智联云边视界') }}</h2>
+            <p>{{ $tp('多协议接入 · 云边 AI 推理 · 物联网视觉管理') }}</p>
+          </div>
+        </div>
       </div>
-      <div class="vision-copy"><h2>{{ $tp('看见，更进一步。') }}</h2><p>{{ $tp('连接现场与业务的视觉智能平台') }}</p></div>
-    </section>
-    <div class="login-card">
-      <!--  -->
-      <div class="login-header">
-        <span class="login-kicker">VLSTREAM CONSOLE</span>
-        <h1 class="login-title">{{ $tp('欢迎回来') }}</h1>
-        <p class="login-subtitle">{{ $tp('登录您的工作空间') }}</p>
-      </div>
+    </aside>
 
-      <!-- form -->
-      <div v-if="tenantMode === 'single'" class="login-form">
-        <el-form
-          ref="loginFormRef"
-          :model="loginForm"
-          :rules="loginRules"
-          label-position="top"
-          @submit.prevent="handleLogin"
-        >
-          <!-- user -->
-          <el-form-item prop="loginId" :label="$tp('用户名')">
-            <el-input
-              v-model="loginForm.loginId"
-              autocomplete="username"
-              :placeholder="$tp('请输入用户名')"
-              prefix-icon="el-icon-user"
-              size="large"
-            />
-          </el-form-item>
+    <main class="auth-pane">
+      <header class="auth-topbar">
+        <div class="mobile-brand" aria-label="VLStream Cloud">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="32" height="32" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="20" cy="20" r="18" fill="#FFFFFF" stroke="#4086F5" stroke-width="2" />
+              <text x="20" y="25" text-anchor="middle" fill="#4086F5" font-family="Arial, sans-serif" font-size="14" font-weight="bold">VLS</text>
+            </svg>
+          </span>
+          <span class="mobile-brand-title">VLStream Cloud</span>
+        </div>
+        <div class="login-locale-switcher">
+          <LocalePicker class="login-locale-picker" variant="login" />
+        </div>
+      </header>
 
-          <!--  -->
-          <el-form-item prop="password" :label="$tp('密码')">
-            <el-input
-              v-model="loginForm.password"
-              autocomplete="current-password"
-              type="password"
-              :placeholder="$tp('请输入密码')"
-              prefix-icon="el-icon-lock"
-              size="large"
-              show-password
-              @keyup.enter="handleLogin"
-            />
-          </el-form-item>
+      <section class="auth-body">
+        <div class="auth-content">
+          <LoginCameraEye
+            :phase="cameraPhase"
+            :user-text-length="loginForm.loginId.length"
+            :reduced-motion="isReducedMotion"
+          />
 
-          <!-- button -->
-          <el-form-item>
-            <el-button
-              type="primary"
-              size="large"
-              :loading="loginLoading"
-              class="login-button"
-              @click="handleLogin"
+          <template v-if="tenantMode === 'single'">
+            <div class="auth-header">
+              <h1 class="auth-title">{{ $tp('欢迎回来') }}</h1>
+              <p class="auth-subtitle">{{ $tp('登录您的工作空间') }}</p>
+            </div>
+            <div
+              class="auth-form"
+              @pointerdown="completeScanImmediately"
+              @focusin="completeScanImmediately"
             >
-              {{ loginLoading ? $tp('登录中...') : $tp('登录') }}
+              <el-form
+                ref="loginFormRef"
+                :model="loginForm"
+                :rules="loginRules"
+                label-position="top"
+                @submit.prevent="handleLogin"
+              >
+                <el-form-item
+                  prop="loginId"
+                  :label="$tp('用户名')"
+                  :class="['scan-slot', slotScanClass(1)]"
+                >
+                  <div class="scan-control-wrap">
+                    <el-input
+                      v-model="loginForm.loginId"
+                      autocomplete="username"
+                      :placeholder="$tp('请输入用户名')"
+                      :prefix-icon="User"
+                      size="large"
+                      @focus="handleFieldFocus('user')"
+                      @blur="handleFieldBlur('user')"
+                    />
+                    <span class="scan-reticle" aria-hidden="true"></span>
+                  </div>
+                </el-form-item>
+
+                <el-form-item
+                  prop="password"
+                  :label="$tp('密码')"
+                  :class="['scan-slot', slotScanClass(2)]"
+                >
+                  <div
+                    ref="passwordWrapRef"
+                    class="scan-control-wrap"
+                    @click.capture="handlePasswordWrapClick"
+                  >
+                    <el-input
+                      v-model="loginForm.password"
+                      autocomplete="current-password"
+                      type="password"
+                      :placeholder="$tp('请输入密码')"
+                      :prefix-icon="Lock"
+                      size="large"
+                      show-password
+                      @focus="handleFieldFocus('password')"
+                      @blur="handleFieldBlur('password')"
+                      @input="syncPasswordVisibility"
+                      @keyup.enter="handleLogin"
+                    />
+                    <span class="scan-reticle" aria-hidden="true"></span>
+                  </div>
+                </el-form-item>
+
+                <el-form-item :class="['scan-slot', 'scan-slot--action', slotScanClass(3)]">
+                  <div class="scan-control-wrap">
+                    <el-button
+                      type="primary"
+                      size="large"
+                      :loading="loginLoading"
+                      class="auth-submit"
+                      @click="handleLogin"
+                    >
+                      {{ loginLoading ? $tp('登录中...') : $tp('登录') }}
+                    </el-button>
+                    <span class="scan-reticle" aria-hidden="true"></span>
+                  </div>
+                </el-form-item>
+              </el-form>
+            </div>
+          </template>
+
+          <div
+            v-else-if="tenantMode === 'multi'"
+            class="portal-state portal-state--multi"
+            @pointerdown="completeScanImmediately"
+          >
+            <div class="portal-head scan-slot" :class="slotScanClass(1)">
+              <h1 class="auth-title">{{ $tp('请从应用平台进入') }}</h1>
+              <p class="portal-desc">{{ $tp('当前服务已启用多租户模式，请从应用平台点击 VLStream 进入。') }}</p>
+              <div v-if="platformLoginError" class="portal-alert" role="alert">
+                <el-icon><WarningFilled /></el-icon>
+                <span>{{ platformLoginError }}</span>
+              </div>
+              <span class="scan-reticle" aria-hidden="true"></span>
+            </div>
+            <div class="portal-action scan-slot scan-slot--action" :class="slotScanClass(3)">
+              <el-button type="primary" size="large" class="auth-submit" @click="handlePlatformLogin">
+                {{ $tp('前往应用平台') }}
+              </el-button>
+              <span class="scan-reticle" aria-hidden="true"></span>
+            </div>
+          </div>
+
+          <div v-else-if="tenantMode === 'error'" class="portal-state portal-state--error" role="status">
+            <div class="portal-icon-badge portal-icon-badge--danger" aria-hidden="true">
+              <el-icon><WarningFilled /></el-icon>
+            </div>
+            <p class="portal-desc">{{ $tp('服务暂时不可用，请稍后重试') }}</p>
+            <el-button type="primary" size="large" class="auth-submit" @click="initializeLogin">
+              {{ $tp('重试') }}
             </el-button>
-          </el-form-item>
-        </el-form>
-      </div>
-      <div v-else-if="tenantMode === 'multi'" class="platform-login-tip">
-        <h3>{{ $tp('请从应用平台进入') }}</h3>
-        <p>{{ $tp('当前服务已启用多租户模式，请从应用平台点击 VLStream 进入。') }}</p>
-        <p v-if="platformLoginError" class="platform-login-error">{{ platformLoginError }}</p>
-        <el-button type="primary" size="large" class="login-button" @click="handlePlatformLogin"> {{ $tp('前往应用平台') }} </el-button>
-      </div>
-      <div v-else-if="tenantMode === 'error'" class="platform-login-tip" role="status">
-        <p>{{ $tp('服务暂时不可用，请稍后重试') }}</p>
-        <el-button type="primary" @click="initializeLogin">{{ $tp('重试') }}</el-button>
-      </div>
-      <div v-else class="platform-login-tip" role="status">{{ $tp('正在读取登录模式...') }}</div>
+          </div>
 
-    </div>
+          <div v-else class="portal-state portal-state--loading" role="status">
+            <span class="login-spinner" aria-hidden="true"></span>
+            <p class="portal-desc">{{ $tp('正在读取登录模式...') }}</p>
+          </div>
+        </div>
+      </section>
 
-    <footer class="login-footer">VLStream Cloud <span>·</span> {{ $tp('视觉智能平台') }}</footer>
+      <footer class="auth-footer">
+        <span>VLStream Cloud</span>
+        <span class="footer-sep" aria-hidden="true"></span>
+        <span>{{ $tp('智能 AI 视频汇聚物联网平台') }}</span>
+      </footer>
+    </main>
   </div>
 </template>
 
 <script setup>
 import { translatePhrase as uiText } from '@/i18n'
 
-import { ref, reactive, onMounted } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { Lock, User, WarningFilled } from '@element-plus/icons-vue'
 import smCrypto from 'sm-crypto'
 import { safeAuthReturnPath } from '@/utils/authRedirect.mjs'
 import { isSessionExpiryError } from '@/utils/sessionExpiry'
@@ -108,7 +197,10 @@ import { AuthManager } from '@/utils/auth'
 import { extractAuthCallbackParams, stripAuthCallbackParams } from '@/utils/authCallbackParams.mjs'
 import { logSafeRequestError } from '@/utils/safeRequestError.mjs'
 import { loginUser } from '@/api/auth'
+import { lowPerformanceMode } from '@/composables/useLowPerformanceMode.mjs'
 import LocalePicker from '@/components/LocalePicker.vue'
+import LoginCameraEye from '@/components/LoginCameraEye.vue'
+import loginHeroImg from '@/assets/img/login-hero.jpg'
 
 const router = useRouter()
 const route = useRoute()
@@ -287,99 +379,854 @@ const initializeLogin = async () => {
     }
   }
 }
-onMounted(initializeLogin)
+const prefersReducedMotion = ref(false)
+const scanStage = ref(0)
+const focusedField = ref('')
+const passwordVisible = ref(false)
+const passwordWrapRef = ref(null)
+
+let scanTimers = []
+let blurTimer = 0
+let motionMediaQuery = null
+
+const isReducedMotion = computed(() => prefersReducedMotion.value || lowPerformanceMode.value)
+
+const clearScanTimers = () => {
+  scanTimers.forEach((timerId) => window.clearTimeout(timerId))
+  scanTimers = []
+}
+
+const completeScanImmediately = () => {
+  clearScanTimers()
+  if (scanStage.value !== 4) {
+    scanStage.value = 4
+  }
+}
+
+const startIntroScan = (mode) => {
+  clearScanTimers()
+  if (mode === 'loading') {
+    scanStage.value = 0
+    return
+  }
+  if (isReducedMotion.value || mode === 'error') {
+    scanStage.value = 4
+    return
+  }
+  scanStage.value = 0
+  if (mode === 'single') {
+    scanTimers.push(window.setTimeout(() => { scanStage.value = 1 }, 90))
+    scanTimers.push(window.setTimeout(() => { scanStage.value = 2 }, 470))
+    scanTimers.push(window.setTimeout(() => { scanStage.value = 3 }, 850))
+    scanTimers.push(window.setTimeout(() => { scanStage.value = 4 }, 1260))
+  } else if (mode === 'multi') {
+    scanTimers.push(window.setTimeout(() => { scanStage.value = 1 }, 90))
+    scanTimers.push(window.setTimeout(() => { scanStage.value = 3 }, 480))
+    scanTimers.push(window.setTimeout(() => { scanStage.value = 4 }, 880))
+  } else {
+    scanStage.value = 4
+  }
+}
+
+const syncPasswordVisibility = async () => {
+  await nextTick()
+  const input = passwordWrapRef.value?.querySelector('input')
+  if (input) {
+    passwordVisible.value = input.type === 'text'
+  }
+  window.requestAnimationFrame(() => {
+    const delayedInput = passwordWrapRef.value?.querySelector('input')
+    if (delayedInput) {
+      passwordVisible.value = delayedInput.type === 'text'
+    }
+  })
+}
+
+const handleFieldFocus = (field) => {
+  completeScanImmediately()
+  if (blurTimer) {
+    window.clearTimeout(blurTimer)
+    blurTimer = 0
+  }
+  focusedField.value = field
+  if (field === 'password') {
+    syncPasswordVisibility()
+  }
+}
+
+const handleFieldBlur = (field) => {
+  if (blurTimer) {
+    window.clearTimeout(blurTimer)
+  }
+  blurTimer = window.setTimeout(() => {
+    blurTimer = 0
+    if (field === 'password' && passwordWrapRef.value?.contains(document.activeElement)) {
+      syncPasswordVisibility()
+      return
+    }
+    if (focusedField.value === field) {
+      focusedField.value = ''
+      if (field === 'password') {
+        passwordVisible.value = false
+      }
+    }
+  }, 45)
+}
+
+const handlePasswordWrapClick = () => {
+  completeScanImmediately()
+  if (blurTimer) {
+    window.clearTimeout(blurTimer)
+    blurTimer = 0
+  }
+  focusedField.value = 'password'
+  syncPasswordVisibility()
+}
+
+const slotScanClass = (slotIndex) => {
+  if (isReducedMotion.value || scanStage.value >= 4 || scanStage.value > slotIndex) {
+    return 'is-scan-done'
+  }
+  if (scanStage.value === slotIndex) {
+    return 'is-scan-active'
+  }
+  return 'is-scan-pending'
+}
+
+const cameraPhase = computed(() => {
+  if (tenantMode.value === 'loading') return 'loading'
+  if (tenantMode.value === 'error') return 'error'
+  if (loginLoading.value) return 'submitting'
+  if (scanStage.value === 1) return 'scan-1'
+  if (scanStage.value === 2) return 'scan-2'
+  if (scanStage.value === 3) return 'scan-3'
+  if (focusedField.value === 'password') {
+    return passwordVisible.value ? 'peek-password' : 'focus-password'
+  }
+  if (focusedField.value === 'user') return 'focus-user'
+  return 'idle'
+})
+
+const handleMotionPreferenceChange = (event) => {
+  prefersReducedMotion.value = Boolean(event.matches)
+  if (isReducedMotion.value) {
+    completeScanImmediately()
+  }
+}
+
+watch(tenantMode, (mode) => {
+  startIntroScan(mode)
+}, { immediate: true })
+
+onMounted(() => {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    motionMediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+    prefersReducedMotion.value = motionMediaQuery.matches
+    if (typeof motionMediaQuery.addEventListener === 'function') {
+      motionMediaQuery.addEventListener('change', handleMotionPreferenceChange)
+    } else if (typeof motionMediaQuery.addListener === 'function') {
+      motionMediaQuery.addListener(handleMotionPreferenceChange)
+    }
+    if (isReducedMotion.value) {
+      completeScanImmediately()
+    }
+  }
+  initializeLogin()
+})
+
+onBeforeUnmount(() => {
+  clearScanTimers()
+  if (blurTimer) {
+    window.clearTimeout(blurTimer)
+    blurTimer = 0
+  }
+  if (motionMediaQuery) {
+    if (typeof motionMediaQuery.removeEventListener === 'function') {
+      motionMediaQuery.removeEventListener('change', handleMotionPreferenceChange)
+    } else if (typeof motionMediaQuery.removeListener === 'function') {
+      motionMediaQuery.removeListener(handleMotionPreferenceChange)
+    }
+    motionMediaQuery = null
+  }
+})
 </script>
 
 <style scoped>
-.login-container {
+.login-shell {
   box-sizing: border-box;
-  min-height: 100vh;
-  min-height: 100svh;
+  display: grid;
+  grid-template-columns: minmax(0, 1.18fr) minmax(420px, 0.82fr);
+  width: 100%;
+  height: 100vh;
+  height: 100svh;
+  min-height: 600px;
+  background: var(--vls-surface, #FFFFFF);
+  color: var(--el-text-color-primary, #1F2329);
+  overflow: hidden;
+}
+
+.hero-pane {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  padding: 16px 0 16px 16px;
+}
+
+.hero-frame {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 24px;
+  overflow: hidden;
+  background: linear-gradient(150deg, #4086F5 0%, #1F55D0 58%, #153896 100%);
+  box-shadow: 0 24px 60px -24px rgba(24, 62, 152, 0.38);
+}
+
+.hero-artwork {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 52% 48%;
+  display: block;
+  user-select: none;
+  pointer-events: none;
+}
+
+.hero-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background:
+    linear-gradient(180deg, rgba(16, 42, 108, 0.24) 0%, rgba(16, 42, 108, 0) 24%),
+    linear-gradient(0deg, rgba(11, 29, 82, 0.56) 0%, rgba(14, 38, 98, 0.16) 30%, rgba(14, 38, 98, 0) 52%);
+  pointer-events: none;
+}
+
+.hero-overlay {
+  position: relative;
+  z-index: 2;
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(28px, 4.2vh, 44px) clamp(28px, 3.6vw, 48px);
+  color: #FFFFFF;
+  text-align: start;
+}
+
+.hero-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  align-self: flex-start;
+  user-select: none;
+}
+
+.brand-mark {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: clamp(48px, 7vw, 120px);
-  padding: 120px 6vw 100px;
+  flex-shrink: 0;
+}
+
+.brand-title {
+  color: #FFFFFF;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+  white-space: nowrap;
+  text-shadow: 0 2px 10px rgba(13, 35, 92, 0.28);
+}
+
+.hero-copy {
+  max-width: 460px;
+}
+
+.hero-copy h2 {
+  margin: 0 0 10px;
+  color: #FFFFFF;
+  font-size: clamp(26px, 2.25vw, 34px);
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  line-height: 1.28;
+  text-shadow: 0 2px 16px rgba(13, 35, 92, 0.34);
+}
+
+.hero-copy p {
+  margin: 0;
+  color: rgba(255, 255, 255, 0.88);
+  font-size: clamp(13px, 1vw, 15px);
+  line-height: 1.65;
+  text-shadow: 0 1px 10px rgba(13, 35, 92, 0.28);
+}
+
+.auth-pane {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(20px, 3vh, 32px) clamp(28px, 4vw, 56px);
+  background: var(--vls-surface, #FFFFFF);
+}
+
+.auth-topbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px;
+}
+
+.mobile-brand {
+  display: none;
+  align-items: center;
+  gap: 9px;
+  user-select: none;
+}
+
+.mobile-brand-title {
+  color: var(--el-color-primary, #4086F5);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+  white-space: nowrap;
+}
+
+.login-locale-switcher {
+  width: 168px;
+  flex-shrink: 0;
+}
+
+.login-locale-switcher :deep(.locale-picker-trigger) {
+  height: 36px;
+  border-radius: 10px;
+  background: var(--el-fill-color-light, #F6F8FB);
+  color: var(--el-text-color-regular, #303133);
+  box-shadow: inset 0 0 0 1px var(--el-border-color-light, #E4E7ED);
+}
+
+.login-locale-switcher :deep(.locale-picker-trigger:hover),
+.login-locale-switcher :deep(.locale-picker-trigger.is-open) {
+  background: #FFFFFF;
+  color: var(--el-color-primary, #4086F5);
+  box-shadow: inset 0 0 0 1px var(--el-color-primary-light-5, #A0C2FA), var(--vls-ring, 0 0 0 3px rgba(64, 134, 245, 0.16));
+}
+
+.auth-body {
+  flex: 1 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: clamp(16px, 3vh, 32px) 0;
+}
+
+.auth-content {
+  width: 100%;
+  max-width: 380px;
+  animation: login-enter 0.45s cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.auth-header {
+  margin-bottom: 22px;
+  text-align: center;
+}
+
+.auth-title {
+  margin: 0 0 8px;
+  color: var(--el-text-color-primary, #1F2329);
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.4px;
+  line-height: 1.28;
+}
+
+.auth-subtitle {
+  margin: 0;
+  color: var(--el-text-color-secondary, #606266);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.scan-slot {
   position: relative;
-  overflow: hidden;
-  isolation: isolate;
-  color: #203247;
-  background: radial-gradient(ellipse at 24% 40%, #d5e6f3 0, transparent 52%), radial-gradient(ellipse at 82% 80%, #e0e6f0 0, transparent 50%), #f2f5f8;
 }
-.login-container::before {
-  content: "";
+
+.scan-control-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.scan-reticle {
   position: absolute;
-  inset: -30%;
-  z-index: -1;
+  inset: -4px;
+  border-radius: 14px;
   pointer-events: none;
-  background: linear-gradient(120deg, transparent 35%, #ffffffa6 48%, transparent 60%);
-  animation: ambient-light 18s ease-in-out infinite alternate;
+  opacity: 0;
+  z-index: 3;
+  background:
+    linear-gradient(#4086F5, #4086F5) 0 0 / 12px 2px no-repeat,
+    linear-gradient(#4086F5, #4086F5) 0 0 / 2px 12px no-repeat,
+    linear-gradient(#4086F5, #4086F5) 100% 0 / 12px 2px no-repeat,
+    linear-gradient(#4086F5, #4086F5) 100% 0 / 2px 12px no-repeat,
+    linear-gradient(#4086F5, #4086F5) 0 100% / 12px 2px no-repeat,
+    linear-gradient(#4086F5, #4086F5) 0 100% / 2px 12px no-repeat,
+    linear-gradient(#4086F5, #4086F5) 100% 100% / 12px 2px no-repeat,
+    linear-gradient(#4086F5, #4086F5) 100% 100% / 2px 12px no-repeat;
 }
-.login-brand { position: absolute; inset-block-start: 38px; inset-inline-start: 4vw; display: flex; align-items: center; gap: 12px; color: #203c5a; font-size: 24px; font-weight: 650; letter-spacing: -.8px; }
-.login-brand em { font-style: normal; font-weight: 400; color: #688198; }
-.brand-symbol { display: grid; place-items: center; width: 38px; height: 38px; border: 1.5px solid #3e77b5; border-radius: 50%; color: #3473b9; font-size: 12px; letter-spacing: -.5px; }
-.login-locale-switcher { position: absolute; inset-block-start: 38px; inset-inline-end: 4vw; z-index: 2; width: 190px; }
-.vision-story { width: min(44vw, 600px); flex: 0 1 600px; text-align: center; animation: enter .9s ease-out both; }
-.optical-scene { position: relative; width: 100%; aspect-ratio: 1.2; direction: ltr; }
-.optical-orbit { position: absolute; border: 1px solid #8aa7c32e; border-radius: 50%; inset: 5% 10%; transform: rotate(-28deg) scaleY(.76); }
-.orbit-inner { inset: 0 16%; transform: rotate(38deg) scaleY(.86); border-color: #ffffffa8; }
-.optical-lens { position: absolute; width: 60%; aspect-ratio: 1; left: 20%; top: 13%; border-radius: 50%; background: linear-gradient(135deg, #f9fcff, #a2bdd1 48%, #edf5fb 70%, #b3c8da); box-shadow: 18px 38px 50px #486b8e26, inset 1px 2px 2px #fff, inset -2px -2px 6px #6c92b64d; transform: rotate(-24deg) scaleY(.94); animation: lens-float 9s ease-in-out infinite; }
-.lens-rim { position: absolute; inset: 6%; border-radius: 50%; border: 1px solid #fff9; background: repeating-conic-gradient(from 0deg, #a0b7ca66 0deg 1deg, #edf4f97a 1deg 3deg); box-shadow: inset 0 0 12px #7f9bb559; }
-.lens-glass { position: absolute; inset: 13%; border-radius: 50%; background: conic-gradient(from 35deg, #739ab9, #e9f6ff, #417398, #a9ccdf, #325575, #adcfe2, #739ab9); box-shadow: inset 0 0 0 7px #dcebf17a, inset 0 0 30px #1c4467; }
-.lens-core { position: absolute; inset: 20%; border-radius: 50%; background: radial-gradient(circle at 35% 28%, #b1e1f5 0, #4385b0 20%, #1b4767 49%, #092c49 69%, #4f8bb2 74%, #193e5b 80%); box-shadow: 0 0 0 10px #edf7ff2b, 0 0 0 11px #e7f5ff80, 0 0 0 23px #17395324; }
-.lens-core::after { content: ""; position: absolute; width: 30%; height: 15%; top: 22%; left: 20%; border-radius: 50%; transform: rotate(-30deg); background: #ffffffb3; filter: blur(5px); }
-.lens-reflection { position: absolute; inset: 0; border-radius: 50%; background: linear-gradient(125deg, #fff0 25%, #ffffff80 41%, #fff0 55%); animation: lens-shine 9s ease-in-out infinite; }
-.optical-plane { position: absolute; border: 1px solid #ffffffcc; border-radius: 22px; background: linear-gradient(140deg, #ffffff82, #ffffff0a); box-shadow: 0 18px 36px #52749112, inset 0 1px #fff; backdrop-filter: blur(6px); }
-.plane-back { width: 38%; height: 39%; left: 7%; top: 10%; transform: rotate(-16deg); }
-.plane-front { width: 35%; height: 37%; right: 5%; bottom: 12%; transform: rotate(12deg); animation: plane-float 9s ease-in-out infinite; }
-.perception-grid { position: absolute; inset: 22%; background: radial-gradient(circle, #5687af99 1.3px, transparent 1.8px) 0 0 / 14px 14px; mask-image: radial-gradient(ellipse, #000 20%, transparent 75%); }
-.optical-point { position: absolute; width: 6px; height: 6px; border-radius: 50%; background: #89afd0; box-shadow: 0 0 0 5px #ffffff80; }
-.point-one { top: 15%; right: 25%; }.point-two { top: 52%; left: 12%; }.point-three { bottom: 12%; left: 42%; }
-.vision-copy { margin-top: 12px; }
-.vision-copy h2 { margin: 0 0 16px; font-size: clamp(28px, 2.8vw, 40px); font-weight: 500; letter-spacing: 2px; color: #2b4661; }
-.vision-copy p { margin: 0; color: #697f94; font-size: 15px; letter-spacing: 1px; line-height: 1.8; }
-.login-card { box-sizing: border-box; flex: 0 0 410px; width: 410px; max-width: 100%; padding: 48px 40px; position: relative; border-radius: 24px; border: 1px solid #ffffffd9; background: linear-gradient(150deg, #ffffffbf, #ffffff69); backdrop-filter: blur(30px) saturate(130%); -webkit-backdrop-filter: blur(30px) saturate(130%); box-shadow: 0 28px 70px #36557414, 0 4px 12px #36557405, inset 0 1px 0 #fff; animation: enter .8s .12s ease-out both; }
-.login-header { margin-bottom: 36px; text-align: start; }
-.login-kicker { color: #72869a; font-size: 10px; font-weight: 600; letter-spacing: 2.5px; }
-.login-title { margin: 18px 0 10px; color: #243b53; font-size: 28px; font-weight: 600; letter-spacing: -.5px; }
-.login-subtitle { margin: 0; color: #78899b; font-size: 14px; line-height: 1.6; }
-.login-form :deep(.el-form-item) { margin-bottom: 24px; }
-.login-form :deep(.el-form-item__label) { font-size: 13px; color: #4c6177; margin-bottom: 9px; line-height: 20px; }
-.login-form :deep(.el-form-item__label::before) { display: none; }
-.login-form :deep(.el-form-item:last-child) { margin: 32px 0 0; }
-.login-card :deep(.el-input__wrapper) { min-height: 48px; box-sizing: border-box; padding: 4px 14px; border-radius: 10px; background: #ffffff73; box-shadow: inset 0 0 0 1px #9aafc333; transition: background .2s, box-shadow .2s; }
-.login-card :deep(.el-input__wrapper:hover) { background: #ffffffb3; box-shadow: inset 0 0 0 1px #8eabc066; }
-.login-card :deep(.el-input__wrapper.is-focus) { background: #ffffffe0; box-shadow: 0 0 0 3px #267aff12, inset 0 0 0 1px #548dd3; }
-.login-card :deep(.el-input__inner) { color: #243b53; background: transparent; }
-.login-card :deep(.el-input__inner::placeholder) { color: #98a7b6; font-size: 13px; }
-.login-card :deep(input:-webkit-autofill) { -webkit-box-shadow: 0 0 0 1000px #eff5fa inset; -webkit-text-fill-color: #243b53; border-radius: 5px; }
-.login-container .login-card .el-button.login-button { width: 100%; height: 48px; border: 0; border-radius: 10px; background: linear-gradient(135deg, #347ce4, #2163ce) !important; color: #fff !important; font-size: 15px; font-weight: 500; box-shadow: 0 6px 14px #2469ce24; transition: transform .2s, box-shadow .2s, filter .2s; }
-.login-container .login-card .el-button.login-button:hover { transform: translateY(-1px); filter: brightness(1.08); box-shadow: 0 9px 20px #2469ce33; }
-.login-container .login-card .el-button.login-button:active { transform: translateY(0); }
-.login-container .login-card .el-button.login-button:focus-visible { outline: 3px solid #8cb5ed; outline-offset: 4px; }
-.platform-login-tip { color: #61758a; font-size: 14px; line-height: 1.9; }
-.platform-login-tip h3 { color: #243b53; font-weight: 500; }
-.platform-login-error { color: #c84646; }
-.login-footer { position: absolute; bottom: 28px; inset-inline: 24px; text-align: center; color: #8596a7; font-size: 11px; letter-spacing: .5px; }
-.login-footer span { padding: 0 10px; }
-@keyframes ambient-light { from { transform: translateX(-8%); } to { transform: translateX(8%); } }
-@keyframes lens-float { 0%,100% { transform: translateY(0) rotate(-24deg) scaleY(.94); } 50% { transform: translateY(-12px) rotate(-20deg) scaleY(.94); } }
-@keyframes plane-float { 0%,100% { transform: translateY(0) rotate(12deg); } 50% { transform: translateY(8px) rotate(15deg); } }
-@keyframes lens-shine { 0%,100% { opacity: .45; } 50% { opacity: .9; } }
-@keyframes enter { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
-@media (max-width: 1000px) { .login-container { gap: 32px; padding-inline: 32px; }.login-card { flex-basis: 360px; padding: 40px 28px; }.vision-copy h2 { font-size: 28px; } }
-@media (max-width: 760px) {
-  .login-container { flex-direction: column; padding: 108px 24px 70px; gap: 28px; }
-  .login-brand { inset-inline-start: 24px; inset-block-start: 28px; font-size: 20px; gap: 8px; }
-  .brand-symbol { width: 32px; height: 32px; font-size: 10px; }
-  .login-locale-switcher { inset-block-start: 28px; inset-inline-end: 20px; width: 148px; }
-  .login-locale-switcher :deep(.locale-picker-trigger) { height: 34px; font-size: 12px; }
-  .vision-story { flex: none; width: 100%; }
-  .optical-scene { width: 240px; margin: -20px auto -5px; }
-  .vision-copy { margin-top: 0; }.vision-copy h2 { font-size: 24px; margin-bottom: 8px; }.vision-copy p { font-size: 12px; }
-  .login-card { flex: none; width: 400px; padding: 30px 28px; border-radius: 20px; }
-  .login-header { margin-bottom: 24px; }.login-title { font-size: 24px; margin-top: 12px; }
-  .login-footer { bottom: 22px; }
+
+.scan-reticle::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent 0%, #60A5FA 22%, #38BDF8 50%, #60A5FA 78%, transparent 100%);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.72);
+  opacity: 0;
 }
-@media (prefers-reduced-motion: reduce) { .login-container::before,.vision-story,.login-card,.optical-lens,.plane-front,.lens-reflection { animation: none; }.login-card :deep(*) { transition: none !important; } }
+
+.scan-slot.is-scan-pending {
+  opacity: 0.06;
+  transform: translateY(6px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.scan-slot.is-scan-active {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.scan-slot.is-scan-active :deep(.el-form-item__label),
+.scan-slot.is-scan-active :deep(.el-input),
+.scan-slot.is-scan-active :deep(.el-button),
+.scan-slot.is-scan-active > .auth-title,
+.scan-slot.is-scan-active > .portal-desc {
+  animation: vls-field-materialize 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.scan-slot.is-scan-active .scan-reticle {
+  animation: vls-reticle-lock 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.scan-slot.is-scan-active .scan-reticle::after {
+  animation: vls-laser-sweep 0.36s linear both;
+}
+
+.scan-slot.is-scan-done {
+  opacity: 1;
+  transform: none;
+  clip-path: none;
+  overflow: visible;
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.scan-slot.is-scan-done :deep(.el-form-item__content) {
+  overflow: visible;
+}
+
+.scan-slot.is-scan-done .scan-reticle {
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
+.auth-form :deep(.el-form-item) {
+  margin-bottom: 20px;
+}
+
+.auth-form :deep(.el-form-item__label) {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--el-text-color-regular, #303133);
+  margin-bottom: 8px;
+  line-height: 20px;
+}
+
+.auth-form :deep(.el-form-item__label::before) {
+  display: none;
+}
+
+.auth-form :deep(.el-form-item:last-child) {
+  margin: 28px 0 0;
+}
+
+.auth-pane .auth-form :deep(.el-input) {
+  height: 48px;
+}
+
+.auth-pane .auth-form :deep(.el-input__wrapper) {
+  min-height: 48px;
+  height: 48px;
+  box-sizing: border-box;
+  padding: 4px 14px;
+  border-radius: 12px;
+  background: var(--el-fill-color-light, #F6F8FB);
+  border: 1px solid transparent;
+  box-shadow: inset 0 0 0 1px var(--el-border-color-light, #E4E7ED) !important;
+  transition: background-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.auth-pane .auth-form :deep(.el-input__wrapper:hover) {
+  background: #FFFFFF;
+  box-shadow: inset 0 0 0 1px var(--el-color-primary-light-5, #A0C2FA) !important;
+}
+
+.auth-pane .auth-form :deep(.el-input__wrapper.is-focus) {
+  background: #FFFFFF;
+  box-shadow: inset 0 0 0 1px var(--el-color-primary, #4086F5), var(--vls-ring, 0 0 0 3px rgba(64, 134, 245, 0.16)) !important;
+}
+
+.auth-pane .auth-form :deep(.el-input__prefix-inner) {
+  color: var(--el-text-color-placeholder, #8A8F99);
+  font-size: 16px;
+  transition: color 0.18s ease;
+}
+
+.auth-pane .auth-form :deep(.el-input__wrapper.is-focus .el-input__prefix-inner) {
+  color: var(--el-color-primary, #4086F5);
+}
+
+.auth-pane .auth-form :deep(.el-input__inner) {
+  color: var(--el-text-color-primary, #1F2329);
+  font-size: 14px;
+  background: transparent;
+}
+
+.auth-pane .auth-form :deep(.el-input__inner::placeholder) {
+  color: var(--el-text-color-placeholder, #8A8F99);
+  font-size: 13px;
+}
+
+.auth-pane .auth-form :deep(input:-webkit-autofill) {
+  -webkit-box-shadow: 0 0 0 1000px #F6F8FB inset;
+  -webkit-text-fill-color: #1F2329;
+  border-radius: 10px;
+}
+
+.login-shell .auth-pane .el-button.auth-submit {
+  width: 100%;
+  height: 48px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--el-color-primary, #4086F5) !important;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0)) !important;
+  color: #FFFFFF !important;
+  font-size: 15px;
+  font-weight: 500;
+  box-shadow: 0 2px 6px rgba(64, 134, 245, 0.24), 0 10px 22px -8px rgba(64, 134, 245, 0.42);
+  transition: background-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+}
+
+.login-shell .auth-pane .el-button.auth-submit:hover {
+  background-color: var(--el-color-primary-dark-2, #336BC4) !important;
+  box-shadow: 0 4px 10px rgba(64, 134, 245, 0.28), 0 12px 24px -8px rgba(64, 134, 245, 0.48);
+  transform: translateY(-1px);
+}
+
+.login-shell .auth-pane .el-button.auth-submit:active {
+  transform: translateY(0);
+}
+
+.login-shell .auth-pane .el-button.auth-submit:focus-visible {
+  outline: 2px solid var(--el-color-primary, #4086F5);
+  outline-offset: 3px;
+}
+
+.portal-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.portal-head,
+.portal-action {
+  position: relative;
+  width: 100%;
+}
+
+.portal-head .scan-reticle {
+  inset: -6px -10px;
+}
+
+.portal-state--loading {
+  align-items: center;
+  text-align: center;
+  padding: 28px 0;
+  gap: 16px;
+}
+
+.portal-icon-badge {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 20px;
+  border-radius: 14px;
+  background: var(--el-color-primary-hb, #ECF3FE);
+  color: var(--el-color-primary, #4086F5);
+  font-size: 22px;
+}
+
+.portal-icon-badge--danger {
+  background: var(--el-color-danger-light-9, #FDECEC);
+  color: var(--el-color-danger, #EF4444);
+}
+
+.portal-desc {
+  margin: 0 0 26px;
+  color: var(--el-text-color-secondary, #606266);
+  font-size: 14px;
+  line-height: 1.75;
+}
+
+.portal-state--loading .portal-desc {
+  margin: 0;
+}
+
+.portal-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  margin: -6px 0 24px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(239, 68, 68, 0.18);
+  background: var(--el-color-danger-light-9, #FDECEC);
+  color: var(--el-color-danger, #EF4444);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.portal-alert .el-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.login-spinner {
+  width: 32px;
+  height: 32px;
+  border: 3px solid var(--el-color-primary-light-8, #D9E7FD);
+  border-top-color: var(--el-color-primary, #4086F5);
+  border-radius: 50%;
+  animation: login-spin 0.9s linear infinite;
+}
+
+.auth-footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding-top: 8px;
+  color: var(--el-text-color-placeholder, #8A8F99);
+  font-size: 12px;
+}
+
+.footer-sep {
+  width: 1px;
+  height: 11px;
+  background: var(--el-border-color, #DCDFE6);
+}
+
+@keyframes login-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes login-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes vls-field-materialize {
+  0% {
+    opacity: 0.12;
+    clip-path: inset(0 0 100% 0);
+  }
+  100% {
+    opacity: 1;
+    clip-path: inset(0 0 0% 0);
+  }
+}
+
+@keyframes vls-reticle-lock {
+  0% {
+    opacity: 0;
+    transform: scale(1.03);
+  }
+  25% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  82% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.99);
+  }
+}
+
+@keyframes vls-laser-sweep {
+  0% {
+    top: 0%;
+    opacity: 0.95;
+  }
+  100% {
+    top: calc(100% - 2px);
+    opacity: 0.2;
+  }
+}
+
+@media (max-width: 1120px) {
+  .login-shell {
+    grid-template-columns: minmax(0, 1fr) minmax(380px, 440px);
+  }
+
+  .hero-artwork {
+    object-position: 64% 48%;
+  }
+
+  .auth-pane {
+    padding: 24px 32px;
+  }
+}
+
+@media (max-width: 900px) {
+  .login-shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+    height: auto;
+    min-height: 100vh;
+    min-height: 100svh;
+    overflow-y: auto;
+  }
+
+  .hero-pane {
+    padding: 12px 12px 0;
+  }
+
+  .hero-frame {
+    height: 180px;
+    border-radius: 18px;
+  }
+
+  .hero-artwork {
+    object-position: 56% 42%;
+  }
+
+  .hero-overlay {
+    justify-content: flex-end;
+    padding: 18px 20px;
+  }
+
+  .hero-brand {
+    display: none;
+  }
+
+  .hero-copy h2 {
+    font-size: 22px;
+    margin-bottom: 4px;
+  }
+
+  .hero-copy p {
+    font-size: 13px;
+  }
+
+  .auth-pane {
+    padding: 18px 20px 24px;
+  }
+
+  .auth-topbar {
+    justify-content: space-between;
+  }
+
+  .mobile-brand {
+    display: inline-flex;
+  }
+
+  .login-locale-switcher {
+    width: 148px;
+  }
+
+  .login-locale-switcher :deep(.locale-picker-trigger) {
+    height: 34px;
+    font-size: 12px;
+  }
+
+  .auth-body {
+    padding: 14px 0 14px;
+  }
+
+  .auth-header {
+    margin-bottom: 18px;
+  }
+
+  .auth-title {
+    font-size: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-content,
+  .scan-slot :deep(*),
+  .scan-reticle,
+  .scan-reticle::after {
+    animation: none !important;
+  }
+
+  .scan-slot,
+  .scan-slot.is-scan-pending,
+  .scan-slot.is-scan-active,
+  .scan-slot.is-scan-done {
+    opacity: 1;
+    transform: none;
+    clip-path: none;
+    overflow: visible;
+  }
+
+  .scan-reticle {
+    display: none;
+  }
+
+  .auth-pane :deep(*) {
+    transition: none !important;
+  }
+}
+
+:global(html.vls-low-performance) .auth-content,
+:global(html.vls-low-performance) .scan-slot :deep(*),
+:global(html.vls-low-performance) .scan-reticle,
+:global(html.vls-low-performance) .scan-reticle::after {
+  animation: none !important;
+}
+
+:global(html.vls-low-performance) .scan-slot {
+  opacity: 1;
+  transform: none;
+  clip-path: none;
+  overflow: visible;
+}
+
+:global(html.vls-low-performance) .scan-reticle {
+  display: none;
+}
 </style>
