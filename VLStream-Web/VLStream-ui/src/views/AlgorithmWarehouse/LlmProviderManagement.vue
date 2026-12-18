@@ -14,9 +14,9 @@
         </template>
       </el-alert>
       <el-table v-loading="loading" :data="providers" border>
-        <el-table-column :label="$tp('名称')" min-width="170"><template #default="scope"><span>{{ scope.row.name }}</span><el-tag v-if="scope.row.systemProvider" class="provider-tag" type="primary" size="small">{{ $tp('内置') }}</el-tag></template></el-table-column>
-        <el-table-column prop="baseUrl" :label="$tp('接口地址')" min-width="260" show-overflow-tooltip />
-        <el-table-column :label="$tp('模型')" min-width="220">
+        <el-table-column :label="$tp('名称')" min-width="148"><template #default="scope"><span>{{ scope.row.name }}</span><el-tag v-if="scope.row.systemProvider" class="provider-tag" type="primary" size="small">{{ $tp('内置') }}</el-tag></template></el-table-column>
+        <el-table-column prop="baseUrl" :label="$tp('接口地址')" min-width="190" show-overflow-tooltip />
+        <el-table-column :label="$tp('模型')" min-width="180">
           <template #default="{ row }">
             <el-select v-if="row.systemProvider" :model-value="row.modelName" filterable :disabled="!row.authorized || modelSaving" :loading="modelsLoading" :aria-label="$tp('选择模型')" @visible-change="visible => visible && loadModels(row)" @change="value => changeSystemModel(row, value)">
               <el-option v-if="row.modelName && !modelCatalogues[row.id]?.includes(row.modelName)"
@@ -28,22 +28,24 @@
             <span v-else>{{ row.modelName }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="API Key" width="110"><template #default="scope"><el-tag :type="scope.row.apiKeyConfigured ? 'success' : 'danger'">{{ scope.row.apiKeyConfigured ? $tp('已配置') : $tp('未配置') }}</el-tag></template></el-table-column>
-        <el-table-column prop="timeoutSeconds" :label="$tp('超时（秒）')" width="110" />
-        <el-table-column :label="$tp('状态')" width="90"><template #default="scope"><el-tag :type="scope.row.enabled ? 'success' : 'info'">{{ scope.row.enabled ? $tp('启用') : $tp('停用') }}</el-tag></template></el-table-column>
-        <el-table-column :label="$tp('操作')" width="240" fixed="right">
+        <el-table-column label="API Key" width="88"><template #default="scope"><el-tag :type="scope.row.apiKeyConfigured ? 'success' : 'danger'">{{ scope.row.apiKeyConfigured ? $tp('已配置') : $tp('未配置') }}</el-tag></template></el-table-column>
+        <el-table-column prop="timeoutSeconds" :label="$tp('超时（秒）')" width="88" />
+        <el-table-column :label="$tp('状态')" width="76"><template #default="scope"><el-tag :type="scope.row.enabled ? 'success' : 'info'">{{ scope.row.enabled ? $tp('启用') : $tp('停用') }}</el-tag></template></el-table-column>
+        <el-table-column :label="$tp('操作')" width="206" fixed="right">
           <template #default="scope">
-            <template v-if="scope.row.systemProvider">
-              <el-button link type="primary" disabled>{{ $tp('编辑') }}</el-button>
-              <el-button link type="success" :disabled="!scope.row.authorized" @click="openTest(scope.row)">{{ $tp('测试') }}</el-button>
-              <el-button link type="danger" disabled>{{ $tp('删除') }}</el-button>
-              <el-button link :type="scope.row.authorized ? 'warning' : 'primary'" :loading="authorizationSaving" @click="changeAuthorization(scope.row)">{{ scope.row.authorized ? $tp('取消授权') : $tp('授权') }}</el-button>
-            </template>
-            <template v-else>
-              <el-button link type="primary" @click="openEditor(scope.row)">{{ $tp('编辑') }}</el-button>
-              <el-button link type="success" :disabled="!scope.row.enabled || !scope.row.apiKeyConfigured" @click="openTest(scope.row)">{{ $tp('测试') }}</el-button>
-              <el-button link type="danger" @click="remove(scope.row)">{{ $tp('删除') }}</el-button>
-            </template>
+            <div class="provider-actions">
+              <template v-if="scope.row.systemProvider">
+                <el-button link type="primary" disabled>{{ $tp('编辑') }}</el-button>
+                <el-button link type="success" :disabled="!scope.row.authorized" @click="openTest(scope.row)">{{ $tp('测试') }}</el-button>
+                <el-button link type="danger" disabled>{{ $tp('删除') }}</el-button>
+                <el-button link :type="scope.row.authorized ? 'warning' : 'primary'" :loading="authorizationSaving" @click="changeAuthorization(scope.row)">{{ scope.row.authorized ? $tp('取消授权') : $tp('授权') }}</el-button>
+              </template>
+              <template v-else>
+                <el-button link type="primary" @click="openEditor(scope.row)">{{ $tp('编辑') }}</el-button>
+                <el-button link type="success" :disabled="!scope.row.enabled || !scope.row.apiKeyConfigured" @click="openTest(scope.row)">{{ $tp('测试') }}</el-button>
+                <el-button link type="danger" @click="remove(scope.row)">{{ $tp('删除') }}</el-button>
+              </template>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -260,12 +262,16 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.llm-provider-page { padding: 20px; }
-.page-card { background: #fff; border-radius: 8px; padding: 20px; }
-.page-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 20px; }
-.page-header h2 { margin: 0 0 8px; font-size: 20px; }
-.page-header p { margin: 0; color: #8c8c8c; }
-.authorization-alert { margin-bottom: 20px; }
+.llm-provider-page { padding: 14px 16px; }
+.page-card { background: #fff; border-radius: 10px; padding: 16px 20px; }
+.page-header { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; margin-bottom: 12px; padding-bottom: 0; border-bottom: 0; }
+.page-header > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
+.page-header h2 { margin: 0; font-size: 17px; font-weight: 600; line-height: 24px; color: #1F2329; white-space: nowrap; }
+.page-header p { margin: 0; font-size: 12.5px; line-height: 20px; color: #8A8F99; }
+.authorization-alert { margin-bottom: 12px; }
+.llm-provider-page :deep(.el-table .cell) { padding: 0 8px; }
+.provider-actions { display: flex; align-items: center; gap: 2px; flex-wrap: nowrap; }
+.provider-actions :deep(.el-button.is-link) { margin: 0 !important; padding: 0 5px !important; height: 26px; font-size: 13px; }
 .provider-tag { margin-left: 8px; }
 .test-result { width: 100%; }
 </style>

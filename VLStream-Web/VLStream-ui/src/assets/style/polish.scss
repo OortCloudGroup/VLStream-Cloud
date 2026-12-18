@@ -226,9 +226,21 @@ body,
   .el-table__header .el-table__cell,
   .el-table__header .el-table__cell .cell {
     background: #F7F8FB !important;
-    color: var(--el-text-color-secondary) !important;
+    color: #5E6B80 !important;
     font-size: 13px !important;
-    font-weight: 600 !important;
+    font-weight: 500 !important;
+    min-height: 32px !important;
+    line-height: 20px !important;
+  }
+
+  .el-table__header .el-table__cell {
+    padding: 4px 0 !important;
+  }
+
+  .el-table__header .el-table-column--selection > .cell {
+    min-height: 32px !important;
+    height: auto !important;
+    justify-content: center;
   }
 
   th.is-right.el-table-fixed-column--right.el-table__cell {

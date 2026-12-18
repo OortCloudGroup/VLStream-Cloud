@@ -156,13 +156,15 @@ onMounted(load)
 </script>
 
 <style scoped>
-.review-page { padding: 20px; }
-.page-card { background: #fff; border-radius: 8px; padding: 20px; }
-.page-header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 18px; }
-.page-header h2 { margin: 0 0 8px; font-size: 20px; }
-.page-header p { margin: 0; color: #8c8c8c; }
-.filters { margin-bottom: 4px; }
-.pagination { display: flex; justify-content: flex-end; margin-top: 18px; }
+.review-page { padding: 14px 16px; }
+.page-card { background: #fff; border-radius: 10px; padding: 16px 20px; }
+.page-header { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; margin-bottom: 12px; padding-bottom: 0; border-bottom: 0; }
+.page-header > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
+.page-header h2 { margin: 0; font-size: 17px; font-weight: 600; line-height: 24px; color: #1F2329; white-space: nowrap; }
+.page-header p { margin: 0; font-size: 12.5px; line-height: 20px; color: #8A8F99; }
+.filters { margin-bottom: 8px; }
+.filters :deep(.el-form-item) { margin-bottom: 8px; }
+.pagination { display: flex; justify-content: flex-end; margin-top: 14px; }
 .detail-content { min-height: 300px; }
 .event-image { width: 100%; height: 280px; margin-bottom: 18px; background: #f5f7fa; }
 .manual-actions { display: flex; justify-content: flex-end; margin-top: 20px; }
