@@ -1,11 +1,20 @@
 import request from '@/utils/request'
 import { currentIdentityRequest, computePathPart, captureComputeIdentity } from '@/utils/computeIdentityRequest'
 import { createComputeSelectionLoader } from '@/utils/computeSelectionLoader.mjs'
+import { withWorkUpMarket } from '@/utils/workUpComputeMarket.mjs'
 
 export const listComputeNodes = () => currentIdentityRequest({ url: '/vlsCompute/nodes', method: 'get' })
 export const getComputeNode = id => currentIdentityRequest({ url: `/vlsCompute/nodes/${computePathPart(id)}`, method: 'get' })
 const platformProof = accessToken => ({ requirePlatformIdentity: true, platformAuthToken: accessToken || '', sensitiveData: true, silentError: true })
 export const listComputeMarket = () => currentIdentityRequest({ url: '/vlsCompute/market', method: 'get' })
+export async function listMarketForDisplay() {
+  const identity = captureComputeIdentity()
+  const response = await listComputeMarket()
+  identity.assertCurrent()
+  const data = await withWorkUpMarket(response.data || [], window.location.origin, import.meta.env.DEV)
+  identity.assertCurrent()
+  return { data }
+}
 export const getComputeAuthorizationMode = () => request({ url: '/sso/v1/mode', method: 'get', sensitiveData: true, silentError: true })
 export const checkComputePlatformAuthorization = accessToken => request({ url: '/vlsCompute/platform-authorization', method: 'get', ...platformProof(accessToken) })
 export const refreshComputeHealth = (id, platformToken) => platformToken === undefined

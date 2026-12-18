@@ -59,7 +59,10 @@
               <div class="price-line"><strong>{{ item.billingType === 'FREE' ? marketText('免费') : marketPricePresentation(item)?.amount ?? marketText('价格待确认') }}</strong><small v-if="item.billingType !== 'FREE' && marketPricePresentation(item) !== null">{{ marketText(marketPricePresentation(item).unit) }}</small></div>
               <p v-if="!(item.billingType === 'FREE' && item.schedulingMode === 'SHARED_GPU_QUEUE')" class="price-note">{{ marketText(item.billingType === 'FREE' ? '整实例独享' : marketPricePresentation(item)?.reference ? '参考价 · 磁盘另费' : '确认报价后按用量结算') }}</p>
             </div>
-            <div class="price-actions">
+            <div v-if="item.workUpOffer && !billingPanel?.activeRun(item.id) && !billingPanel?.recoverableRun(item.id)" class="price-actions">
+              <a class="workup-link" :href="workUpDestination(item)" target="_blank" rel="noopener noreferrer">{{ marketText(item.billingType === 'FREE' ? '去 WorkUp 训练' : '去 WorkUp 查看报价') }}</a>
+            </div>
+            <div v-else class="price-actions">
               <template v-if="item.billingType === 'POINTS' && billingPanel?.activeRun(item.id)">
                 <p class="price-note">{{ marketText(paidRunState(billingPanel.activeRun(item.id))) }}</p>
                 <el-button v-if="billingPanel.activeRun(item.id).startFailureCode && ['CANCELLING', 'RELEASING'].includes(billingPanel.activeRun(item.id).state)" type="primary" disabled>{{ marketText('付费开机') }}</el-button>
@@ -77,7 +80,10 @@
               <el-button v-else-if="item.billingType === 'POINTS'" type="primary" :disabled="!item.paidAdmissionEnabled || item.operationPending || !['FREE', 'MINE'].includes(item.claimState) || (item.powerState !== 'STOPPED' && !(item.configurationManaged && item.provider === 'autodl' && item.powerState === 'UNKNOWN'))" @click="billingPanel?.start(item)">{{ marketText('付费开机') }}</el-button>
               <p v-if="item.billingType === 'POINTS' && item.paidUnavailableReason" class="price-note">{{ marketText(item.paidUnavailableReason) }}</p>
               <el-button v-else-if="item.schedulingMode === 'SHARED_GPU_QUEUE' && ['OCCUPIED', 'OWNED', 'UNKNOWN'].includes(item.executionOccupancy)" disabled>{{ marketText(item.executionOccupancy === 'UNKNOWN' ? '状态待确认' : '占用中') }}</el-button>
-              <el-button v-else-if="item.schedulingMode === 'SHARED_GPU_QUEUE'" type="primary" @click="router.push('/algorithm-training')">{{ marketText('前往训练') }}</el-button>
+              <template v-else-if="item.schedulingMode === 'SHARED_GPU_QUEUE'">
+                <el-button v-if="item.canRefreshEnvironment && item.executionOccupancy === 'FREE' && !item.schedulable" :loading="operating === item.id" @click="health(item)">{{ marketText('刷新环境') }}</el-button>
+                <el-button type="primary" @click="router.push('/algorithm-training')">{{ marketText('前往训练') }}</el-button>
+              </template>
             </div>
           </div>
           <p v-if="item.operationPending" class="status-note">{{ marketText('实例操作处理中') }}</p>
@@ -103,11 +109,12 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { ArrowRight, Cpu } from '@element-plus/icons-vue'
-import { listComputeMarket, requestPublicComputePower, claimComputeInstance, releaseComputeClaim, refreshPublicComputeProviderState, refreshComputeHealth } from '@/api/compute'
+import { listMarketForDisplay, requestPublicComputePower, claimComputeInstance, releaseComputeClaim, refreshPublicComputeProviderState, refreshComputeHealth } from '@/api/compute'
 import { translateUiMessage as uiText } from '@/i18n'
 import { requireComputePlatformAuthorization, isComputeAuthorizationCurrent, bindComputeDraftToActor } from '@/utils/computePlatformAuth'
 import { captureComputeIdentity } from '@/utils/computeIdentityRequest'
 import { marketResourceName, marketPricePresentation, marketDisplayResources, marketAvailability } from '@/utils/computeMarketPresentation'
+import { workUpDestination } from '@/utils/workUpComputeMarket.mjs'
 import { getMarketSpecifications, splitMarketGpuLabel, marketCpuParts } from '@/utils/computeMarketSpecifications'
 import ComputeBillingPanel from './components/ComputeBillingPanel.vue'
 import { paidRunState, paidRunErrorPresentation, paidClaimLabel } from '@/utils/computeBillingPresentation.mjs'
@@ -165,7 +172,7 @@ const load = async () => {
   const request = { epoch: ++loadEpoch, revision: marketRevision, identity: captureComputeIdentity() }
   loadPending.value = true
   try {
-    const response = await listComputeMarket()
+    const response = await listMarketForDisplay()
     if (!currentMarketRequest(request, loadEpoch)) return
     resources.value = marketDisplayResources(response.data || [])
     marketError.value = ''
@@ -306,6 +313,8 @@ onUnmounted(() => {
 .price-pending .price-line strong { font-size: 15px; color: #526482; font-weight: 600; }
 .price-note { margin: 2px 0 0; color: #8a93a6; font-size: 12px; line-height: 18px; }
 .price-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-left: auto; }
+.workup-link { padding: 7px 14px; color: var(--el-color-white); background: var(--el-color-primary); border-radius: 8px; text-decoration: none; font-size: 14px; text-align: center; }
+.workup-link:hover { background: var(--el-color-primary-light-3); }
 .price-actions .el-button { margin: 0; height: 32px; min-width: 88px; padding: 0 18px; border-radius: 8px; font-size: 14px; }
 .price-actions .price-note { flex-basis: 100%; text-align: right; margin: 0; }
 .price-actions .el-button.is-disabled { --el-button-disabled-bg-color: var(--el-color-primary-light-5); --el-button-disabled-border-color: var(--el-color-primary-light-5); }

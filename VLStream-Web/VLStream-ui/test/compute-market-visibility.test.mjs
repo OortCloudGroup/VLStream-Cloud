@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { workUpComputePage, workUpDestination, withWorkUpMarket } from '../src/utils/workUpComputeMarket.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { parse, compileScript, compileTemplate } from 'vue/compiler-sfc'
@@ -177,12 +178,71 @@ test('a partial official identity or incompatible GPU or billing never receives 
   }
 })
 
+test('WorkUp links never carry local secrets or turn public entries into execution nodes', async t => {
+  const first = { ...free('public-0'), name: 'GPU A', gpuModel: 'P100', schedulingMode: 'SHARED_GPU_QUEUE',
+    claimState: 'PENDING_CONFIGURATION', executionOccupancy: 'UNKNOWN' }
+  const second = { ...first, id: 'public-1', name: 'GPU B' }
+  const price = { ...first, id: 'public-2', name: 'Paid', billingType: 'POINTS', schedulingMode: 'INSTANCE_EXCLUSIVE' }
+  const remote = [price, second, first].map((x, i) => ({
+    ...x, id: '-' + (i + 1), canManage: true, executionOccupancy: ['OWNED', 'FREE', 'OCCUPIED'][i]
+  }))
+  const origin = 'https://workup.oortcloudsmart.com:2443'
+  assert.equal(workUpComputePage(origin, '/algorithm-training'), '')
+  assert.equal(workUpComputePage('http://localhost:3000', '/smart-annotation'), origin + '/bus/vls-ui/smart-annotation')
+  assert.equal(workUpComputePage('https://example.org', '/algorithm-training?token=local'), origin + '/bus/vls-ui/algorithm-training')
+  const items = [first, second, price]
+  let calls = 0
+  const request = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls++
+    assert.equal(url, origin + '/bus/apaas-vls-server/vlsCompute/public-market?page=1&pageSize=20')
+    assert.equal(init.credentials, 'omit')
+    assert.equal(init.redirect, 'error')
+    assert.equal(init.headers, undefined)
+    return { ok: true, json: async () => ({ items: remote, page: 1, total: remote.length }) }
+  })
+  assert.equal(await withWorkUpMarket(items, origin), items)
+  const [local] = await withWorkUpMarket([free('42')], 'http://localhost:3001')
+  assert.equal(workUpDestination(local), '')
+  const legacy = { ...free('-5'), configurationManaged: true }
+  const company = { ...legacy, id: '-6', executionOccupancy: 'FREE', billingType: 'POINTS' }
+  const [unchanged, linked] = await withWorkUpMarket([legacy, company], 'http://localhost:3000')
+  assert.equal(unchanged, legacy)
+  assert.equal(workUpDestination(linked), origin + '/bus/vls-ui/compute-market?nodeId=-6')
+  const gpu = { ...company, id: '-7', billingType: 'FREE', schedulingMode: 'SHARED_GPU_QUEUE' }
+  const preview = { ...first, workUpStatusProvided: true, executionOccupancy: 'FREE' }
+  for (const host of ['localhost', '127.0.0.1', '[::1]']) {
+    const [direct, paid, publicOnly] = await withWorkUpMarket([gpu, company, preview], 'http://' + host + ':3000', true)
+    assert.equal(workUpComputePage('http://' + host + ':3000', '/smart-annotation', [gpu], true), '')
+    assert.equal(workUpComputePage('http://' + host + ':3000', '/smart-annotation', [preview], true), origin + '/bus/vls-ui/smart-annotation')
+    assert.equal(direct, gpu)
+    assert.equal(paid, company)
+    assert.equal(workUpDestination(publicOnly), origin + '/bus/vls-ui/algorithm-training')
+  }
+  const [external] = await withWorkUpMarket([gpu], 'https://localhost.example.com', true)
+  assert.equal(workUpDestination(external), origin + '/bus/vls-ui/algorithm-training')
+  assert.equal(calls, 0)
+  const offers = await withWorkUpMarket(items, 'http://localhost:3001')
+  assert.deepEqual(offers.map(x => marketAvailability(x).label), ['占用中', '空闲', '在 WorkUp 确认状态'])
+  assert.deepEqual(offers.map(x => x.id), ['public-0', 'public-1', 'public-2'])
+  assert.equal(offers[0].canManage, undefined)
+  assert.equal(workUpDestination(offers[1]), origin + '/bus/vls-ui/algorithm-training')
+  assert.equal(workUpDestination(offers[2]), origin + '/bus/vls-ui/compute-market')
+  assert.equal(workUpDestination({ ...offers[2], workUpNodeId: '-1&token=bad' }), origin + '/bus/vls-ui/compute-market')
+  remote.push(remote[1])
+  assert.equal((await withWorkUpMarket(items, 'http://localhost:3000'))[1].executionOccupancy, 'UNKNOWN')
+  request.mock.mockImplementation(async () => { throw new Error('offline') })
+  assert.equal((await withWorkUpMarket(items, 'http://localhost:3000'))[0].executionOccupancy, 'UNKNOWN')
+  const [fresh] = await withWorkUpMarket([{ ...first, workUpStatusProvided: true, executionOccupancy: 'FREE' }], 'http://localhost:3000')
+  assert.equal(fresh.executionOccupancy, 'FREE')
+  assert.equal(request.mock.callCount(), 3)
+})
+
 test('market loading only blocks the first request for each identity', async () => {
   const source = await readFile(new URL('../src/views/AIComputingScheduling/ComputeMarket.vue', import.meta.url), 'utf8')
   const compiled = compileScript(parse(source).descriptor, { id: 'market-loading' }).content
   const setup = new Function('deps', `
     const { ref, computed, watch, onMounted, onUnmounted, useRoute, useRouter, uiText,
-      listComputeMarket, marketDisplayResources, captureComputeIdentity, window, setInterval } = deps
+      listMarketForDisplay, marketDisplayResources, captureComputeIdentity, window, setInterval } = deps
     const ComputeBillingPanel = {}
     ${compiled.replace(/^import\s+.*?from\s+['"].*?['"];?\s*$/gm, '').replace('export default', 'return')}
   `)
@@ -193,7 +253,7 @@ test('market loading only blocks the first request for each identity', async () 
     ref: Vue.ref, computed: Vue.computed, watch() {},
     onMounted: fn => { mount = fn }, onUnmounted() {},
     useRoute: () => ({ query: {} }), useRouter: () => ({}), uiText: text => text,
-    listComputeMarket: () => new Promise((resolve, reject) => { requests.push({ resolve, reject }) }),
+    listMarketForDisplay: () => new Promise((resolve, reject) => { requests.push({ resolve, reject }) }),
     marketDisplayResources, window, setInterval: fn => { poll = fn },
     captureComputeIdentity() {
       const captured = identity
@@ -249,7 +309,7 @@ test('the actual market displays the fixed RTX 6000D price independently of star
     const app = Vue.createSSRApp({ setup: () => ({
       loading: false, route: { query: {} }, resources: [item], pagedResources: [item], filteredResources: [item], page: 1, pageSize: 20,
       billingFilter: 'ALL', marketFilters: [], marketStats: { ALL: 1, FREE: 0, PAID: 1 }, marketPageSizes: [12, 24, 48],
-      splitMarketGpuLabel, marketCpuParts, marketAvailability,
+      splitMarketGpuLabel, marketCpuParts, marketAvailability, workUpDestination,
       marketText: text => text, marketError: '', operating: '', marketResourceName: row => row.name,
       getMarketSpecifications: () => null, marketPricePresentation,
       paidClaimLabel, billingPanel: { activeRun: () => null, recoverableRun: () => null, startLabel: () => '付费开机' },
@@ -260,6 +320,13 @@ test('the actual market displays the fixed RTX 6000D price independently of star
     app.component('el-button', { props: ['disabled'], render() { return Vue.h('button', { disabled: this.disabled }, this.$slots.default?.()) } })
     app.directive('loading', { getSSRProps: () => ({}) })
     return renderToString(app)
+  }
+  for (const row of [free('public-0'), { ...official, id: 'public-2' }]) {
+    const html = await renderCard({ ...row, workUpOffer: true, executionOccupancy: 'FREE', claimState: 'PENDING_CONFIGURATION' })
+    assert.match(html, /空闲/)
+    assert.match(html, /去 WorkUp (训练|查看报价)/)
+    assert.match(html, /rel="noopener noreferrer"/)
+    assert.doesNotMatch(html, /状态待确认|前往训练|付费开机/)
   }
   for (const state of ['ready', 'missing-configuration', 'display-only']) {
     const displayOnly = state === 'display-only'
@@ -293,6 +360,10 @@ test('the actual market displays the fixed RTX 6000D price independently of star
   const available = await renderCard({ ...free('-173'), schedulingMode: 'SHARED_GPU_QUEUE', executionOccupancy: 'FREE' })
   assert.match(available, /<button[^>]*>前往训练/)
   assert.doesNotMatch(available, /<button[^>]*disabled[^>]*>前往训练/)
+  const check = await renderCard({ ...free('-99'), schedulingMode: 'SHARED_GPU_QUEUE',
+    canRefreshEnvironment: true, executionOccupancy: 'FREE', schedulable: false })
+  assert.match(check, /刷新环境/)
+  assert.match(check, /前往训练/)
   const paidOccupied = await renderCard({ ...official, claimState: 'OTHER', executionOccupancy: 'OCCUPIED',
     pricePolicy: 'VLS_FIXED', userHourlyPrice: '13.00', priceCurrency: 'CNY', priceUnit: 'PER_INSTANCE_HOUR' })
   assert.match(paidOccupied, /<button[^>]*disabled[^>]*>占用中/)

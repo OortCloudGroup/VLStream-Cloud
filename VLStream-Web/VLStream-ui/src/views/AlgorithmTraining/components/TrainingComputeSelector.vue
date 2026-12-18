@@ -46,6 +46,10 @@
     <span>{{ $tp(presentation(selected).queue) }} · {{ $tp(presentation(selected).eta) }}</span>
     <span v-if="presentation(selected).estimateNote">{{ $tp(presentation(selected).estimateNote) }}</span>
   </div>
+  <div v-if="platformPage" class="compute-queue-caption">
+    <a :href="platformPage" target="_blank" rel="noopener noreferrer" style="color: var(--el-color-primary)">{{ $tp('在 WorkUp 使用公司 GPU') }}</a>
+    {{ $tp('请选择平台数据集，无需连接公司内网。') }}
+  </div>
   <div class="compute-queue-caption">
     {{ $tp('仅统计已登记的共享任务；外部进程占用可能延长等待。') }}
     <el-button v-if="selected && isFreeSharedCompute(selected)" link type="primary" :disabled="!!pending[String(selected.id)]" @click="refresh">{{ $tp('刷新队列') }}</el-button>
@@ -54,6 +58,8 @@
 
 <script setup>
 import { computed, onUnmounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { workUpComputePage } from '@/utils/workUpComputeMarket.mjs'
 import { getComputeQueueSnapshot } from '@/api/compute'
 import { captureComputeIdentity } from '@/utils/computeIdentityRequest'
 import { computeAvailabilityLabel, computeFixedPriceLabel, isFreeSharedCompute, queuePresentation, trainingComputeGroups } from '@/utils/trainingComputeQueue.mjs'
@@ -64,6 +70,8 @@ const props = defineProps({
   loading: Boolean, disabled: Boolean, nodeLabel: { type: Function, required: true }
 })
 const emit = defineEmits(['update:modelValue', 'change', 'reload'])
+const route = useRoute()
+const platformPage = computed(() => workUpComputePage(window.location.origin, route.path, props.nodes, import.meta.env.DEV))
 const groups = computed(() => trainingComputeGroups(props.nodes))
 const selected = computed(() => props.nodes.find(node => String(node.id) === props.modelValue))
 const snapshots = ref({})

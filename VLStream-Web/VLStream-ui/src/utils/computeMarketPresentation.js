@@ -64,6 +64,9 @@ const claimStatus = {
 }
 const unknownStatus = { tone: 'unknown', label: '状态待确认' }
 export function marketAvailability(resource) {
+  if (resource?.workUpOffer && resource.executionOccupancy === 'UNKNOWN') {
+    return { tone: 'unknown', label: '在 WorkUp 确认状态' }
+  }
   if (resource?.executionOccupancy) return occupancyStatus[resource.executionOccupancy] || unknownStatus
   if (resource?.claimState) return claimStatus[resource.claimState] || unknownStatus
   if (resource?.powerState === 'RUNNING') return { tone: 'idle', label: '运行中' }

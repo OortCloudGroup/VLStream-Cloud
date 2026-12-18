@@ -38,6 +38,7 @@ export function queuePresentation(snapshot, { now = Date.now(), loading = false,
 }
 
 export function computeAvailabilityLabel(node) {
+  if (isFreeSharedCompute(node) && node.executionOccupancy === 'OCCUPIED') return '占用中'
   if (node?.stopped || node?.powerState === 'STOPPED') return '已关机'
   if (node?.operationPending || ['STARTING', 'STOPPING'].includes(node?.powerState)) return '状态切换中'
   if (['OTHER', 'ISOLATED'].includes(node?.claimState)) return '暂不可选择'
