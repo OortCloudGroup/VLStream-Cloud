@@ -42,7 +42,9 @@ class ComputePublicMarketTest {
         assertEquals("QUEUE", result.getItems().get(0).getAvailability());
         String json = new ObjectMapper().writeValueAsString(result);
         assertFalse(json.contains("tenant")); assertFalse(json.contains("token")); assertFalse(json.contains("task"));
-        assertEquals(10, new ObjectMapper().readTree(json).path("items").get(0).size());
+        com.fasterxml.jackson.databind.JsonNode publicRow = new ObjectMapper().readTree(json).path("items").get(0);
+        assertEquals(11, publicRow.size());
+        assertEquals("UNKNOWN", publicRow.path("executionOccupancy").asText());
     }
     @Test void staleUnknownAndPaidOffersCannotClaimAvailability() {
         ComputePublicMarketService.Offer offer = new ComputePublicMarketService.Offer();
@@ -123,7 +125,37 @@ class ComputePublicMarketTest {
         return node;
     }
 
+    @Test
+    void exposesOnlyAnonymousOccupancyForAdmittedPlatformNodes() throws Exception {
+        ComputeExecutionCoordinator coordinator = mock(ComputeExecutionCoordinator.class);
+        when(coordinator.managed()).thenReturn(true);
+        java.util.Map<Long, String> states = new java.util.HashMap<>();
+        states.put(-1L, "FREE");
+        states.put(-2L, "OWNED");
+        states.put(-3L, "OCCUPIED");
+        states.put(-4L, "FREE");
+        states.put(-5L, "FREE");
+        when(coordinator.occupancy()).thenReturn(states);
+        ComputeNode[] nodes = { configuredNode("FREE", ComputeSharedQueueService.MODE), officialNode(),
+            officialNode(), officialNode(), officialNode(), officialNode() };
+        for (int i = 0; i < nodes.length; i++) {
+            nodes[i].setId(-1L - i);
+            nodes[i].setPlatformCatalogManaged(i != 3);
+            nodes[i].setCatalogAdmissionAllowed(i != 4);
+        }
+        List<ComputePublicMarketService.Offer> rows = configuredOffers(coordinator, nodes).getItems();
+        assertEquals(Arrays.asList("FREE", "OCCUPIED", "OCCUPIED", "UNKNOWN", "UNKNOWN", "UNKNOWN"),
+            rows.stream().map(ComputePublicMarketService.Offer::getExecutionOccupancy).collect(java.util.stream.Collectors.toList()));
+        String json = new ObjectMapper().writeValueAsString(rows);
+        assertFalse(json.contains("OWNED") || json.contains("ownedByCaller") || json.contains("nodeId"));
+        verify(coordinator).occupancy();
+    }
+
     private ComputePublicMarketService.Page configuredOffers(ComputeNode... nodes) {
+        return configuredOffers(null, nodes);
+    }
+
+    private ComputePublicMarketService.Page configuredOffers(ComputeExecutionCoordinator coordinator, ComputeNode... nodes) {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         ConfiguredComputeRegistry registry = mock(ConfiguredComputeRegistry.class);
         when(jdbc.queryForObject(anyString(), eq(Long.class))).thenReturn(0L);
@@ -132,6 +164,7 @@ class ComputePublicMarketTest {
         when(registry.published()).thenReturn(Arrays.asList(nodes));
         ComputePublicMarketService service = new ComputePublicMarketService(jdbc);
         ReflectionTestUtils.setField(service, "configured", registry);
+        ReflectionTestUtils.setField(service, "coordinator", coordinator);
         ComputePublicMarketService.Page result = service.list(1, 20);
         verify(jdbc).queryForObject(anyString(), eq(Long.class));
         verify(jdbc).query(anyString(), any(RowMapper.class), eq(20), eq(0));
@@ -172,12 +205,13 @@ class ComputePublicMarketTest {
             assertNull(configuredOffers(node).getItems().get(0).getPrice());
     }
 
-    @Test void configuredOfficialJsonOnlyAddsPublicFixedPriceFields() throws Exception {
+    @Test void configuredOfficialJsonOnlyAddsPublicPriceAndOccupancyFields() throws Exception {
         ComputeNode node = officialNode(); node.setHost("private-host.example.internal"); node.setUsername("private-user");
         node.setTenantId("private-tenant"); node.setProviderInstanceId("private-instance"); node.setHostKey("private-host-key");
         String json = new ObjectMapper().writeValueAsString(configuredOffers(node).getItems().get(0));
         com.fasterxml.jackson.databind.JsonNode body = new ObjectMapper().readTree(json);
-        assertEquals(13, body.size());
+        assertEquals(14, body.size());
+        assertEquals("UNKNOWN", body.path("executionOccupancy").asText());
         assertEquals("13.00", body.path("userHourlyPrice").asText()); assertEquals("CNY", body.path("priceCurrency").asText());
         for (String forbidden : new String[]{"private-", "host", "username", "tenant", "instance", "provider", "token", "password", "cost"})
             assertFalse(json.contains(forbidden), forbidden);

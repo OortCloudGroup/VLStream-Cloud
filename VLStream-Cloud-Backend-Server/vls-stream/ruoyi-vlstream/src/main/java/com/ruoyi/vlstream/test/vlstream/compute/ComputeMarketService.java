@@ -75,6 +75,8 @@ public class ComputeMarketService {
         private Integer taskCount;
         private String claimState;
         private String executionOccupancy;
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+        private boolean workUpStatusProvided;
         private boolean requiresClaim;
         private boolean canClaim;
         private boolean canOperate;

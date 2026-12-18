@@ -61,7 +61,8 @@ public class CloudAiService {
     }
     public List<ObjectNode> modelChoices(Long nodeId) { return models.choices(usable(nodeId, false)); }
     private static boolean freeSelf(ComputeNode node) {
-        return !"POINTS".equals(node.getBillingType()) && "self".equalsIgnoreCase(node.getProvider());
+        return !"POINTS".equals(node.getBillingType())
+            && ("self".equalsIgnoreCase(node.getProvider()) || node.isSelfServiceNode());
     }
     private ComputeNode usable(Long nodeId, boolean ready) {
         if (nodeId == null) throw new ServiceException("请选择自有GPU");

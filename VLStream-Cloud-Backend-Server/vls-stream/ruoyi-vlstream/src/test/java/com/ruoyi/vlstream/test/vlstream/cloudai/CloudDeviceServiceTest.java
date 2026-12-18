@@ -107,4 +107,99 @@ class CloudDeviceServiceTest {
         when(jdbc.queryForList(anyString(),eq("g"))).thenReturn(bindings);
         assertThrows(com.ruoyi.common.exception.ServiceException.class,()->new CloudDeviceService(jdbc,new ObjectMapper(),null,null,null,null,null).aggregate("g"));
     }
+
+    @Test void allowsOwnPrivateSshGpuAndRejectsPaidOrPublicInstanceNodes() {
+        ObjectMapper json = new ObjectMapper();
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        ComputeNodeService nodes = mock(ComputeNodeService.class);
+        ConfiguredComputeRegistry configured = mock(ConfiguredComputeRegistry.class);
+        ComputeSharedQueueService queue = mock(ComputeSharedQueueService.class);
+        CloudAiSources sources = mock(CloudAiSources.class);
+        CloudAiModels models = mock(CloudAiModels.class);
+
+        ComputeNode privateNode = new ComputeNode();
+        privateNode.setId(7L);
+        privateNode.setName("My Private SSH GPU");
+        privateNode.setGpuModel("RTX 4090");
+        privateNode.setProbeState("READY");
+        privateNode.setEnabled(true);
+        privateNode.setResourceScope("PRIVATE");
+        privateNode.setSchedulingMode("INSTANCE_EXCLUSIVE");
+        privateNode.setBillingType("EXTERNAL");
+        privateNode.setProvider("autodl");
+        privateNode.setPublicInstanceKey(null);
+
+        ComputeNode pointsNode = new ComputeNode();
+        pointsNode.setId(8L);
+        pointsNode.setName("Paid GPU");
+        pointsNode.setResourceScope("PRIVATE");
+        pointsNode.setSchedulingMode("INSTANCE_EXCLUSIVE");
+        pointsNode.setBillingType("POINTS");
+        pointsNode.setProvider("autodl");
+
+        ComputeNode publicInstanceNode = new ComputeNode();
+        publicInstanceNode.setId(9L);
+        publicInstanceNode.setName("Public GPU");
+        publicInstanceNode.setResourceScope("PLATFORM");
+        publicInstanceNode.setSchedulingMode("INSTANCE_EXCLUSIVE");
+        publicInstanceNode.setBillingType("FREE");
+        publicInstanceNode.setProvider("autodl");
+        publicInstanceNode.setPublicInstanceKey("public-instance-1");
+
+        when(nodes.list()).thenReturn(Arrays.asList(privateNode, pointsNode, publicInstanceNode));
+        when(configured.published()).thenReturn(Collections.emptyList());
+        when(configured.canonicalId(anyLong())).thenAnswer(call -> call.getArgument(0));
+        when(nodes.get(7L)).thenReturn(privateNode);
+        when(nodes.get(8L)).thenReturn(pointsNode);
+        when(nodes.get(9L)).thenReturn(publicInstanceNode);
+        when(nodes.requireReady(7L)).thenReturn(privateNode);
+        when(nodes.canUsePrivate(any(ComputeNode.class))).thenReturn(true);
+        when(queue.executionEnvironment()).thenReturn("local");
+        when(sources.owned("grant")).thenReturn(json.createObjectNode().put("protocol", "RTSP").put("deviceRowId", "1"));
+        when(models.snapshot(8L, privateNode)).thenReturn(json.createObjectNode().put("modelId", "8").put("algorithmId", "9"));
+        when(jdbc.queryForList(startsWith("SELECT id FROM vls_cloud_device_group"), eq(String.class),
+            eq("tenant"), eq("operator"), eq("local:single"), eq(7L))).thenReturn(Collections.singletonList("existing-group"));
+
+        CloudAiService aiService = new CloudAiService(jdbc, json, nodes, configured, queue, sources, models);
+        CloudDeviceService deviceService = new CloudDeviceService(jdbc, json, nodes, configured, queue, sources, models);
+        ReflectionTestUtils.setField(deviceService, "executionMode", "single");
+
+        SaTokenContext previous = SaManager.getSaTokenContext();
+        try {
+            SaManager.setSaTokenContext(new SaTokenContextForThreadLocal());
+            MockHttpServletRequest http = new MockHttpServletRequest();
+            SaTokenContextForThreadLocalStorage.setBox(new SaRequestForServlet(http),
+                new SaResponseForServlet(new MockHttpServletResponse()), new SaStorageForServlet(http));
+            SaHolder.getStorage().set(LoginHelper.USER_KEY, "operator");
+            TenantContextHolder.setTenantId("tenant");
+
+            List<Map<String, Object>> choices = aiService.nodeChoices();
+            assertEquals(1, choices.size());
+            assertEquals("7", choices.get(0).get("id"));
+            assertEquals(false, choices.get(0).get("shared"));
+
+            CloudDeviceService.Batch request = new CloudDeviceService.Batch();
+            request.operationId = UUID.randomUUID().toString();
+            request.config = new CloudAiConfiguration();
+            request.config.nodeId = 7L;
+            request.config.enabled = false;
+            request.config.cameras.add("grant");
+            CloudAiConfiguration.ModelRule rule = new CloudAiConfiguration.ModelRule();
+            rule.modelId = 8L;
+            request.config.models.add(rule);
+            assertEquals(true, deviceService.apply(request).get("accepted"));
+
+            request.operationId = UUID.randomUUID().toString();
+            request.config.nodeId = 8L;
+            assertThrows(com.ruoyi.common.exception.ServiceException.class, () -> deviceService.apply(request));
+
+            request.operationId = UUID.randomUUID().toString();
+            request.config.nodeId = 9L;
+            assertThrows(com.ruoyi.common.exception.ServiceException.class, () -> deviceService.apply(request));
+        } finally {
+            TenantContextHolder.clear();
+            SaTokenContextForThreadLocalStorage.clearBox();
+            SaManager.setSaTokenContext(previous);
+        }
+    }
 }

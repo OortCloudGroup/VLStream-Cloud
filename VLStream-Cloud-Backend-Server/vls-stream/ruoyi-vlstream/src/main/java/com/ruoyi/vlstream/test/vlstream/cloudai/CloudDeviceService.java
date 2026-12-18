@@ -38,7 +38,8 @@ public class CloudDeviceService {
     }
 
     private static boolean freeSelf(ComputeNode node) {
-        return "FREE".equals(node.getBillingType()) && "self".equalsIgnoreCase(node.getProvider());
+        return ("FREE".equals(node.getBillingType()) && "self".equalsIgnoreCase(node.getProvider()))
+            || (node.isSelfServiceNode() && !"POINTS".equals(node.getBillingType()));
     }
     void requireRunAdmission(ObjectNode snapshot) {
         ComputeNode node = configured.requireRunAdmission(snapshot.path("nodeId").asLong(), snapshot.path("resource"));

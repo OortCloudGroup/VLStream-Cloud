@@ -83,7 +83,7 @@ public class VlsComputeController {
     @PutMapping("/my-nodes/{id}") public R<ComputeNode> updateOwn(@PathVariable Long id, @Valid @RequestBody ComputeRequests.Node request) {
         return R.data(nodes.saveOwn(id, request));
     }
-    @SaCheckPermission(value = {"vls:menu:compute-management", "vls:menu:scene-governance", "vls:menu:algorithm-task"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"vls:menu:compute-management", "vls:menu:scene-governance", "vls:menu:algorithm-task", "vls:menu:cloud-algorithm-config"}, mode = SaMode.OR)
     @cn.dev33.satoken.annotation.SaCheckLogin
     @PostMapping("/my-nodes/{id}/probe") public R<ComputeNode> probeOwn(@PathVariable Long id) {
         return R.data(nodes.probeOwn(id));

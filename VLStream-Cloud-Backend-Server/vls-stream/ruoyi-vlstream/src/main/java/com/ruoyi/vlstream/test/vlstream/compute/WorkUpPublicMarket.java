@@ -30,7 +30,7 @@ public class WorkUpPublicMarket {
             || !registry.allIds().isEmpty()) return Collections.emptyList();
         long now = System.currentTimeMillis();
         if (now < retryAt) return cached;
-        retryAt = now + 30000;
+        retryAt = now + 10000;
         try {
             List<ComputeMarketService.Resource> items = new ArrayList<>();
             for (int page = 1; page <= 100; page++) {
@@ -87,7 +87,10 @@ public class WorkUpPublicMarket {
         row.setPriceCurrency(item.path("priceCurrency").asText(null));
         row.setPriceUnit(item.path("priceUnit").asText(null));
         row.setPricePolicy(item.path("pricePolicy").asText(null));
-        row.setExecutionOccupancy("UNKNOWN");
+        // Display evidence only. Never turn a platform state into local admission.
+        String state = item.path("executionOccupancy").asText();
+        row.setWorkUpStatusProvided(item.has("executionOccupancy"));
+        row.setExecutionOccupancy("FREE".equals(state) || "OCCUPIED".equals(state) ? state : "UNKNOWN");
         row.setHealthState("UNKNOWN");
         row.setClaimState("PENDING_CONFIGURATION");
         row.setMessage("公开规格，仅供查看，当前环境未获得执行授权");

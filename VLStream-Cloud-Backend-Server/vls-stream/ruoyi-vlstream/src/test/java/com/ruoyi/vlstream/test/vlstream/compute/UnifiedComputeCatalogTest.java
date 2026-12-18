@@ -105,6 +105,13 @@ public class UnifiedComputeCatalogTest {
         row.putObject("specifications").put("gpuLabel","P100").put("password","private");
         ComputeMarketService.Resource result = directory.project(row, 0);
         assertEquals("public-0", result.getId());
+        assertFalse(result.isWorkUpStatusProvided());
+        for (String remote : Arrays.asList("FREE", "OCCUPIED", "OWNED", "invalid")) {
+            ComputeMarketService.Resource card = directory.project(row.put("executionOccupancy", remote), 1);
+            assertTrue(card.isWorkUpStatusProvided());
+            assertEquals("FREE".equals(remote) || "OCCUPIED".equals(remote) ? remote : "UNKNOWN", card.getExecutionOccupancy());
+            assertFalse(card.isCanClaim() || card.isCanOperate() || card.isSchedulable() || card.isPaidAdmissionEnabled());
+        }
         assertEquals("UNKNOWN",result.getExecutionOccupancy());
         assertFalse(result.isCanManage() || result.isCanClaim() || result.isSchedulable() || result.isCanOperate());
         assertEquals(Collections.singletonMap("gpuLabel","P100"),result.getSpecifications());
@@ -618,6 +625,143 @@ public class UnifiedComputeCatalogTest {
             assertTrue(properties.usesDeploymentLeases());
             assertFalse(registry.resolve(-300L).isCatalogAdmissionAllowed());
         } finally { server.stop(0); }
+    }
+
+    @Test void unauthorizedStandaloneInstallFallsBackToLocalScopeWithoutGrantingCompanyCatalog() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger status = new java.util.concurrent.atomic.AtomicInteger(403);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/compute/v1/executionCatalog", exchange -> respond(exchange, status.get()));
+        server.start();
+        Path snapshot = testDirectory().resolve("standalone-denied.snapshot");
+        properties.setSnapshotFile(snapshot.toString());
+        properties.getDeployment().setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort());
+        try {
+            new UnifiedComputeCatalog(properties, registry, cipher, json).refresh();
+            assertNull(properties.getEnvironmentId());
+            assertTrue(registry.published().isEmpty());
+            assertTrue(properties.isStandaloneFallback());
+
+            ComputeSharedQueueProperties shared = new ComputeSharedQueueProperties();
+            shared.setCatalog(properties);
+            assertEquals("local", shared.getEnvironmentId());
+            shared.setEnvironmentId("  ");
+            assertEquals("local", shared.getEnvironmentId());
+            shared.setEnvironmentId("localhost");
+            assertEquals("localhost", shared.getEnvironmentId());
+
+            status.set(503);
+            ComputeCatalogProperties restarted = new ComputeCatalogProperties(properties.getDeployment());
+            restarted.setSnapshotFile(snapshot.toString());
+            registry = registry();
+            ReflectionTestUtils.setField(registry, "catalogProperties", restarted);
+            new UnifiedComputeCatalog(restarted, registry, cipher, json).start();
+            assertTrue(restarted.isStandaloneFallback());
+            assertNull(restarted.getEnvironmentId());
+            assertTrue(registry.published().isEmpty());
+        } finally { server.stop(0); }
+    }
+
+    @Test void separateExecutionIdentityNeverFallsBackToLocalScopeOnDenial() throws Exception {
+        properties.setExecutionAppId("vm-app");
+        properties.setExecutionSecret("fixture-execution-secret-000000000001");
+        properties.setSnapshotFile(testDirectory().resolve("separate-denied.snapshot").toString());
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/compute/v1/executionCatalog", exchange -> respond(exchange, 403));
+        server.start();
+        properties.getDeployment().setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort());
+        try {
+            new UnifiedComputeCatalog(properties, registry, cipher, json).refresh();
+            assertFalse(properties.isStandaloneFallback());
+            assertNull(properties.getEnvironmentId());
+            ComputeSharedQueueProperties shared = new ComputeSharedQueueProperties();
+            shared.setCatalog(properties);
+            shared.setEnvironmentId("localhost");
+            assertNull(shared.getEnvironmentId());
+        } finally { server.stop(0); }
+    }
+
+    @Test void transientOutageBeforeAuthorizationDoesNotFallBackToLocalScope() throws Exception {
+        properties.setSnapshotFile(testDirectory().resolve("outage.snapshot").toString());
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/compute/v1/executionCatalog", exchange -> respond(exchange, 503));
+        server.start();
+        properties.getDeployment().setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort());
+        try {
+            new UnifiedComputeCatalog(properties, registry, cipher, json).refresh();
+            assertFalse(properties.isStandaloneFallback());
+            assertNull(properties.getEnvironmentId());
+            ComputeSharedQueueProperties shared = new ComputeSharedQueueProperties();
+            shared.setCatalog(properties);
+            shared.setEnvironmentId("localhost");
+            assertNull(shared.getEnvironmentId());
+        } finally { server.stop(0); }
+    }
+
+    @Test void revokedAuthoritativeSnapshotWithoutSeparateIdentityFallsBackToLocalScopeAndStillBlocksLegacyDowngrade() throws Exception {
+        ConfiguredComputeProperties.Resource first = resource(1);
+        ObjectNode modern = document(first);
+        ObjectNode legacy = legacyDocument(first);
+        AtomicReference<ObjectNode> payload = new AtomicReference<>(modern);
+        java.util.concurrent.atomic.AtomicInteger status = new java.util.concurrent.atomic.AtomicInteger(200);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/compute/v1/executionCatalog", exchange -> {
+            try (java.io.InputStream in = exchange.getRequestBody()) {
+                byte[] drain = new byte[256];
+                while (in.read(drain) != -1) { }
+            }
+            ObjectNode document = payload.get();
+            byte[] body = document == null ? "{}".getBytes(StandardCharsets.UTF_8)
+                : document.toString().getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(status.get(), body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        Path snapshot = testDirectory().resolve("revoked-authoritative.snapshot");
+        properties.setSnapshotFile(snapshot.toString());
+        properties.getDeployment().setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort());
+        try {
+            UnifiedComputeCatalog initial = new UnifiedComputeCatalog(properties, registry, cipher, json);
+            initial.refresh();
+            assertEquals("localhost", properties.getEnvironmentId());
+
+            status.set(403);
+            payload.set(null);
+            initial.refresh();
+            assertNull(properties.getEnvironmentId());
+
+            ComputeCatalogProperties restarted = new ComputeCatalogProperties(properties.getDeployment());
+            restarted.setSnapshotFile(snapshot.toString());
+            registry = registry();
+            ReflectionTestUtils.setField(registry, "catalogProperties", restarted);
+            UnifiedComputeCatalog client = new UnifiedComputeCatalog(restarted, registry, cipher, json);
+            client.start();
+            assertNull(restarted.getEnvironmentId());
+            assertTrue(registry.published().isEmpty());
+            assertTrue(restarted.isStandaloneFallback());
+
+            ComputeSharedQueueProperties shared = new ComputeSharedQueueProperties();
+            shared.setCatalog(restarted);
+            assertEquals("local", shared.getEnvironmentId());
+            shared.setEnvironmentId("localhost");
+            assertEquals("localhost", shared.getEnvironmentId());
+
+            status.set(200);
+            payload.set(legacy);
+            client.refresh();
+            assertTrue(registry.published().isEmpty());
+        } finally { server.stop(0); }
+    }
+
+    private static void respond(com.sun.net.httpserver.HttpExchange exchange, int status) throws java.io.IOException {
+        try (java.io.InputStream in = exchange.getRequestBody()) {
+            byte[] drain = new byte[256];
+            while (in.read(drain) != -1) { }
+        }
+        byte[] body = "{}".getBytes(StandardCharsets.UTF_8);
+        exchange.sendResponseHeaders(status, body.length);
+        exchange.getResponseBody().write(body);
+        exchange.close();
     }
 
     private ConfiguredComputeProperties.EnvironmentRuntime vmRuntime() {

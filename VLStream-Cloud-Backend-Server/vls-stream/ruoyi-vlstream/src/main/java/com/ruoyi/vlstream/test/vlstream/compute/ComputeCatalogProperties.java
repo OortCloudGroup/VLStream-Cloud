@@ -36,13 +36,23 @@ public class ComputeCatalogProperties {
     @Getter(AccessLevel.NONE)
     @Setter(AccessLevel.NONE)
     private volatile boolean leaseCoordination;
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private volatile boolean standaloneFallback;
     private long refreshMillis = 15000;
     private long maximumAgeMillis = 60000;
     private String snapshotFile = "./data/security/compute-catalog.snapshot";
 
     public String getEnvironmentId() { return assignedEnvironmentId; }
 
-    void assignEnvironment(String environmentId) { assignedEnvironmentId = environmentId; }
+    void assignEnvironment(String environmentId) {
+        assignedEnvironmentId = environmentId;
+        if (environmentId != null) standaloneFallback = false;
+    }
+
+    boolean isStandaloneFallback() { return standaloneFallback; }
+
+    void markStandaloneFallback() { standaloneFallback = true; }
 
     boolean usesDeploymentLeases() { return leaseCoordination; }
 

@@ -12,11 +12,11 @@
 
 ## VLS 读取与任务恢复
 
-默认安装可读取公开市场并查询已登录用户本人的余额。公开条目仅用于展示，不注册为执行节点。受管发布的身份分发及升级检查见[算力市场和平台账户](../VLStream-Cloud-Backend-Server/vls-stream/deploy/COMPUTE_BILLING.md)。
+默认安装可读取公开市场并查询已登录用户本人的余额。公开条目显示平台占用情况，不注册为本机执行节点。标准版本机调试须由后端独立取得执行目录并接入统一占用。开发服务器经回环地址访问时，真实受管节点保留本地操作，空闲的共享 GPU 可检查环境后选择本地数据集。公开目录、主机名和开发模式均不能单独授予调度权限。外网用户从算力市场、训练或智能标注页面进入 WorkUp，在平台登录并选择平台数据集。由 WorkUp 访问内网 GPU，外部安装无需公司内网、执行身份或 SSH 凭据。平台无响应或无法确认占用时，保留可用的跳转入口，不推断空闲。受管发布的身份分发及升级检查见[算力市场和平台账户](../VLStream-Cloud-Backend-Server/vls-stream/deploy/COMPUTE_BILLING.md)。
 
 网关和算力执行可使用两套身份。启用独立执行身份时，通过后端私有配置同时提供 `VLS_COMPUTE_EXECUTION_APP_ID`、`VLS_COMPUTE_EXECUTION_SECRET`，并在 deployment 的客户端列表中绑定对应的网关应用、资源租户和执行环境。该方式要求启用统一占用。VLS 同时核对返回的执行应用和协调模式，并按执行应用标识记录租约。执行凭据不进入前端、公开目录或模型中心请求。两项均未配置时兼容原有后端调用方式。更换执行身份前须收尾在途任务和租约。
 
-算力目录与模型中心直接使用同一个 `vls.model-hub` 配置对象，地址和应用身份由 `VLS_MODEL_HUB_BASE_URL`、`VLS_MODEL_HUB_APP_ID` 和 `VLS_MODEL_HUB_SECRET_KEY` 配置。请求地址为该根地址追加 `/compute/v1/executionCatalog`。新版 Deployment 验证应用身份后返回执行环境。统一占用开启后返回共用目录和对应运行版本，开启前按应用所属环境返回目录。仍只返回资源和历史版本的旧接口也需通过服务应用鉴权。VLS 在已启用、已发布的记录只有一个共同执行环境时，读取该环境的运行配置和对应历史版本。新旧接口都无需手填 VLS 执行环境。已取得新版授权后拒绝退回旧格式。手填的 `shared-pool.environment-id` 仅供历史 YAML 供给使用。默认每 15 秒刷新，目录有效期默认 60 秒，快照默认保存到 `${user.dir}/data/security/compute-catalog.snapshot`。
+算力目录与模型中心直接使用同一个 `vls.model-hub` 配置对象，地址和应用身份由 `VLS_MODEL_HUB_BASE_URL`、`VLS_MODEL_HUB_APP_ID` 和 `VLS_MODEL_HUB_SECRET_KEY` 配置。请求地址为该根地址追加 `/compute/v1/executionCatalog`。新版 Deployment 验证应用身份后返回执行环境。统一占用开启后返回共用目录和对应运行版本，开启前按应用所属环境返回目录。仍只返回资源和历史版本的旧接口也需通过服务应用鉴权。VLS 在已启用、已发布的记录只有一个共同执行环境时，读取该环境的运行配置和对应历史版本。新旧接口都无需手填 VLS 执行环境。已取得新版授权后拒绝退回旧格式。未获得 2443 执行授权的普通安装仍保留只读公开市场展示卡片，并在云端检测场景回退使用本地 `vlstream.compute.shared-pool.environment-id`（未配置时默认 `local`），不会开通 2443 公司算力目录或公司 GPU。默认每 15 秒刷新，目录有效期默认 60 秒，快照默认保存到 `${user.dir}/data/security/compute-catalog.snapshot`。
 
 WorkUp 2443 是现有公司 GPU 的主要使用环境，本地仅临时连接供开发调试。保留目录内既有 `localhost` 标识以便历史任务恢复。旧目录只认证服务身份，无法用返回内容证明不同应用各自获准的环境。启用新版授权时，正式和本地使用各自的服务应用身份，deployment 返回各自获准的执行目录。分配给其他应用的新服务器，在能力中心「算力」中绑定该应用对应的唯一环境。
 

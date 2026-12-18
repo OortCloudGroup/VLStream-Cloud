@@ -3,6 +3,8 @@ package com.ruoyi.vlstream.test.vlstream.compute;
 import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.Collections;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -15,6 +17,28 @@ public class ComputePublicMarketService {
     private final JdbcTemplate jdbc;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ConfiguredComputeRegistry configured;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ComputeExecutionCoordinator coordinator;
+    private Map<Long, String> occupancy = Collections.emptyMap();
+    private long sampledAt;
+
+    // Coalesce anonymous polling. This snapshot is never used for admission.
+    private synchronized Map<Long, String> publicOccupancy() {
+        if (coordinator == null || !coordinator.managed()) return Collections.emptyMap();
+        long now = System.nanoTime();
+        if (sampledAt == 0 || now - sampledAt >= 3000000000L) {
+            occupancy = coordinator.occupancy();
+            sampledAt = now;
+        }
+        return occupancy;
+    }
+
+    private static String anonymousState(String state) {
+        if ("FREE".equals(state)) return "FREE";
+        if ("OWNED".equals(state) || "OCCUPIED".equals(state)) return "OCCUPIED";
+        return "UNKNOWN";
+    }
+
     static final String FILTER = " FROM vls_compute_node n WHERE n.resource_scope='PLATFORM' AND n.enabled=1 AND (n.provider IS NULL OR n.provider<>'self')";
     @Data
     public static class Offer {
@@ -35,6 +59,7 @@ public class ComputePublicMarketService {
         private String powerState;
         private String healthState;
         private String availability;
+        private String executionOccupancy = "UNKNOWN";
         private boolean paidUseEnabled = false;
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
         private BigDecimal referencePrice;
@@ -92,12 +117,16 @@ public class ComputePublicMarketService {
             }, size, (page - 1) * size);
         long databaseTotal=total==null?0:total;
         List<Offer> configuration=new java.util.ArrayList<>();
+        Map<Long, String> states = configured == null ? Collections.emptyMap() : publicOccupancy();
         if(configured!=null)for(ComputeNode node:configured.published()) {
             Offer offer=new Offer();offer.setName(publicText(node.getName(),"GPU resource"));offer.setGpuModel(publicText(node.getGpuModel(),"GPU"));
             offer.setSpecifications(node.getSpecifications());
             offer.setBillingType(oneOf(node.getBillingType(),"FREE","POINTS"));
             offer.setSchedulingMode(oneOf(node.getSchedulingMode(),ComputeSharedQueueService.MODE,"INSTANCE_EXCLUSIVE"));
             configuredPrice(offer,node);
+            if (node.isPlatformCatalogManaged() && node.isCatalogAdmissionAllowed()) {
+                offer.setExecutionOccupancy(anonymousState(states.get(node.getId())));
+            }
             offer.setPowerState(ComputeAvailability.fresh(node.getPowerCheckedAt(),now)?oneOf(node.getPowerState(),"RUNNING"):"UNKNOWN");
             offer.setHealthState(ComputeAvailability.fresh(node.getProbeTime(),now)?oneOf(node.getProbeState(),"READY","ERROR"):"UNKNOWN");
             offer.setAvailability(node.isCatalogAdmissionAllowed() ? availability(offer,false,null,false) : "UNKNOWN");configuration.add(offer);

@@ -40,6 +40,7 @@ public class UnifiedComputeCatalog {
     private final ObjectMapper json;
     private volatile long lastAttempt;
     private boolean authoritativeAssignment;
+    private boolean standaloneLogged;
     private final java.util.concurrent.atomic.AtomicBoolean refreshing = new java.util.concurrent.atomic.AtomicBoolean();
     private final java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newSingleThreadExecutor(action -> {
         Thread worker = new Thread(action, "compute-catalog-refresh"); worker.setDaemon(true); return worker;
@@ -56,7 +57,13 @@ public class UnifiedComputeCatalog {
                     throw new IllegalArgumentException("Catalog snapshot belongs to a different application identity");
                 authoritativeAssignment = saved.path("authoritativeAssignment").asBoolean(false);
                 if (saved.path("leaseCoordination").asBoolean(false)) properties.enableDeploymentLeases();
-                apply(saved.path("catalog"), false);
+                JsonNode savedCatalog = saved.path("catalog");
+                if (savedCatalog.path("code").asInt() == APPLICATION_DENIED) {
+                    registry.catalogUnavailable();
+                    enterStandaloneIfUnmanaged("snapshot=4001");
+                } else {
+                    apply(savedCatalog, false);
+                }
             }
         } catch (Exception invalid) {
             registry.catalogUnavailable();
@@ -82,17 +89,40 @@ public class UnifiedComputeCatalog {
         try {
             JsonNode document = request("executionCatalog", "{}".getBytes(StandardCharsets.UTF_8));
             if (document.path("code").asInt() == APPLICATION_DENIED) {
-                revokeAssignment();
+                boolean alreadyStandalone = properties.isStandaloneFallback();
+                if (!alreadyStandalone || !Files.isRegularFile(snapshotPath())) revokeAssignment();
+                else {
+                    registry.catalogUnavailable();
+                    properties.assignEnvironment(null);
+                }
+                enterStandaloneIfUnmanaged("code=" + APPLICATION_DENIED);
                 return;
             }
             apply(document, true);
         } catch (Exception unavailable) {
             registry.catalogUnavailable();
+            boolean denied = false;
             if (unavailable instanceof HttpStatusCodeException) {
                 int status = ((HttpStatusCodeException) unavailable).getRawStatusCode();
-                if (status == 401 || status == 403) revokeAssignment();
+                if (status == 401 || status == 403) {
+                    denied = true;
+                    boolean alreadyStandalone = properties.isStandaloneFallback();
+                    if (!alreadyStandalone || !Files.isRegularFile(snapshotPath())) revokeAssignment();
+                    else properties.assignEnvironment(null);
+                    enterStandaloneIfUnmanaged("status=" + status);
+                }
             }
-            log.warn("Compute catalog refresh unavailable, type={}", unavailable.getClass().getSimpleName());
+            if (!denied || !properties.isStandaloneFallback())
+                log.warn("Compute catalog refresh unavailable, type={}", unavailable.getClass().getSimpleName());
+        }
+    }
+
+    private void enterStandaloneIfUnmanaged(String reason) {
+        if (properties.separateIdentity() || !registry.allIds().isEmpty()) return;
+        properties.markStandaloneFallback();
+        if (!standaloneLogged) {
+            standaloneLogged = true;
+            log.info("Compute execution catalog is not authorized ({}); keeping display-only public market and local execution scope", reason);
         }
     }
 
@@ -132,6 +162,7 @@ public class UnifiedComputeCatalog {
             Set<Long> currentIds = current.stream().map(ConfiguredComputeProperties.Resource::getNodeId).collect(Collectors.toSet());
             history.removeIf(version -> !currentIds.contains(version.getNodeId()));
         }
+        boolean previousStandalone = properties.isStandaloneFallback();
         properties.assignEnvironment(environment);
         if (coordinator) properties.enableDeploymentLeases();
         try {
@@ -140,8 +171,10 @@ public class UnifiedComputeCatalog {
                 catch (Exception failure) { throw new IllegalStateException("Compute catalog snapshot could not be persisted", failure); }
             });
             authoritativeAssignment = !legacy;
+            standaloneLogged = false;
         } catch (Exception failure) {
             properties.assignEnvironment(previous);
+            if (previous == null && previousStandalone) properties.markStandaloneFallback();
             throw failure;
         }
     }
