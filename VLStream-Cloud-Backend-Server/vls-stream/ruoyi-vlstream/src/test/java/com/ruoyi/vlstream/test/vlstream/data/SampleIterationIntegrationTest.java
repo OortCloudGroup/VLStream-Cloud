@@ -127,7 +127,7 @@ class SampleIterationIntegrationTest {
     }
 
     @Test void compareUsesActualJobVersionAndRejectsOtherAlgorithms() throws Exception {
-        Path dir = DataTestConfiguration.root().resolve("VLStream-Cloud-Backend-Server/vls-stream/ruoyi-admin/src/main/resources/db/migration");
+        Path dir = DataTestConfiguration.root().resolve("VLStream-Cloud-Backend-Server/vls-stream/ruoyi-admin/src/main/resources/db/migration/mainline");
         jdbc.execute("DROP TABLE IF EXISTS vls_cloud_training_job");
         String ddl = new String(Files.readAllBytes(dir.resolve("V1_2_0_025__autodl_ssh_compute.sql")), StandardCharsets.UTF_8);
         jdbc.execute(ddl.substring(ddl.indexOf("CREATE TABLE vls_cloud_training_job")));
