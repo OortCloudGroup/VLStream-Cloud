@@ -156,8 +156,8 @@ onMounted(load)
 </script>
 
 <style scoped>
-.review-page { padding: 14px 16px; }
-.page-card { background: #fff; border-radius: 10px; padding: 16px 20px; }
+.review-page { padding: 0; background: transparent; }
+.page-card { background: #fff; border-radius: 10px; padding: 16px 20px; min-height: calc(100vh - 105px); }
 .page-header { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; margin-bottom: 12px; padding-bottom: 0; border-bottom: 0; }
 .page-header > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
 .page-header h2 { margin: 0; font-size: 17px; font-weight: 600; line-height: 24px; color: #1F2329; white-space: nowrap; }
