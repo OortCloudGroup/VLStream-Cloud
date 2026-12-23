@@ -90,7 +90,8 @@ export const RTL_CODES = new Set(
 )
 
 // Explicit dynamic imports let Vite split each Element Plus locale into its own chunk.
-// zh-CN and en-US are statically imported in src/i18n/index.js; unsupported locales fall back to en-US.
+// 50 locales come from Element Plus; 18 use custom modules in ./elementLocales/*.js.
+// zh-CN and en-US are statically imported in src/i18n/index.js; pcm-NG shares en-US.
 export const ELEMENT_LOCALE_LOADERS = {
   'zh-TW': () => import('element-plus/es/locale/lang/zh-tw'),
   'es-ES': () => import('element-plus/es/locale/lang/es'),
@@ -116,19 +117,28 @@ export const ELEMENT_LOCALE_LOADERS = {
   'hu-HU': () => import('element-plus/es/locale/lang/hu'),
   'ca-ES': () => import('element-plus/es/locale/lang/ca'),
   'bn-BD': () => import('element-plus/es/locale/lang/bn'),
+  'ur-PK': () => import('./elementLocales/ur-PK.js'),
+  'mr-IN': () => import('./elementLocales/mr-IN.js'),
   'te-IN': () => import('element-plus/es/locale/lang/te'),
   'ta-IN': () => import('element-plus/es/locale/lang/ta'),
+  'gu-IN': () => import('./elementLocales/gu-IN.js'),
   'pa-IN': () => import('element-plus/es/locale/lang/pa'),
   'fa-IR': () => import('element-plus/es/locale/lang/fa'),
   'ar-EG': () => import('element-plus/es/locale/lang/ar-eg'),
+  'am-ET': () => import('./elementLocales/am-ET.js'),
+  'ha-NG': () => import('./elementLocales/ha-NG.js'),
   'my-MM': () => import('element-plus/es/locale/lang/my'),
+  'ne-NP': () => import('./elementLocales/ne-NP.js'),
+  'si-LK': () => import('./elementLocales/si-LK.js'),
   'az-AZ': () => import('element-plus/es/locale/lang/az'),
   'uz-UZ': () => import('element-plus/es/locale/lang/uz-uz'),
   'kk-KZ': () => import('element-plus/es/locale/lang/kk'),
   'hy-AM': () => import('element-plus/es/locale/lang/hy-am'),
+  'ka-GE': () => import('./elementLocales/ka-GE.js'),
   'uk-UA': () => import('element-plus/es/locale/lang/uk'),
   'el-GR': () => import('element-plus/es/locale/lang/el'),
   'eu-ES': () => import('element-plus/es/locale/lang/eu'),
+  'gl-ES': () => import('./elementLocales/gl-ES.js'),
   'sr-RS': () => import('element-plus/es/locale/lang/sr'),
   'bg-BG': () => import('element-plus/es/locale/lang/bg'),
   'da-DK': () => import('element-plus/es/locale/lang/da'),
@@ -139,7 +149,16 @@ export const ELEMENT_LOCALE_LOADERS = {
   'sl-SI': () => import('element-plus/es/locale/lang/sl'),
   'lv-LV': () => import('element-plus/es/locale/lang/lv'),
   'et-EE': () => import('element-plus/es/locale/lang/et'),
+  'is-IS': () => import('./elementLocales/is-IS.js'),
+  'cy-GB': () => import('./elementLocales/cy-GB.js'),
+  'ga-IE': () => import('./elementLocales/ga-IE.js'),
   'sw-KE': () => import('element-plus/es/locale/lang/sw'),
+  'zu-ZA': () => import('./elementLocales/zu-ZA.js'),
+  'ff-CM': () => import('./elementLocales/ff-CM.js'),
+  'yo-NG': () => import('./elementLocales/yo-NG.js'),
+  'ig-NG': () => import('./elementLocales/ig-NG.js'),
+  'ln-CD': () => import('./elementLocales/ln-CD.js'),
+  'sn-ZW': () => import('./elementLocales/sn-ZW.js'),
   'km-KH': () => import('element-plus/es/locale/lang/km'),
   'lo-LA': () => import('element-plus/es/locale/lang/lo')
 }
