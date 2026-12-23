@@ -112,7 +112,7 @@
                         <div v-if="turn.result.action === 'continue_page' && !turn.navigationDone" class="assistant-links scene-actions">
                             <button v-for="page in availableLinks(turn.result.paths)" :key="page.path" type="button" class="scene-link"
                                 :disabled="pending || !!continuingTurn" @click="continueOnPage(turn, page.path)">
-                                {{ translateUiMessage('前往「' + page.localized.slice(-2).join(' › ') + '」继续办理') }}<el-icon><Right /></el-icon>
+                                {{ tp('前往「{page}」继续办理', { page: page.localized.slice(-2).join(' › ') }) }}<el-icon><Right /></el-icon>
                             </button>
                         </div>
                         <div v-if="turn.result.action === 'edit_scene' && canOpenScene" class="assistant-links scene-actions">
@@ -609,7 +609,8 @@ async function queryWithPageTask(body, signal) {
     if (decision.data?.kind === 'use_previous_dataset_name' && priorName === decision.data.name && priorName) {
         const type = decision.data.annotationType
         if (['目标检测','图像分类','实例分割','语义分割'].includes(type)) {
-            return queryBusinessAssistant({...body,originalQuestion:body.question,question:'创建'+type+'数据集「'+priorName+'」'},signal)
+            const followUpQuestion = '创建' + type + '数据集「' + priorName + '」'
+            return queryBusinessAssistant({...body,originalQuestion:body.question,question:followUpQuestion},signal)
         }
     }
     const dataset = datasetCreationStep(body.question,naming,decision.data || {})

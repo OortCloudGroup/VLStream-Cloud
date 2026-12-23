@@ -2211,7 +2211,7 @@ const loadAnnotationPage = async ({ imageId } = {}) => {
         try {
           data = JSON.parse(instance.annotationData)
         } catch (error) {
-          console.error('解析标注数据失败:', error)
+          console.error('Failed to parse annotation data:', error)
           return null
         }
         const label = annotationLabels.value.find(item => String(item.id) === String(instance.labelId))

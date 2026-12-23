@@ -5,8 +5,8 @@
     <el-tabs v-model="tab"><el-tab-pane :label="$tp('摄像机')" name="devices" /><el-tab-pane :label="$tp('已配置算法')" name="bindings" /><el-tab-pane :label="$tp('检测事件')" name="events" /><el-tab-pane :label="$tp('通行日报')" name="passages" /></el-tabs>
     <template v-if="tab === 'devices'">
       <div class="config-toolbar">
-        <el-select v-model="protocol" aria-label="设备协议" class="protocol-select" @change="search">
-          <el-option v-for="(label,key) in protocols" :key="key" :value="key" :label="label" />
+        <el-select v-model="protocol" :aria-label="$tp('设备协议')" class="protocol-select" @change="search">
+          <el-option v-for="(label,key) in protocols" :key="key" :value="key" :label="$tp(label)" />
         </el-select>
         <el-input v-model="keyword" :placeholder="$tp('设备名称')" clearable class="keyword-input" @keyup.enter="search" @clear="search" />
         <el-button type="primary" @click="search">{{ $tp('搜索') }}</el-button>
@@ -17,7 +17,7 @@
         <el-table-column type="index" :index="deviceRowIndex" :label="$tp('序号')" width="65" />
         <el-table-column :label="$tp('设备名称')" min-width="170"><template #default="{row}">{{ row.deviceName || row.name || row.deviceId }}</template></el-table-column>
         <el-table-column :label="$tp('设备ID')" min-width="220"><template #default="{row}">{{ row.deviceId || row.deviceCode || row.id }}</template></el-table-column>
-        <el-table-column :label="$tp('状态')" width="120"><template #default="{row}"><el-tag :type="selectable(row) ? 'success' : 'info'">{{ row.state === 'ONLINE' ? '在线' : row.state === 'OFFLINE' ? '离线' : '待核验取流' }}</el-tag></template></el-table-column>
+        <el-table-column :label="$tp('状态')" width="120"><template #default="{row}"><el-tag :type="selectable(row) ? 'success' : 'info'">{{ $tp(row.state === 'ONLINE' ? '在线' : row.state === 'OFFLINE' ? '离线' : '待核验取流') }}</el-tag></template></el-table-column>
         <el-table-column :label="$tp('操作')" width="100"><template #default="{row}"><el-button link type="primary" :disabled="!selectable(row)" @click="openPicker([row])">{{ $tp('配置') }}</el-button></template></el-table-column>
       </el-table>
       <footer class="config-footer">
@@ -51,12 +51,12 @@
         </el-table-column>
         <el-table-column prop="nodeName" label="GPU" min-width="140" />
         <el-table-column :label="$tp('运行状态')" min-width="180">
-          <template #default="{ row }"><el-tag>{{ states[row.state] || '等待应用' }}</el-tag><small>{{ row.message }}</small></template>
+          <template #default="{ row }"><el-tag>{{ $tp(states[row.state] || '等待应用') }}</el-tag><small>{{ translateUiMessage(row.message) }}</small></template>
         </el-table-column>
         <el-table-column :label="$tp('操作')" width="165">
           <template #default="{row}">
             <el-button link type="primary" @click="calibrating = row">{{ $tp('通行规则') }}</el-button>
-            <el-button link type="primary" @click="toggle(row)">{{ row.enabled ? '停用' : '启用' }}</el-button>
+            <el-button link type="primary" @click="toggle(row)">{{ $tp(row.enabled ? '停用' : '启用') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -67,13 +67,13 @@
     <PassageReport v-else-if="tab === 'passages'" />
     <template v-else>
       <div class="config-toolbar config-toolbar--split">
-        <span class="toolbar-note">与主动安全共用事件及处置状态</span>
+        <span class="toolbar-note">{{ $tp('与主动安全共用事件及处置状态') }}</span>
         <div class="config-toolbar-actions">
-          <el-button @click="loadEvents">刷新事件</el-button>
+          <el-button @click="loadEvents">{{ $tp('刷新事件') }}</el-button>
         </div>
       </div>
       <el-table :data="eventRows" stripe>
-        <el-table-column label="告警画面" width="150"><template #default="{row}"><el-image v-if="row.media?.annotated" :src="row.media.annotated" fit="contain" style="width:120px;height:70px" :preview-src-list="[row.media.annotated]" preview-teleported /></template></el-table-column>
+        <el-table-column :label="$tp('告警画面')" width="150"><template #default="{row}"><el-image v-if="row.media?.annotated" :src="row.media.annotated" fit="contain" style="width:120px;height:70px" :preview-src-list="[row.media.annotated]" preview-teleported /></template></el-table-column>
         <el-table-column :label="$tp('事件 / 摄像机')" min-width="200">
           <template #default="{ row }">
             {{ detectionClassLabel(row.event_type, currentLocale) }}
@@ -83,17 +83,17 @@
             </small>
           </template>
         </el-table-column>
-        <el-table-column label="时间" min-width="170"><template #default="{row}">{{ formatTime(row.detected_at) }}</template></el-table-column>
-        <el-table-column label="处置状态" width="120"><template #default="{row}">{{ ({pending:'待处理',processing:'正在处理',completed:'已完成',closed:'已关闭'})[row.event_status] || row.event_status }}</template></el-table-column>
-        <el-table-column label="操作" width="180"><template #default="{row}"><el-button link type="primary" @click="evidenceId=row.eventId">查看证据</el-button><el-button link type="primary" @click="handleEvent(row)">前往处置</el-button></template></el-table-column>
-        <template #empty><el-empty description="暂无检测事件，启用算法后将在此显示真实告警" /></template>
+        <el-table-column :label="$tp('时间')" min-width="170"><template #default="{row}">{{ formatTime(row.detected_at, currentLocale) }}</template></el-table-column>
+        <el-table-column :label="$tp('处置状态')" width="120"><template #default="{row}">{{ $tp(({pending:'待处理',processing:'正在处理',completed:'已完成',closed:'已关闭'})[row.event_status] || row.event_status) }}</template></el-table-column>
+        <el-table-column :label="$tp('操作')" width="180"><template #default="{row}"><el-button link type="primary" @click="evidenceId=row.eventId">{{ $tp('查看证据') }}</el-button><el-button link type="primary" @click="handleEvent(row)">{{ $tp('前往处置') }}</el-button></template></el-table-column>
+        <template #empty><el-empty :description="$tp('暂无检测事件，启用算法后将在此显示真实告警')" /></template>
       </el-table>
       <footer class="config-footer config-footer--end">
         <el-pagination v-model:current-page="eventPage" background :total="eventTotal" :page-size="20" layout="total, prev, pager, next" @current-change="handleEventPageChange" />
       </footer>
     </template>
     <LineCrossingDialog v-if="calibrating" :key="calibrating.id" :binding="calibrating" @close="calibrating = null" @saved="loadBindings" />
-    <el-dialog :model-value="!!evidenceId" title="云端检测证据" width="min(900px,96vw)" destroy-on-close @close="evidenceId=null"><CloudDeviceEvidence v-if="evidenceId" :event-id="evidenceId" /></el-dialog>
+    <el-dialog :model-value="!!evidenceId" :title="$tp('云端检测证据')" width="min(900px,96vw)" destroy-on-close @close="evidenceId=null"><CloudDeviceEvidence v-if="evidenceId" :event-id="evidenceId" /></el-dialog>
     <el-drawer v-model="opened" :title="$tp('配置云端算法')" size="min(1100px, 96vw)" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
       <el-alert v-if="formError" :title="formError" type="error" :closable="false" />
       <div class="config-toolbar">
@@ -101,26 +101,26 @@
           <el-option v-for="node in nodes" :key="node.id" :label="node.name" :value="node.id" :disabled="!node.enabled" />
         </el-select>
         <el-button :loading="checking" :disabled="!nodeId || saving" @click="checkNode">{{ $tp('检查运行环境') }}</el-button>
-        <span class="config-toolbar-meta">{{ targets.length }} {{ $tp('台摄像机') }}</span>
+        <span class="config-toolbar-meta">{{ $tp('{count} 台摄像机', { count: targets.length }) }}</span>
       </div>
       <div class="picker" v-loading="preparing">
-        <section><h3>{{ $tp('视频源') }}</h3><div v-for="target in targets" :key="target.id" class="source"><span>{{ target.deviceName || target.name || target.deviceId }}</span><el-select v-model="target.stream" :disabled="saving" :placeholder="target.streams.length ? '选择视频源' : '无可用视频源'"><el-option v-for="stream in target.streams" :key="stream.streamId || 'main'" :label="stream.name || '主码流'" :value="stream.streamId || 'main'" :disabled="!stream.supported" /></el-select></div>
-          <h3>{{ $tp('选择 PT 模型') }}</h3><el-input v-model="modelSearch" :placeholder="$tp('搜索模型或算法名称')" clearable /><el-empty v-if="!filteredModels.length" description="暂无可用 PT 模型" />
+        <section><h3>{{ $tp('视频源') }}</h3><div v-for="target in targets" :key="target.id" class="source"><span>{{ target.deviceName || target.name || target.deviceId }}</span><el-select v-model="target.stream" :disabled="saving" :placeholder="$tp(target.streams.length ? '选择视频源' : '无可用视频源')"><el-option v-for="stream in target.streams" :key="stream.streamId || 'main'" :label="stream.name || $tp('主码流')" :value="stream.streamId || 'main'" :disabled="!stream.supported" /></el-select></div>
+          <h3>{{ $tp('选择 PT 模型') }}</h3><el-input v-model="modelSearch" :placeholder="$tp('搜索模型或算法名称')" clearable /><el-empty v-if="!filteredModels.length" :description="$tp('暂无可用 PT 模型')" />
           <div v-for="model in filteredModels" :key="model.modelId" class="model">
             <el-checkbox :model-value="chosen.some(item => item.modelId === model.modelId)" :disabled="saving || !model.available" @change="choose(model)">{{ model.name }} · v{{ model.version }} · PT</el-checkbox>
-            <small v-if="model.systemPreset && !model.available">{{ model.reason || '缺少此 GPU 的模型核验结果' }}。请点击上方“检查运行环境”。</small>
+            <small v-if="model.systemPreset && !model.available">{{ $tp('{reason}。请点击上方“检查运行环境”。', { reason: translateUiMessage(model.reason || '缺少此 GPU 的模型核验结果') }) }}</small>
           </div>
         </section>
-        <aside><h3>{{ $tp('已选算法与告警规则') }}</h3><p v-if="!chosen.length">{{ $tp('每台摄像机运行全部所选算法') }}</p><section v-for="rule in chosen" :key="rule.modelId" class="rule"><strong>{{ rule.name }}</strong><el-button link :disabled="saving" @click="choose(rule)">{{ $tp('移除') }}</el-button><el-form label-position="top" :disabled="saving"><el-form-item :label="$tp('告警类别')"><el-select v-model="rule.classes" multiple clearable placeholder="全部类别"><el-option v-for="(label,key) in rule.labels" :key="key" :label="detectionClassLabel(label, currentLocale)" :value="Number(key)" /></el-select></el-form-item><el-form-item :label="$tp('置信度')"><el-input-number v-model="rule.confidence" :min="0.01" :max="1" :step="0.05" /></el-form-item><el-form-item label="上报间隔（秒）"><el-input-number v-model="rule.reportInterval" :min="1" :max="86400" /></el-form-item></el-form></section>
-          <el-form label-position="top" :disabled="saving"><el-form-item label="采样频率（帧/秒）"><el-input-number v-model="sampleFps" :min="0.2" :max="30" :step="0.2" /></el-form-item><el-form-item label="告警前 / 后录像（秒）"><el-input-number v-model="preSeconds" :min="0" :max="60" /><el-input-number v-model="postSeconds" :min="1" :max="120" /></el-form-item></el-form>
+        <aside><h3>{{ $tp('已选算法与告警规则') }}</h3><p v-if="!chosen.length">{{ $tp('每台摄像机运行全部所选算法') }}</p><section v-for="rule in chosen" :key="rule.modelId" class="rule"><strong>{{ rule.name }}</strong><el-button link :disabled="saving" @click="choose(rule)">{{ $tp('移除') }}</el-button><el-form label-position="top" :disabled="saving"><el-form-item :label="$tp('告警类别')"><el-select v-model="rule.classes" multiple clearable :placeholder="$tp('全部类别')"><el-option v-for="(label,key) in rule.labels" :key="key" :label="detectionClassLabel(label, currentLocale)" :value="Number(key)" /></el-select></el-form-item><el-form-item :label="$tp('置信度')"><el-input-number v-model="rule.confidence" :min="0.01" :max="1" :step="0.05" /></el-form-item><el-form-item :label="$tp('上报间隔（秒）')"><el-input-number v-model="rule.reportInterval" :min="1" :max="86400" /></el-form-item></el-form></section>
+          <el-form label-position="top" :disabled="saving"><el-form-item :label="$tp('采样频率（帧/秒）')"><el-input-number v-model="sampleFps" :min="0.2" :max="30" :step="0.2" /></el-form-item><el-form-item :label="$tp('告警前 / 后录像（秒）')"><el-input-number v-model="preSeconds" :min="0" :max="60" /><el-input-number v-model="postSeconds" :min="1" :max="120" /></el-form-item></el-form>
         </aside>
       </div>
-      <template #footer><div class="drawer-footer"><span>{{ chosen.length }} 个模型 × {{ targets.length }} 台摄像机 · 启用后持续检测</span><el-button :disabled="saving" @click="opened=false">取消</el-button><el-button :loading="saving" :disabled="!canSaveBindings" @click="save(false)">保存为停用</el-button><el-button type="primary" :loading="saving" :disabled="!canSaveBindings" @click="save(true)">保存并启用</el-button></div></template>
+      <template #footer><div class="drawer-footer"><span>{{ $tp('{models} 个模型 × {cameras} 台摄像机 · 启用后持续检测', { models: chosen.length, cameras: targets.length }) }}</span><el-button :disabled="saving" @click="opened=false">{{ $tp('取消') }}</el-button><el-button :loading="saving" :disabled="!canSaveBindings" @click="save(false)">{{ $tp('保存为停用') }}</el-button><el-button type="primary" :loading="saving" :disabled="!canSaveBindings" @click="save(true)">{{ $tp('保存并启用') }}</el-button></div></template>
     </el-drawer>
   </main>
 </template>
 <script setup>
-import { currentLocale } from '@/i18n'
+import { currentLocale, translatePhrase, translateUiMessage } from '@/i18n'
 import { detectionClassLabel } from '@/i18n/detectionClasses'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -220,7 +220,7 @@ const handleEvent=row=>router.push({path:'/event-management',query:{eventId:row.
 watch(tab,value=>{if(value==='events')loadEvents();else if(value==='bindings')loadBindings()})
 async function openPicker(rows){opened.value=true;preparing.value=true;formError.value='';chosen.value=[];models.value=[];nodeId.value=null;targets.value=rows.map(row=>({...row,protocol:protocol.value,streams:[],stream:null}));try{nodes.value=await cloudDevice.nodes();await Promise.all(targets.value.map(async target=>{target.streams=await cloudAi.streams(target.protocol,target.id);const first=target.streams.find(s=>s.supported);target.stream=first?(first.streamId||'main'):null}))}catch(e){formError.value=cloudError(e)}finally{preparing.value=false}}
 async function loadModels(){const seq=++modelGeneration;chosen.value=[];models.value=[];try{const data=await cloudDevice.models(nodeId.value);if(seq===modelGeneration)models.value=data}catch(e){if(seq===modelGeneration)formError.value=cloudError(e)}}
-async function checkNode(){checking.value=true;formError.value='';try{await cloudAi.checkNode(nodes.value.find(n=>n.id===nodeId.value));nodes.value=await cloudDevice.nodes();if(nodes.value.find(n=>n.id===nodeId.value)?.state!=='READY')throw new Error('GPU运行环境检查未通过');ElMessage.success('GPU运行环境检查通过');await loadModels()}catch(e){formError.value=cloudError(e)}finally{checking.value=false}}
+async function checkNode(){checking.value=true;formError.value='';try{await cloudAi.checkNode(nodes.value.find(n=>n.id===nodeId.value));nodes.value=await cloudDevice.nodes();if(nodes.value.find(n=>n.id===nodeId.value)?.state!=='READY')throw new Error(translatePhrase('GPU运行环境检查未通过'));ElMessage.success(translatePhrase('GPU运行环境检查通过'));await loadModels()}catch(e){formError.value=cloudError(e)}finally{checking.value=false}}
 function choose(model){const index=chosen.value.findIndex(m=>m.modelId===model.modelId);if(index>=0)chosen.value.splice(index,1);else chosen.value.push({...model,classes:[],confidence:0.5,reportInterval:30})}
 async function save(enabled){
   saving.value=true;formError.value=''
@@ -234,15 +234,15 @@ async function save(enabled){
     }
     let result=await cloudDevice.save(pendingSubmission)
     if(result.conflicts?.length){
-      await ElMessageBox.confirm(result.conflicts.map(c=>`${c.camera} · ${c.model}`).join('；')+' 已配置。是否明确更新这些项？其他算法保留。','配置冲突',{confirmButtonText:'更新冲突项',cancelButtonText:'取消',type:'warning'})
+      await ElMessageBox.confirm(translatePhrase('{items} 已配置。是否明确更新这些项？其他算法保留。', { items: result.conflicts.map(c=>`${c.camera} · ${c.model}`).join('；') }),translatePhrase('配置冲突'),{confirmButtonText:translatePhrase('更新冲突项'),cancelButtonText:translatePhrase('取消'),type:'warning'})
       pendingSubmission.updates=Object.fromEntries(result.conflicts.map(c=>[c.id,c.revision]))
       result=await cloudDevice.save(pendingSubmission)
     }
-    if(!result.accepted)throw new Error('配置已被其他操作更新，请重新加载')
-    pendingSubmission=null;pendingSignature=null;opened.value=false;tab.value='bindings';await loadBindings();ElMessage.success(enabled ? '配置已保存，正在应用' : '配置已保存为停用，可继续设置通行规则')
+    if(!result.accepted)throw new Error(translatePhrase('配置已被其他操作更新，请重新加载'))
+    pendingSubmission=null;pendingSignature=null;opened.value=false;tab.value='bindings';await loadBindings();ElMessage.success(translatePhrase(enabled ? '配置已保存，正在应用' : '配置已保存为停用，可继续设置通行规则'))
   }catch(e){if(!['cancel','close'].includes(e))formError.value=cloudError(e)}finally{saving.value=false}
 }
-async function toggle(row){try{await ElMessageBox.confirm(row.enabled?'停用此算法？同一GPU的其他配置将有序重连继续检测。':'启用此算法并合并到GPU检测？','确认配置',{confirmButtonText:'确认',cancelButtonText:'取消'});await cloudDevice.toggle(row);await loadBindings()}catch(e){if(!['cancel','close'].includes(e))error.value=cloudError(e)}}
+async function toggle(row){try{await ElMessageBox.confirm(translatePhrase(row.enabled?'停用此算法？同一GPU的其他配置将有序重连继续检测。':'启用此算法并合并到GPU检测？'),translatePhrase('确认配置'),{confirmButtonText:translatePhrase('确认'),cancelButtonText:translatePhrase('取消')});await cloudDevice.toggle(row);await loadBindings()}catch(e){if(!['cancel','close'].includes(e))error.value=cloudError(e)}}
 onMounted(()=>{loadDevices();loadBindings();timer=setInterval(()=>{if(tab.value==='bindings')loadBindings();else if(tab.value==='events' && !evidenceId.value)loadEvents()},10000)})
 onUnmounted(()=>{generation++;modelGeneration++;bindingGeneration++;eventGeneration++;clearInterval(timer)})
 </script>

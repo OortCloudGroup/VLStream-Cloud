@@ -9,6 +9,7 @@
 <script setup>
 import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
+import { translatePhrase, translateUiMessage } from '@/i18n'
 import { authManager } from '@/utils/auth'
 import { getDatasetAnnotation, saveDatasetAnnotation } from '@/api/datasetAnnotation'
 import { assistantErrorMessage } from '@/utils/assistantConversation.mjs'
@@ -29,7 +30,7 @@ async function open() {
         if (!current()) return
         if (String(actual.imageId) !== sample || actual.imageName !== name || !actual.revision) throw Error('图片已变化，请重新选择。')
         if (actual.legacyError) {
-            await ElMessageBox.confirm(actual.legacyError + '。保存时会先备份历史版本，是否重新标注？','确认历史标注格式')
+            await ElMessageBox.confirm(translatePhrase('{error}。保存时会先备份历史版本，是否重新标注？', { error: translateUiMessage(actual.legacyError) }), translatePhrase('确认历史标注格式'))
             if (!current()) return
         }
         item.value = {...actual,candidate:{boxesJson:JSON.stringify(actual.regions)}}
@@ -48,7 +49,7 @@ async function save(request) {
         const saved = await getDatasetAnnotation(dataset,sample)
         if (!current()) return
         if (String(saved.imageId) !== sample || !Array.isArray(saved.regions)) throw Error('已提交保存，请重新读取图片核对标注。')
-        message.value = '「' + saved.imageName + '」已保存，回读到 ' + saved.regions.length + ' 条标注。'
+        message.value = translatePhrase('「{name}」已保存，回读到 {count} 条标注。', { name: saved.imageName, count: saved.regions.length })
     } catch (error) { if (current()) message.value = assistantErrorMessage(error) }
     finally { busy.value = false }
 }

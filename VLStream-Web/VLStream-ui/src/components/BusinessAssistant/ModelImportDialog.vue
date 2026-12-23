@@ -72,13 +72,14 @@ const importProgress = ref(0)
 const importAlgorithmsLoading = ref(false)
 const importAlgorithmOptions = ref([])
 function algorithmLabel(item) {
-    const name = item.name || '未命名算法'
-    const peers = importAlgorithmOptions.value.filter(option => (option.name || '未命名算法') === name && String(option.id) !== String(item.id))
+    const rawName = item.name || '未命名算法'
+    const name = item.name || uiText('未命名算法')
+    const peers = importAlgorithmOptions.value.filter(option => (option.name || '未命名算法') === rawName && String(option.id) !== String(item.id))
     if (!peers.length) return name
     const id = String(item.id)
     let length = 4
     while (length < id.length && peers.some(other => String(other.id).endsWith(id.slice(-length)))) length++
-    return name + '（尾号 ' + id.slice(-length) + '）'
+    return uiText('{name}（尾号 {tail}）', { name, tail: id.slice(-length) })
 }
 const importFileInputKey = ref(0)
 const receipt = ref(null)

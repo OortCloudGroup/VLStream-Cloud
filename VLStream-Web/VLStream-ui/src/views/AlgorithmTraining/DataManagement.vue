@@ -85,7 +85,7 @@
             <el-select v-model="query.returnKind" clearable :placeholder="$tp('回流类型')"><el-option v-for="(label, value) in returnKinds" :key="value" :label="$tp(label)" :value="value" /></el-select>
             <el-select v-model="query.qualityStatus" clearable :placeholder="$tp('样本质量')"><el-option v-for="(label, value) in qualityNames" :key="value" :label="$tp(label)" :value="value" /></el-select>
             <el-select v-model="query.annotationStatus" clearable :placeholder="$tp('标注状态')"><el-option :label="$tp('已标注')" value="annotated" /><el-option :label="$tp('未标注')" value="unannotated" /></el-select>
-            <el-select v-model="query.datasetSplit" clearable :placeholder="$tp('所属数据集')"><el-option v-for="(label, value) in splitNames" :key="value" :label="label" :value="value" /></el-select>
+            <el-select v-model="query.datasetSplit" clearable :placeholder="$tp('所属数据集')"><el-option v-for="(label, value) in splitNames" :key="value" :label="$tp(label)" :value="value" /></el-select>
             <el-button type="primary" @click="search">{{ $tp('查询') }}</el-button><el-button @click="resetSearch">{{ $tp('重置') }}</el-button>
           </div>
           <div class="sample-toolbar actions">
@@ -167,7 +167,7 @@
       <el-form label-width="100px" @submit.prevent>
         <el-form-item :label="$tp('数据集名称')" required><el-input v-model="projectForm.annotationName" maxlength="100" /></el-form-item>
         <el-form-item :label="$tp('数据集编号')" required><el-input v-model="projectForm.projectCode" maxlength="64" :placeholder="$tp('字母、数字、下划线或短横线，租户内唯一')" /></el-form-item>
-        <el-form-item :label="$tp('标注类型')" required><span v-if="projectForm.id">{{ typeName(projectForm.annotationType) }}</span><el-select v-else v-model="projectForm.annotationType"><el-option v-for="(label, value) in annotationTypes" :key="value" :label="label" :value="value" /></el-select></el-form-item>
+        <el-form-item :label="$tp('标注类型')" required><span v-if="projectForm.id">{{ typeName(projectForm.annotationType) }}</span><el-select v-else v-model="projectForm.annotationType"><el-option v-for="(label, value) in annotationTypes" :key="value" :label="$tp(label)" :value="value" /></el-select></el-form-item>
         <el-form-item v-if="projectForm.createTime" :label="$tp('创建时间')">{{ projectForm.createTime }}</el-form-item>
         <el-form-item :label="$tp('数据集说明')"><el-input v-model="projectForm.remark" type="textarea" :rows="3" maxlength="1000" show-word-limit /></el-form-item>
         <el-form-item :label="$tp('标注规则')"><el-input v-model="projectForm.annotationRules" type="textarea" :rows="3" maxlength="4000" :placeholder="$tp('说明应标注的对象、边界和排除规则')" /></el-form-item>
