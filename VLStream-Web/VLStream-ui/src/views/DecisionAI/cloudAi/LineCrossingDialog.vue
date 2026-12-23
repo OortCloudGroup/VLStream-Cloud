@@ -37,7 +37,7 @@
             <RtspDevicePlayer v-else :device-id="binding.camera.deviceRowId" :protocol="binding.camera.protocol" />
           </div>
           <div v-else-if="source || existing" class="picture" :style="{ '--ratio': aspect }">
-            <img v-if="source" :key="source" :src="source" alt="摄像机标定画面" draggable="false" @load="imageLoaded" @error="imageFailed" />
+            <img v-if="source" :key="source" :src="source" :alt="$tp('摄像机标定画面')" draggable="false" @load="imageLoaded" @error="imageFailed" />
             <PassageOverlay v-if="dimensions || !source" :shapes="shapes" :selected="selected" :colors="colors" :aspect="aspect"
                             @select="select" @add="place" @move="movePoint" @checkpoint="checkpoint" @finish="finish" />
           </div>
@@ -135,7 +135,7 @@ import { ElMessage } from 'element-plus'
 import { cloudDevice } from '@/api/cloudDevice'
 import { cloudError } from '@/api/cloudAi'
 import { formatTime } from './presentation'
-import { currentLocale, translatePhrase as t } from '@/i18n'
+import { currentLocale, translatePhrase as t, translateUiMessage } from '@/i18n'
 import { detectionClassLabel } from '@/i18n/detectionClasses'
 
 import { Camera, Delete, EditPen, InfoFilled, Picture, Plus, RefreshLeft, Switch, VideoCamera } from '@element-plus/icons-vue'
@@ -189,7 +189,7 @@ const dimensions = ref(null)
 const aspect = computed(() => dimensions.value ? dimensions.value.w / dimensions.value.h : 16 / 9)
 const capturedAt = ref(null)
 const imageMessage = ref('')
-const fetching = ref(false)
+const fetching = ref(true)
 const saving = ref(false)
 const error = ref('')
 let active = true
@@ -302,7 +302,7 @@ const geometryError = computed(() => {
   return ''
 })
 const instruction = computed(() => {
-  if (capturing.value) return t('正在获取摄像机画面…')
+  if (capturing.value || (fetching.value && !source.value)) return t('正在获取摄像机画面…')
   if (!source.value && existing) return imageMessage.value || t('仅显示规则轮廓，请取帧或选择截图进行标定')
   if (!source.value) return t('本机截图仅用于本次标定')
   if (!selected.value) return t('点击画线或画区域添加规则')
@@ -320,17 +320,26 @@ const validation = computed(() => {
 })
 const canSave = computed(() => !capturing.value && (enabled.value ? !validation.value : !!existing))
 
+function tryAutoCapture() {
+  // A manual capture, file selection or cancellation takes precedence over late image responses.
+  if (active && visible.value && enabled.value && !saving.value && !source.value && !captureVersion && canCapture.value) {
+    startCapture()
+  }
+}
+
 onMounted(async () => {
-  fetching.value = true
   try {
     const frame = await cloudDevice.calibration(props.binding.id)
     if (!active || !visible.value) return
     remoteUrl.value = frame?.url || ''
     capturedAt.value = frame?.detectedAt
   } catch (cause) {
-    if (active) imageMessage.value = `${cloudError(cause)}。也可选择本机截图。`
+    if (active) imageMessage.value = t('{message}。也可选择本机截图。', { message: translateUiMessage(cloudError(cause)) })
   } finally {
-    if (active) fetching.value = false
+    if (active) {
+      fetching.value = false
+      tryAutoCapture()
+    }
   }
 })
 
@@ -398,15 +407,13 @@ function captureFrame(video) {
     frame.getContext('2d').drawImage(video, 0, 0)
     frame.toBlob(blob => {
       if (version !== captureVersion || !active) return
+      cancelCapture()
       if (blob) useImage(blob, '当前视频源实时取帧')
       else error.value = t('取帧失败，可选择本机截图')
     }, 'image/jpeg', 0.9)
   } catch {
+    cancelCapture()
     error.value = t('浏览器未能读取此视频帧，可选择本机截图')
-  } finally {
-    clearTimeout(captureTimer)
-    stopWaitingForFrame = () => {}
-    capturing.value = false
   }
 }
 
@@ -415,7 +422,8 @@ function imageLoaded(event) {
   dimensions.value = { w: event.target.naturalWidth, h: event.target.naturalHeight }
 }
 
-function imageFailed() {
+function imageFailed(event) {
+  if (event.target.getAttribute('src') !== source.value) return
   dimensions.value = null
   if (localUrl.value) {
     URL.revokeObjectURL(localUrl.value)
@@ -424,6 +432,7 @@ function imageFailed() {
   } else {
     remoteUrl.value = ''
     imageMessage.value = t('最近原图暂时无法读取，可选择本机截图')
+    tryAutoCapture()
   }
 }
 
