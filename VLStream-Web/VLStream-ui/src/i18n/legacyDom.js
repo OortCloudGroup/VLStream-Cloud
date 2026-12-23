@@ -9,15 +9,30 @@ let scheduled = false
 
 const translateTextNode = node => {
   if (node.parentElement?.closest('[data-i18n-ignore], script, style, textarea, pre, code')) return
-  if (!originalText.has(node) || (appliedText.has(node) && appliedText.get(node) !== node.nodeValue)) {
-    // Vue has already localized this node. Do not cache the translated output
-    // as source text, or a later locale change would restore stale English.
-    if (!/[\u3400-\u9fff]/.test(node.nodeValue)) {
-      originalText.delete(node)
-      appliedText.delete(node)
+  const ownsNode = originalText.has(node) && appliedText.has(node) && appliedText.get(node) === node.nodeValue
+  if (!ownsNode) {
+    // Vue has already localized this node (or it is the first visit). Do not
+    // cache untranslatable CJK output (e.g. ja-JP / zh-TW) as source text, or
+    // a later locale switch would overwrite Vue's update with stale text.
+    originalText.delete(node)
+    appliedText.delete(node)
+    if (!/[\u3400-\u9fff]/.test(node.nodeValue)) return
+    const trimmed = node.nodeValue.trim().replace(/\s+/g, ' ')
+    if (!trimmed) return
+    if (currentLocale.value === 'zh-CN') {
+      originalText.set(node, node.nodeValue)
+      appliedText.set(node, node.nodeValue)
       return
     }
+    const translated = translateUiMessage(trimmed)
+    if (translated === trimmed) return
     originalText.set(node, node.nodeValue)
+    const start = node.nodeValue.match(/^\s*/)?.[0] || ''
+    const end = node.nodeValue.match(/\s*$/)?.[0] || ''
+    const nextValue = `${start}${translated}${end}`
+    appliedText.set(node, nextValue)
+    if (node.nodeValue !== nextValue) node.nodeValue = nextValue
+    return
   }
   const source = originalText.get(node)
   const trimmed = source.trim().replace(/\s+/g, ' ')
@@ -42,12 +57,19 @@ const translateElement = element => {
   translatedAttributes.forEach(name => {
     if (!element.hasAttribute(name)) return
     const value = element.getAttribute(name)
-    if (!(name in attributes) || attributes[name].applied !== value) {
-      if (!/[\u3400-\u9fff]/.test(value)) {
-        delete attributes[name]
+    const ownsAttribute = name in attributes && attributes[name].applied === value
+    if (!ownsAttribute) {
+      delete attributes[name]
+      if (!/[\u3400-\u9fff]/.test(value)) return
+      if (currentLocale.value === 'zh-CN') {
+        attributes[name] = { source: value, applied: value }
         return
       }
-      attributes[name] = { source: value, applied: value }
+      const translated = translateUiMessage(value)
+      if (translated === value) return
+      attributes[name] = { source: value, applied: translated }
+      element.setAttribute(name, translated)
+      return
     }
     const translated = translateUiMessage(attributes[name].source)
     attributes[name].applied = translated
