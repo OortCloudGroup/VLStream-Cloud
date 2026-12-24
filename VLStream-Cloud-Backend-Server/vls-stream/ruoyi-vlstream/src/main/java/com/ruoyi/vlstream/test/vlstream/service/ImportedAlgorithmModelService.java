@@ -45,6 +45,7 @@ public class ImportedAlgorithmModelService {
     private final VlsAlgorithmMapper algorithms;
     private final IVlsAlgorithmModelService models;
     private final ModelArtifactObjectStore storage;
+    private final SharedAlgorithmCatalog shared;
 
     @Value("${vlstream.model-storage.temp-dir:${java.io.tmpdir}/vls-model-storage}")
     private String tempDir;
@@ -134,7 +135,8 @@ public class ImportedAlgorithmModelService {
         Algorithm algorithm = algorithms.selectOne(Wrappers.<Algorithm>lambdaQuery()
             .eq(Algorithm::getId, algorithmId).eq(Algorithm::getTenantId, tenant)
             .eq(Algorithm::getIsDeleted, 0));
-        if (algorithm == null) throw new ServiceException("算法不存在或不属于当前租户");
+        if (algorithm == null) algorithm = shared.campusSeed(algorithmId, tenant);
+        if (algorithm == null) throw new ServiceException("算法不存在或无权关联模型");
         if (!matchesCategory(task, algorithm.getCategory())) throw new ServiceException("模型类型与所属算法分类不一致");
         if (modelName == null || modelName.trim().isEmpty() || modelName.trim().length() > 100) {
             throw new ServiceException("模型名称不能为空且不能超过 100 字符");

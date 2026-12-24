@@ -41,7 +41,7 @@ class ModelHubDeploymentFlowTest {
     final RemoteModelArtifactService artifacts=mock(RemoteModelArtifactService.class);
     final ModelDispatchService dispatch=new ModelDispatchService();
     final Map<String,ModelDispatchTask> rows=new HashMap<>();
-    final ModelHubDeploymentService flow=new ModelHubDeploymentService(client,storage,access,algorithms,dispatch,tasks);
+    final ModelHubDeploymentService flow=new ModelHubDeploymentService(client,storage,access,algorithms,dispatch,tasks,mock(SharedAlgorithmCatalog.class));
     String modelHash,classesHash;
     @BeforeEach void setup() throws Exception {
         modelHash=ModelArtifactObjectStore.digest(new ByteArrayInputStream(model));

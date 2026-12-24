@@ -26,6 +26,7 @@ public class ModelHubDeploymentService {
     private final VlsAlgorithmMapper algorithms;
     private final ModelDispatchService dispatch;
     private final ModelDispatchTaskService tasks;
+    private final SharedAlgorithmCatalog shared;
 
     public List<Map<String,Object>> deploy(String uid,String commit,Long algorithmId,List<String> devices,String operation,String token,String tenant) throws IOException {
         if(uid==null || !uid.matches("[A-Za-z0-9_-]{1,128}") || commit==null || !commit.matches("[0-9a-f]{40}"))
@@ -36,6 +37,7 @@ public class ModelHubDeploymentService {
         String localTenant=access.tenant(),owner=access.owner();
         Algorithm algorithm=algorithms.selectOne(Wrappers.<Algorithm>lambdaQuery().eq(Algorithm::getId,algorithmId)
             .eq(Algorithm::getTenantId,localTenant).eq(Algorithm::getIsDeleted,0));
+        if (algorithm == null) algorithm = shared.campusSeed(algorithmId, localTenant);
         if (algorithm != null && "audio".equals(algorithm.getModality())) throw new ServiceException("音频算法暂不支持下发到视频摄像机");
         if(algorithm==null||(algorithm.getCategory()!=AlgorithmCategoryEnum.detect&&algorithm.getCategory()!=AlgorithmCategoryEnum.personDetect))
             throw new ServiceException("请选择当前租户的目标检测算法");

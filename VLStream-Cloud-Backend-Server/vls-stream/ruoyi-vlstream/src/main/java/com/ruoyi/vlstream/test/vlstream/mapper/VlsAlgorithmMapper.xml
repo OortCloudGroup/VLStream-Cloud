@@ -81,6 +81,31 @@
         AND a.id = #{id}
     </select>
 
+    <sql id="officialCampusSeed">
+        r.shared_catalog_id = r.id AND r.name = '智慧校园' AND r.status = 1 AND r.tenant_id = '000000'
+        AND r.repository_type = 'basic' AND a.tenant_id = r.tenant_id AND a.catalog_seed = 1 AND a.is_system = 1
+    </sql>
+
+    <select id="selectCampusSeed" resultMap="vlsAlgorithmResultMap">
+        SELECT a.id, a.name, a.category, a.repository_id, a.catalog_seed, r.name AS catalog_name
+        FROM vls_algorithm a JOIN vls_algorithm_repository r ON r.id = a.repository_id
+        WHERE a.id = #{id} AND a.is_deleted = 0 AND r.is_deleted = 0 AND <include refid="officialCampusSeed"/>
+    </select>
+
+    <!-- A model may reference its owner's entry or an official campus seed, never another tenant's upload. -->
+    <select id="selectModelTargets" resultMap="vlsAlgorithmResultMap">
+        SELECT a.id, a.name, a.category, a.repository_id, a.catalog_seed, r.name AS catalog_name
+        FROM vls_algorithm a JOIN vls_algorithm_repository r ON r.id = a.repository_id
+        WHERE a.is_deleted = 0 AND r.is_deleted = 0 AND (
+            (a.tenant_id = #{tenant} AND (a.catalog_seed = 0 OR r.shared_catalog_id IS NULL OR r.shared_catalog_id = r.id
+                OR r.name &lt;&gt; '智慧校园'))
+            OR (<include refid="officialCampusSeed"/>)
+        )
+        <if test="keyword != null and keyword != ''">AND a.name LIKE CONCAT('%', #{keyword}, '%')</if>
+        <if test="category != null and category != ''">AND a.category = #{category}</if>
+        ORDER BY a.create_time DESC, a.id DESC
+    </select>
+
     <select id="selectVlsAlgorithmPage" resultMap="vlsAlgorithmResultMap">
         select *
         from vls_algorithm

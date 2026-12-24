@@ -43,6 +43,13 @@ public interface VlsAlgorithmMapper extends BaseMapper<Algorithm> {
     @InterceptorIgnore(tenantLine = "true")
     Algorithm selectSharedCatalogAlgorithm(@Param("id") Long id, @Param("tenant") String tenant);
 
+    @InterceptorIgnore(tenantLine = "true")
+    Algorithm selectCampusSeed(@Param("id") Long id);
+
+    @InterceptorIgnore(tenantLine = "true")
+    IPage<Algorithm> selectModelTargets(Page<Algorithm> page, @Param("tenant") String tenant,
+        @Param("keyword") String keyword, @Param("category") String category);
+
 	/**
 	 * Custom
 	 *

@@ -29,12 +29,14 @@ class ImportedAlgorithmModelServiceTest {
     private IVlsAlgorithmModelService models;
     private ModelArtifactObjectStore storage;
     private ImportedAlgorithmModelService service;
+    private SharedAlgorithmCatalog shared;
 
     @BeforeEach void setup() {
         algorithms = mock(VlsAlgorithmMapper.class);
         models = mock(IVlsAlgorithmModelService.class);
         storage = mock(ModelArtifactObjectStore.class);
-        service = new ImportedAlgorithmModelService(algorithms, models, storage);
+        shared = mock(SharedAlgorithmCatalog.class);
+        service = new ImportedAlgorithmModelService(algorithms, models, storage, shared);
         TenantContextHolder.setTenantId("tenant-a");
     }
 
@@ -92,6 +94,19 @@ class ImportedAlgorithmModelServiceTest {
         algorithm.setCategory(AlgorithmCategoryEnum.detect);
         assertThrows(com.ruoyi.common.exception.ServiceException.class, () -> service.importModel(42L, task, "asr", 1, "", pt(), null));
         assertThrows(com.ruoyi.common.exception.ServiceException.class, () -> service.importModel(42L, "object_detection", "detect", 1, "", pt(), null));
+    }
+
+    @Test void campusImportsOnlyLinkSeedAndKeepPrivateOwnership() throws Exception {
+        Algorithm seed = new Algorithm();
+        seed.setCategory(AlgorithmCategoryEnum.detect);
+        when(shared.campusSeed(42L, "tenant-a")).thenReturn(seed);
+        when(storage.archive(anyString(), anyString(), any())).thenReturn(true);
+        when(models.save(any(AlgorithmModel.class))).thenReturn(true);
+        AlgorithmModel imported = service.importModel(42L, "object_detection", "fire", 1, "", pt(), yaml());
+        assertEquals("tenant-a", imported.getTenantId());
+        assertEquals(Long.valueOf(42), imported.getAlgorithmId());
+        assertThrows(com.ruoyi.common.exception.ServiceException.class,
+            () -> service.importModel(43L, "object_detection", "other", 1, "", pt(), yaml()));
     }
 
     @Test void importsPairedArtifactsWithoutInventingTrainingTask() throws Exception {

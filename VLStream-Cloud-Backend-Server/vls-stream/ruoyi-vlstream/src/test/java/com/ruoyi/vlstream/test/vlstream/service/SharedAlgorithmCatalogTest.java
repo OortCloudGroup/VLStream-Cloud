@@ -28,6 +28,20 @@ class SharedAlgorithmCatalogTest {
     }
 
     @Test
+    void onlyAllowsCanonicalCampusSeedsInCurrentContext() {
+        TenantContextHolder.setTenantId("tenant-a");
+        Algorithm seed = new Algorithm();
+        seed.setCatalogName("智慧校园");
+        assertNull(catalog.campusSeed(42L, "tenant-a"));
+        seed.setCatalogSeed(true);
+        when(algorithms.selectCampusSeed(42L)).thenReturn(seed);
+        assertNull(catalog.campusSeed(42L, "tenant-b"));
+        assertSame(seed, catalog.campusSeed(42L, "tenant-a"));
+        assertNull(new SharedAlgorithmCatalog(algorithms, repositories, "single").campusSeed(42L, "tenant-a"));
+        verify(algorithms, times(2)).selectCampusSeed(42L);
+    }
+
+    @Test
     void showsCanonicalPresetAndKeepsOwnedSubcategories() {
         TenantContextHolder.setTenantId("tenant-a");
         AlgorithmRepository canonical = repository(1L, 0L, 1L);

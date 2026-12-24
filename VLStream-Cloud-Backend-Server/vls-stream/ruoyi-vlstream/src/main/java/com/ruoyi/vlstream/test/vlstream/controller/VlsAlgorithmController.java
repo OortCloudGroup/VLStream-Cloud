@@ -105,7 +105,13 @@ public class VlsAlgorithmController extends BladeController {
 	@ApiOperationSupport(order = 3)
 	@Operation(summary = "分页", description = "传入vlsAlgorithm")
 	public R<?> page(AlgorithmVO vlsAlgorithm, Query query,
-	                 @RequestParam(defaultValue = "false") boolean forTraining) {
+	                 @RequestParam(defaultValue = "false") boolean forTraining,
+                     @RequestParam(defaultValue = "false") boolean forModelBinding) {
+        if (forModelBinding && !forTraining && shared != null && shared.available()) {
+            IPage<Algorithm> options = Condition.getPage(query);
+            return R.data(shared.modelTargets(new Page<>(options.getCurrent(), options.getSize()), vlsAlgorithm.getName(),
+                vlsAlgorithm.getCategory() == null ? null : vlsAlgorithm.getCategory().getCode()));
+        }
         vlsAlgorithm.setTrainingCategories(forTraining ? AlgorithmCategoryEnum.codesByModality("vision") : null);
         if (forTraining && shared != null && shared.available()) {
             cn.dev33.satoken.stp.StpUtil.checkPermission("vls:menu:algorithm-training");

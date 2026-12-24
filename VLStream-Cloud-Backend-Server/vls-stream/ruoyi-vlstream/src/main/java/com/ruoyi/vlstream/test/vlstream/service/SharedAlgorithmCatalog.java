@@ -79,6 +79,17 @@ public class SharedAlgorithmCatalog {
         return available() && id != null ? algorithms.selectSharedCatalogAlgorithm(id, TenantContextHolder.getTenantId()) : null;
     }
 
+    /** Only link the official seed ID. Artifacts and dispatch permissions stay with the current tenant. */
+    public Algorithm campusSeed(Long id, String tenant) {
+        if (!available() || id == null || !Objects.equals(tenant, TenantContextHolder.getTenantId())) return null;
+        return algorithms.selectCampusSeed(id);
+    }
+
+    public IPage<Algorithm> modelTargets(Page<Algorithm> page, String name, String category) {
+        if (!available()) throw new ServiceException("缺少可信算法库访问上下文");
+        return algorithms.selectModelTargets(page, TenantContextHolder.getTenantId(), name, category);
+    }
+
     public boolean assignable(Long id) {
         return available() && id != null && Objects.equals(id, repositories.selectAssignableSharedCatalog(id));
     }
