@@ -1,9 +1,8 @@
-export const modelImportTypes = [
-    { value: 'image_classification', label: '图像分类', categories: ['classify'] },
-    { value: 'object_detection', label: '物体检测', categories: ['detect', 'personDetect'] },
-    { value: 'instance_segmentation', label: '实例分割', categories: ['segment'] },
-    { value: 'semantic_segmentation', label: '语义分割', categories: ['semanticSeg'] }
-]
+import { VISION_TASK_TYPES, AUDIO_TASK_TYPES, isAudioAnnotationType } from './algorithmTaxonomy.mjs'
+export { TASK_GROUPS } from './algorithmTaxonomy.mjs'
+export const modelImportTypes = [...VISION_TASK_TYPES, ...AUDIO_TASK_TYPES]
+export const isAudioModelType = isAudioAnnotationType
+export const AUDIO_MODEL_EXTENSIONS = ['pt', 'pth', 'onnx', 'bin', 'safetensors', 'zip']
 
 export function modelImportId(value) {
     if (typeof value === 'number' && !Number.isSafeInteger(value)) return ''
@@ -30,16 +29,23 @@ export function buildModelImport(form) {
         throw new Error('请填写模型类型、所属算法、名称和正整数版本')
     }
     const zipMode = form.mode === 'zip'
-    if (zipMode && !form.archive?.name.toLowerCase().endsWith('.zip')) {
+    const audio = isAudioModelType(form.annotationType)
+    if (audio) {
+        const extension = /\.([^.]+)$/.exec(form.file?.name || '')?.[1].toLowerCase()
+        if (zipMode ? !/\.zip$/i.test(form.archive?.name || '') : form.mode !== 'files' || !AUDIO_MODEL_EXTENSIONS.includes(extension)) {
+            throw new Error('请选择有效的音频模型或 ZIP 文件')
+        }
+        if (!zipMode && form.dataYaml && !/\.(ya?ml|json)$/i.test(form.dataYaml.name)) throw new Error('配置文件须为 YAML 或 JSON')
+    } else if (zipMode && !form.archive?.name.toLowerCase().endsWith('.zip')) {
         throw new Error('请选择包含一份 PT 和一份类别 YAML 的 ZIP 压缩包')
     }
-    if (!zipMode && (form.mode !== 'files' || !form.file?.name.toLowerCase().endsWith('.pt')
+    if (!audio && !zipMode && (form.mode !== 'files' || !form.file?.name.toLowerCase().endsWith('.pt')
         || !/\.ya?ml$/i.test(form.dataYaml?.name || ''))) {
         throw new Error('请选择 .pt 模型和 .yaml/.yml 类别配置')
     }
     const modelFile = zipMode ? form.archive : form.file
-    if (modelFile.size > 500 * 1024 * 1024 || (!zipMode && form.dataYaml.size > 1024 * 1024)) {
-        throw new Error('模型或 ZIP 不能超过 500 MiB，类别 YAML 不能超过 1 MiB')
+    if (modelFile.size > 500 * 1024 * 1024 || (!zipMode && form.dataYaml?.size > 1024 * 1024)) {
+        throw new Error(audio ? '音频模型不能超过 500 MiB，配置不能超过 1 MiB' : '模型或 ZIP 不能超过 500 MiB，类别 YAML 不能超过 1 MiB')
     }
     const expected = { algorithmId, modelName, version, annotationType: form.annotationType }
     const payload = new FormData()
@@ -48,7 +54,7 @@ export function buildModelImport(form) {
     if (zipMode) payload.append('archive', modelFile)
     else {
         payload.append('file', modelFile)
-        payload.append('dataYaml', form.dataYaml)
+        if (form.dataYaml) payload.append('dataYaml', form.dataYaml)
     }
     return { payload, expected }
 }

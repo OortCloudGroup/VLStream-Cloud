@@ -10,8 +10,21 @@
       </a>
     </header>
 
-    <div class="catalog-body" :class="{ 'flat-layout': section === 'library' && viewMode === 'flat' }">
-      <aside v-if="section !== 'library' || viewMode !== 'flat'" class="category-aside">
+    <div class="catalog-body" :class="{ 'flat-layout': collapsed && section === 'library' && viewMode === 'flat' }">
+      <div v-if="section !== 'library' || !collapsed || viewMode === 'tree'" class="catalog-rail">
+        <section v-if="section === 'library' && !collapsed" class="resource-panel">
+          <header><strong>{{ $tp('筛选资源') }}</strong>
+            <button v-if="algorithmModality || algorithmType" class="reset-filter" @click="filterBy()">{{ $tp('重置') }}</button>
+            <el-button link :icon="Fold" :title="$tp('收起筛选')" :aria-label="$tp('收起筛选')" @click="collapsed = true" />
+          </header>
+          <div v-for="group in MODALITY_GROUPS" :key="group.key" class="resource-group">
+            <button class="resource-heading" :aria-pressed="algorithmModality === group.key && !algorithmType" @click="filterBy(group.key)">
+              {{ $tp(group.label) }}<small>{{ $tp('全部') }}</small>
+            </button>
+            <button v-for="item in group.items" :key="item.value" :aria-pressed="algorithmType === item.value" @click="filterBy(group.key, item.value)">{{ $tp(item.shortLabel) }}</button>
+          </div>
+        </section>
+        <aside v-if="section !== 'library' || viewMode !== 'flat'" class="category-aside">
         <h3>{{ $tp('所有分类') }}</h3>
         <el-input v-model="treeKeyword" clearable :placeholder="$tp('搜索分类')" :prefix-icon="Search" />
         <el-tree ref="treeRef" :data="treeData" node-key="id" default-expand-all highlight-current
@@ -34,6 +47,7 @@
           </template>
         </el-tree>
       </aside>
+      </div>
 
       <main class="category-main">
         <el-alert v-if="catalogLoadFailed" :title="$tp('加载分类列表失败')" type="warning" :closable="false" show-icon>
@@ -111,12 +125,14 @@
 
         <div class="toolbar">
           <div class="toolbar-primary">
-            <el-button v-if="section === 'library'" type="primary" round :icon="Plus" @click="emit('add', activeCategoryId)">{{ $tp('新增算法') }}</el-button>
+            <el-button v-if="section === 'library' && collapsed" round :icon="Filter" @click="collapsed = false">{{ $tp('筛选资源') }} · {{ algorithmType || algorithmModality ? 1 : 0 }}</el-button>
+            <el-button v-if="section === 'library'" type="primary" round :icon="Plus" @click="emit('add', { categoryId: activeCategoryId, modality: algorithmModality, type: algorithmType })">{{ $tp('新增算法') }}</el-button>
             <template v-else>
               <el-button type="primary" round :icon="Plus" :disabled="selectedCatalogReadOnly" @click="openCreate(activeCategoryId)">{{ $tp('添加分类') }}</el-button>
               <el-button round :icon="Delete" :disabled="!selectedRows.length" @click="removeCategories(selectedRows.map(row => row.id))">{{ $tp('删除') }}</el-button>
             </template>
           </div>
+          <el-tag v-if="section === 'library' && activeGroup" closable @close="filterBy()">{{ $tp(activeGroup.shortLabel) }} · {{ $tp(algorithmType ? getCategoryShortLabel(algorithmType) : '全部') }}</el-tag>
           <div class="toolbar-search">
             <el-input v-model="keyword" clearable :placeholder="$tp('搜索')" :prefix-icon="Search"
                       @input="scheduleAlgorithmSearch" @keyup.enter="submitAlgorithmSearch" />
@@ -128,30 +144,33 @@
         </div>
 
         <template v-if="section === 'library'">
-          <el-alert v-if="algorithmLoadFailed" :title="$tp('加载算法列表失败')" type="error" :closable="false" show-icon>
+          <el-alert v-if="algorithmLoadFailed" :title="$tp(algorithmLoadFailed === 'modality' ? '服务返回的算法模态与筛选不符，请检查服务版本。' : '加载算法列表失败')" type="error" :closable="false" show-icon>
             <el-button link type="primary" @click="loadAlgorithms">{{ $tp('重试') }}</el-button>
           </el-alert>
           <div v-loading="algorithmsLoading" class="algorithm-grid">
-            <article v-for="algorithm in algorithms" :key="algorithm.id" class="algorithm-card">
+            <article v-for="algorithm in algorithms" :key="algorithm.id" class="algorithm-card" @click="handleAlgorithmCommand(algorithm.catalogReadOnly && isAudioAlgorithm(algorithm) ? 'test' : 'edit', algorithm)">
               <div class="algorithm-image">
                 <img :src="algorithmCoverUrl(algorithm)" :alt="algorithm.name" loading="lazy" decoding="async" />
-                <el-dropdown v-if="algorithm.catalogSeed || !algorithm.catalogReadOnly" class="card-actions" trigger="click" @command="command => handleAlgorithmCommand(command, algorithm)">
-                  <button type="button"><el-icon><MoreFilled /></el-icon></button>
+                <el-dropdown v-if="isAudioAlgorithm(algorithm) || algorithm.catalogSeed || !algorithm.catalogReadOnly" class="card-actions" trigger="click" @command="command => handleAlgorithmCommand(command, algorithm)">
+                  <button type="button" @click.stop><el-icon><MoreFilled /></el-icon></button>
                   <template #dropdown><el-dropdown-menu>
                     <el-dropdown-item v-if="!algorithm.catalogReadOnly" command="edit">{{ $tp('编辑') }}</el-dropdown-item>
-                    <el-dropdown-item command="deploy">{{ $tp('下发到摄像机') }}</el-dropdown-item>
-                    <el-dropdown-item command="publish">{{ $tp('发布到 Model Hub') }}</el-dropdown-item>
+                    <el-dropdown-item v-if="isAudioAlgorithm(algorithm)" command="test">{{ $tp('在线试跑') }}</el-dropdown-item>
+                    <el-dropdown-item v-else command="deploy">{{ $tp('下发到摄像机') }}</el-dropdown-item>
+                    <el-dropdown-item v-if="!isAudioAlgorithm(algorithm)" command="publish">{{ $tp('发布到 Model Hub') }}</el-dropdown-item>
                     <el-dropdown-item v-if="!algorithm.catalogReadOnly" command="delete" divided>{{ $tp('删除') }}</el-dropdown-item>
                   </el-dropdown-menu></template>
                 </el-dropdown>
               </div>
-              <div class="algorithm-copy" @click="handleAlgorithmCommand('edit', algorithm)">
+              <div class="algorithm-copy">
                 <h4 :title="algorithm.name">{{ algorithm.name }}</h4>
                 <div class="algorithm-meta">
-                  <small>{{ typeName(algorithm.category) }}</small>
+                  <small :class="isAudioAlgorithm(algorithm) ? 'audio-tag' : 'video-tag'">{{ $tp(isAudioAlgorithm(algorithm) ? '音频' : '视频') }}</small>
+                  <small>{{ $tp(getCategoryLabel(algorithm.category)) }}</small>
                   <small v-if="algorithm.catalogReadOnly" class="readonly">{{ $tp('只读') }}</small>
                 </div>
                 <p>{{ algorithm.description || $tp('暂无算法描述') }}</p>
+                <el-button v-if="isAudioAlgorithm(algorithm)" class="quick-test" type="primary" plain round size="small" @click.stop="emit('test', algorithm)">{{ $tp('在线试跑') }}</el-button>
               </div>
             </article>
             <el-empty v-if="!algorithmsLoading && !algorithmLoadFailed && !algorithms.length" :description="$tp('暂无算法')" />
@@ -216,7 +235,8 @@
 import { translatePhrase as uiText } from '@/i18n'
 
 import { computed, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { ArrowDown, Delete, Edit, Folder, MoreFilled, Plus, Search, Setting, TopRight, Upload } from '@element-plus/icons-vue'
+import { MODALITY_GROUPS, getCategoryLabel, getCategoryShortLabel, isAudioAlgorithm } from '@/utils/algorithmTaxonomy.mjs'
+import { Fold, Filter, ArrowDown, Delete, Edit, Folder, MoreFilled, Plus, Search, Setting, TopRight, Upload } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getPlatformAccessToken } from '@/utils/request'
 import { openOortCloudModelHub } from '@/utils/modelHubAuth'
@@ -226,7 +246,7 @@ import {
   getAlgorithmCatalogSettings, saveAlgorithmCatalogCategory, saveAlgorithmCatalogSettings
 } from '@/api/algorithmManagement'
 
-const emit = defineEmits(['add', 'edit', 'deploy', 'publish'])
+const emit = defineEmits(['test', 'add', 'edit', 'deploy', 'publish'])
 const ROOT_ID = 'root'
 const visitModelHub = () => openOortCloudModelHub(
   getPlatformAccessToken(),
@@ -259,10 +279,9 @@ const peerDraft = ref([])
 const formRef = ref()
 const editor = reactive({ id: null, name: '', parentId: '0', sortOrder: 0, remark: '' })
 const rules = { name: [{ required: true, message: '请输入分类名称', trigger: 'blur' }] }
-const algorithmTypes = [
-  { label: '全部', value: '' }, { label: '目标检测算法', value: 'detect' }, { label: '实例分割算法', value: 'segment' },
-  { label: '图像分类算法', value: 'classify' }, { label: '关键点检测算法', value: 'pose' }, { label: '旋转目标检测算法', value: 'obb' }
-]
+const algorithmModality = ref('')
+const collapsed = ref(window.innerWidth < 1200)
+const activeGroup = computed(() => MODALITY_GROUPS.find(group => group.key === algorithmModality.value))
 const normalizedRows = computed(() => rows.value.map(row => ({ ...row, id: String(row.id), parentId: String(row.parentId || '0') })))
 const selectedCatalogReadOnly = computed(() => normalizedRows.value.some(row => row.id === activeCategoryId.value && row.catalogReadOnly))
 const directChildren = id => normalizedRows.value.filter(row => row.parentId === String(id))
@@ -299,7 +318,6 @@ const flatChildren = group => {
   return selected.length ? children.filter(child => selected.includes(String(child.id))) : children
 }
 const parseIds = value => { try { return Array.isArray(value) ? value.map(String) : JSON.parse(value || '[]').map(String) } catch { return [] } }
-const typeName = value => algorithmTypes.find(item => item.value === value)?.label || uiText('算法')
 const FLAT_ROW_THRESHOLD = 3
 const compactFlatGroups = computed(() => flatGroups.value.filter(group => flatChildren(group).length < FLAT_ROW_THRESHOLD))
 const expandedFlatGroups = computed(() => flatGroups.value.filter(group => flatChildren(group).length >= FLAT_ROW_THRESHOLD))
@@ -363,6 +381,7 @@ async function loadAlgorithms() {
     const response = await getAlgorithmCatalogPage({
       categoryId: activeCategoryId.value === '0' ? undefined : activeCategoryId.value,
       keyword: keyword.value.trim() || undefined,
+      modality: algorithmModality.value || undefined,
       type: algorithmType.value || undefined,
       current: algorithmCurrent.value,
       size: algorithmPageSize
@@ -371,6 +390,13 @@ async function loadAlgorithms() {
     const total = Number(response?.data?.total)
     const records = response?.data?.records
     if (!Array.isArray(records) || !Number.isSafeInteger(total) || total < 0) throw new Error('Invalid algorithm page')
+    if (algorithmModality.value && records.some(row => row?.category &&
+      (isAudioAlgorithm(row) ? 'audio' : 'vision') !== algorithmModality.value)) {
+      algorithms.value = []
+      algorithmTotal.value = 0
+      algorithmLoadFailed.value = 'modality'
+      return
+    }
     const lastPage = Math.max(1, Math.ceil(total / algorithmPageSize))
     if (algorithmCurrent.value > lastPage) {
       algorithmCurrent.value = lastPage
@@ -383,6 +409,13 @@ async function loadAlgorithms() {
   } finally {
     if (!request.signal.aborted) algorithmsLoading.value = false
   }
+}
+
+function filterBy(modality = '', type = '') {
+  const reset = algorithmModality.value === modality && algorithmType.value === type
+  algorithmModality.value = reset ? '' : modality
+  algorithmType.value = reset ? '' : type
+  return submitAlgorithmSearch()
 }
 
 function resetAlgorithmSearch() {
@@ -475,8 +508,9 @@ async function saveSettings() {
 }
 function handleNodeCommand(command, row) { if (command === 'edit') openEdit(row); if (command === 'settings') openSettings(row); if (command === 'delete') removeCategories([row.id]) }
 async function handleAlgorithmCommand(command, algorithm) {
+  if (isAudioAlgorithm(algorithm) && command === 'test') return emit('test', algorithm)
   if (command === 'deploy' || command === 'publish') {
-    if (algorithm.catalogSeed || !algorithm.catalogReadOnly) emit(command, algorithm)
+    if (!isAudioAlgorithm(algorithm) && (algorithm.catalogSeed || !algorithm.catalogReadOnly)) emit(command, algorithm)
     return
   }
   if (algorithm.catalogReadOnly) return
@@ -539,4 +573,26 @@ defineExpose({ refreshAll })
 .algorithm-copy p{height:auto;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden}
 .algorithm-grid :deep(.el-empty){grid-column:1 / -1}
 .algorithm-pagination{display:flex;justify-content:flex-end;margin-top:20px}
+.catalog-body { grid-template-columns: clamp(232px, 16.75vw, 268px) minmax(0, 1fr); transition:grid-template-columns .2s }
+.catalog-rail { overflow:auto; min-height:0; padding:16px 0 16px 12px }
+.resource-panel, .catalog-rail .category-aside { background:#fff; border:1px solid #e6ebf5; border-radius:16px; padding:20px 16px }
+.resource-panel + .category-aside { margin-top:14px }
+.resource-panel header, .resource-heading { display:flex; align-items:center; justify-content:space-between }
+.reset-filter { color:var(--el-color-primary); border:0; background:none; cursor:pointer; margin-right:8px }
+.resource-panel strong { margin-right:auto; color:#1f2533; font-size:17px }
+.resource-group { margin-top:22px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+.resource-group button { cursor:pointer; font:inherit; font-size:13px; min-height:39px; color:#475875; border-radius:10px; border:1px solid #e5eaf3; background:#f7f9fc; padding:5px 2px; overflow-wrap:anywhere }
+.resource-group .resource-heading { grid-column:1/-1; font-size:14px; font-weight:600; color:#354362; background:white; border-color:transparent; min-height:30px }
+.resource-heading small { font-size:12px; color:#73819a; font-weight:400 }
+.resource-group button:hover, .resource-group button[aria-pressed=true] { color:var(--el-color-primary); background:#eef3ff; border-color:#acc5ff }
+.resource-heading[aria-pressed=true] small { background:var(--el-color-primary); color:white; border-radius:10px; padding:2px 4px }
+.toolbar, .toolbar-primary { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.toolbar-primary .el-button { margin:0 }
+.toolbar-search { margin-left:auto; max-width:100% }
+.algorithm-card { min-width:0; cursor:pointer }
+.algorithm-meta small.audio-tag { color:#00786c; background:#dbf7f1 }
+.algorithm-meta small.video-tag { color:#466293; background:#edf3fc }
+.quick-test { align-self:flex-start; margin-top:10px }
+@media(max-width:1400px){ .resource-panel{padding:16px 11px} .catalog-rail{padding-left:8px} .resource-group{margin-top:16px} }
+@media(max-width:760px){ .catalog-body:not(.flat-layout){grid-template-columns:minmax(0,1fr);overflow:auto;display:block} .catalog-rail{padding:8px} }
 </style>

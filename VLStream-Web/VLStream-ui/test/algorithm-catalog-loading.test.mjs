@@ -1,3 +1,4 @@
+import { isAudioAlgorithm } from '../src/utils/algorithmTaxonomy.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -11,17 +12,17 @@ function harness(readPage, getSettings = async () => ({ data: 'flat' }), getCate
   const timers = new Map()
   let timerId = 0
   const state = {
-    getAlgorithmCatalogPage: readPage,
+    isAudioAlgorithm, getAlgorithmCatalogPage: readPage,
     getAlgorithmCatalogCategories: getCategories,
     getAlgorithmCatalogSettings: getSettings,
     setTimeout: action => { timers.set(++timerId, action); return timerId },
     clearTimeout: id => timers.delete(id),
     rows: ref([]), viewMode: ref('flat'), catalogLoading: ref(false), catalogLoadFailed: ref(false),
     algorithmsLoading: ref(false), algorithmLoadFailed: ref(false), algorithms: ref([]),
-    section: ref('library'), activeCategoryId: ref('0'), keyword: ref(''), algorithmType: ref(''),
+    section: ref('library'), activeCategoryId: ref('0'), keyword: ref(''), algorithmType: ref(''), algorithmModality: ref(''),
     algorithmCurrent: ref(1), algorithmTotal: ref(0), algorithmPageSize: 24
   }
-  const compile = new Function(...Object.keys(state), `${loader}\nreturn { refreshAll, loadAlgorithms, scheduleAlgorithmSearch }`)
+  const compile = new Function(...Object.keys(state), `${loader}\nreturn { filterBy, refreshAll, loadAlgorithms, scheduleAlgorithmSearch }`)
   const actions = compile(...Object.values(state))
   return { ...actions, state, timers }
 }
@@ -78,4 +79,28 @@ test('an unavailable algorithm page exposes a retry and recovers without refresh
   await h.loadAlgorithms()
   assert.equal(h.state.algorithmLoadFailed.value, false)
   assert.deepEqual(h.state.algorithms.value, ['recovered'])
+})
+
+test('filters reset pagination, cancel pending searches and forward modality and type', async () => {
+  const calls = []
+  const h = harness(async params => { calls.push(params); return page() })
+  h.scheduleAlgorithmSearch()
+  h.state.algorithmCurrent.value = 3
+  await h.filterBy('audio', 'speechWakeup')
+  assert.equal(h.timers.size, 0)
+  await h.filterBy('audio')
+  await h.filterBy('audio')
+  await h.filterBy('vision', 'semanticSeg')
+  await h.filterBy('vision', 'semanticSeg')
+  assert.deepEqual(calls.map(({current, modality, type}) => [current, modality, type]), [
+    [1,'audio','speechWakeup'], [1,'audio',undefined], [1,undefined,undefined],
+    [1,'vision','semanticSeg'], [1,undefined,undefined]
+  ])
+})
+
+test('a service ignoring modality cannot show vision results under audio', async () => {
+  const h = harness(async () => page({ category: 'detect' }))
+  await h.filterBy('audio')
+  assert.equal(h.state.algorithmLoadFailed.value, 'modality')
+  assert.deepEqual(h.state.algorithms.value, [])
 })

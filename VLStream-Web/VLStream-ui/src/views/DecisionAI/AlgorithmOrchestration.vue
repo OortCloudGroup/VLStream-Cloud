@@ -236,6 +236,7 @@
 </template>
 
 <script setup>
+import { isAudioAlgorithm } from '@/utils/algorithmTaxonomy.mjs'
 import { translatePhrase as uiText } from '@/i18n'
 
 import { ref, computed, onMounted } from 'vue'
@@ -473,7 +474,7 @@ const loadOrchestrations = async () => {
 const loadAlgorithms = async () => {
   try {
     const response = await getAlgorithmPage({ current: 1, size: 500 })
-    algorithms.value = (response?.data?.records || []).map(item => ({ id: item.id, name: item.name, type: item.categoryName || item.category }))
+    algorithms.value = (response?.data?.records || []).filter(item => !isAudioAlgorithm(item)).map(item => ({ id: item.id, name: item.name, type: item.categoryName || item.category }))
   } catch (error) {
     algorithms.value = []
     ElMessage.error(uiText('加载算法列表失败：{value0}', { value0: error.message || error }))

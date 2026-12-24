@@ -10,10 +10,12 @@
     <AlgorithmCatalogView
       ref="catalogRef"
       @add="openCatalogAlgorithmAdd"
+      @test="openAudioAlgorithmTest"
       @edit="editAlgorithm"
       @deploy="deployAlgorithm"
       @publish="publishToModelHub"
     />
+    <AudioAlgorithmTestDialog v-if="audioTest" :algorithm="audioTest" @close="audioTest = null" />
     <!-- Tab + ModelHub -->
     <div v-if="false" class="top-tabs-header" v-loading="repositoriesLoading">
       <el-tabs
@@ -274,7 +276,7 @@
         @close="handleAlgorithmImageClose" destroy-on-close
     >
       <el-form :model="algorithmEditForm" :rules="algorithmEditFormRules" ref="algorithmEditFormRef" label-width="auto" class="add-form algorithm-form" :disabled="submitting || !!draftGeneration">
-        <el-form-item v-if="editingAlgorithm" :label="$tp('所属算法库')" prop="repositoryId" label-width="100px" required>
+        <el-form-item :label="$tp('所属算法库')" prop="repositoryId" label-width="100px" required>
           <el-tree-select v-model="algorithmEditForm.repositoryId" :data="repositoryChoices"
             node-key="id" :props="{ label: 'name', children: 'children', disabled: 'disabled' }"
             check-strictly filterable default-expand-all :loading="repositoryChoicesLoading"
@@ -292,12 +294,9 @@
               v-model="algorithmEditForm.category"
               :placeholder="$tp('请选择算法类型')"
               style="width: 100%">
-            <el-option :label="$tp('目标检测算法')" value="detect" />
-            <el-option :label="$tp('实例分割算法')" value="segment" />
-            <el-option :label="$tp('语义分割算法')" value="semanticSeg" />
-            <el-option :label="$tp('图像分类算法')" value="classify" />
-            <el-option :label="$tp('关键点检测算法')" value="pose" />
-            <el-option :label="$tp('旋转目标检测算法')" value="obb" />
+            <el-option-group v-for="group in editGroups" :key="group.key" :label="$tp(group.label)">
+              <el-option v-for="item in group.items" :key="item.value" :label="$tp(item.label)" :value="item.value" />
+            </el-option-group>
           </el-select>
         </el-form-item>
         <el-form-item :label="$tp('是否为系统预置算法')" label-width="140px">
@@ -366,6 +365,8 @@
               resize="none"
           />
         </el-form-item>
+        <el-alert v-if="audioForm" type="info" :closable="false" :title="$tp('音频算法支持在线试跑与音频模型导入，暂不支持视觉事件复核与摄像机下发。')" />
+        <template v-else>
         <el-divider content-position="left">{{ $tp('大模型复核（可选）') }}</el-divider>
         <el-alert v-if="!llmReviewConfigLoaded && !reviewLoading" :title="editingAlgorithm ? $tp('复核配置未加载，保存仅更新算法信息，原复核设置保持不变；重新打开编辑可重试。') : $tp('大模型复核配置加载失败，可稍后重试')" type="warning" :closable="false" show-icon />
         <el-form-item :label="$tp('开启复核')" label-width="100px">
@@ -399,6 +400,7 @@
             </el-radio-group>
           </el-form-item>
           <el-alert :title="$tp('调用超时或重试耗尽后进入人工复核，不会直接生成主动安全事件。')" type="info" :closable="false" />
+        </template>
         </template>
       </el-form>
 
@@ -500,7 +502,9 @@
 <script setup>
 import { currentLocale, translatePhrase as uiText } from '@/i18n'
 
-import {computed, onBeforeUnmount, ref, shallowRef} from 'vue'
+import AudioAlgorithmTestDialog from './components/AudioAlgorithmTestDialog.vue'
+import { MODALITY_GROUPS, VISION_CATEGORIES, getDefaultFormats, isAudioCategory } from '@/utils/algorithmTaxonomy.mjs'
+import {watch, computed, onBeforeUnmount, ref, shallowRef} from 'vue'
 import { useRouter } from 'vue-router'
 import {ElMessage, ElMessageBox} from 'element-plus'
 import {Delete, Download, Edit, MagicStick, MoreFilled, Plus, Upload} from '@element-plus/icons-vue'
@@ -989,7 +993,7 @@ const openAlgorithmForm = async () => {
     if (version !== imageUploadVersion) return
     if (providers.code !== 200 || (algorithmId && (config?.code !== 200 || !config.data))) throw new Error()
     llmProviders.value = providers.data || []
-    if (config) llmReviewForm.value = { ...defaultLlmReviewForm(), ...config.data }
+    if (config && !audioForm.value) llmReviewForm.value = { ...defaultLlmReviewForm(), ...config.data }
     llmReviewConfigLoaded.value = true
   } catch {
     if (version === imageUploadVersion) ElMessage.warning(uiText('大模型复核配置加载失败，可稍后重试'))
@@ -998,18 +1002,29 @@ const openAlgorithmForm = async () => {
   }
 }
 
-const editAlgorithm = async (algorithm) => {
+const audioTest = ref(null)
+const openAudioAlgorithmTest = algorithm => { audioTest.value = algorithm }
+const audioForm = computed(() => isAudioCategory(algorithmEditForm.value.category))
+const editGroups = computed(() => MODALITY_GROUPS.map(group => group.key === 'vision' &&
+  ['personDetect', 'faceDetect'].includes(editingAlgorithm.value?.category) ? { ...group, items: VISION_CATEGORIES } : group))
+watch(audioForm, audio => { if (audio) llmReviewForm.value.enabled = false })
+
+async function loadChoices() {
   repositoryChoicesLoading.value = true
   repositoryChoices.value = []
   try {
     const response = await getAlgorithmCatalogCategories()
     repositoryChoices.value = algorithmRepositoryOptions(response.data || [])
+    return true
   } catch {
     ElMessage.error(uiText('算法库加载失败，请稍后重试'))
-    return
+    return false
   } finally {
     repositoryChoicesLoading.value = false
   }
+}
+const editAlgorithm = async (algorithm) => {
+  if (!await loadChoices()) return
   imageUploadVersion++
   imageUploading.value = false
   algorithmImagePreview.value = algorithmImageUrl(algorithm)
@@ -1032,14 +1047,16 @@ const editAlgorithm = async (algorithm) => {
   openAlgorithmForm()
 }
 
-const openCatalogAlgorithmAdd = (repositoryId) => {
-  const normalizedRepositoryId = normalizeRepositoryId(repositoryId)
-  if (!normalizedRepositoryId) {
-    ElMessage.warning(uiText('请先选择具体分类'))
-    return
-  }
-  activeTopMenu.value = normalizedRepositoryId
-  addAlgorithm()
+const openCatalogAlgorithmAdd = async payload => {
+  if (!await loadChoices()) return
+  const { categoryId, modality, type } = typeof payload === 'object' ? payload : { categoryId: payload }
+  const flatten = nodes => nodes.flatMap(node => [node, ...flatten(node.children)])
+  const available = flatten(repositoryChoices.value).filter(node => !node.disabled)
+  const selected = available.find(node => node.id === normalizeRepositoryId(categoryId)) ||
+    (modality === 'audio' && available.find(node => node.name === '智能语音'))
+  editingAlgorithm.value = null
+  algorithmEditForm.value = { ...newAlgorithmForm(selected?.id), category: type || '' }
+  openAlgorithmForm()
 }
 
 const coverMimeTypes = ['image/jpeg', 'image/png', 'image/webp']
@@ -1497,10 +1514,10 @@ const handleAlgorithmAddConfirm = async () => {
       ...form,
       ptModelFilePath: form.isSystem === 'NO' ? form.ptModelFilePath : '',
       onnxModelFilePath: form.isSystem === 'NO' ? form.onnxModelFilePath : '',
-      imageUrl: pendingCover.value ? '' : cardBackgrounds[Math.floor(Math.random() * cardBackgrounds.length)],
-      inputFormat: 'image', outputFormat: 'json', gpuRequired: 0
+      imageUrl: audioForm.value || pendingCover.value ? '' : cardBackgrounds[Math.floor(Math.random() * cardBackgrounds.length)],
+      ...getDefaultFormats(form.category), gpuRequired: 0
     }
-    const review = llmReviewForm.value.enabled ? llmReviewForm.value : null
+    const review = !audioForm.value && llmReviewForm.value.enabled ? llmReviewForm.value : null
     const response = await createAlgorithm(data, pendingCover.value, review)
     if (response.code !== 200) throw new Error(response.msg || response.message || uiText('算法添加失败'))
     showAlgorithmEditDialog.value = false
@@ -1533,8 +1550,7 @@ const handleAlgorithmEditConfirm = async () => {
         ? (editingAlgorithm.value.isSystem === 'YES' ? editingAlgorithm.value.onnxModelFilePath : '') : algorithmEditForm.value.onnxModelFilePath,
       isSystem: algorithmEditForm.value.isSystem,
       description: algorithmEditForm.value.description,
-      inputFormat: 'image',
-      outputFormat: 'json',
+      ...getDefaultFormats(algorithmEditForm.value.category),
       gpuRequired: 0,
       imageUrl: algorithmEditForm.value.imageUrl.trim()
     }
@@ -1546,7 +1562,7 @@ const handleAlgorithmEditConfirm = async () => {
       algorithmSaved = true
       // Refresh immediately: moving the algorithm has succeeded even if optional review saving fails.
       await catalogRef.value?.refreshAll()
-      if (llmReviewConfigLoaded.value) {
+      if (!audioForm.value && llmReviewConfigLoaded.value) {
         const reviewResponse = await saveAlgorithmLlmReviewConfig(
           editingAlgorithm.value.id,
           llmReviewForm.value
@@ -1555,7 +1571,7 @@ const handleAlgorithmEditConfirm = async () => {
           throw new Error(reviewResponse.message || '大模型复核配置保存失败')
         }
       }
-      ElMessage.success(uiText(llmReviewConfigLoaded.value ? '算法及大模型复核配置更新成功' : '算法更新成功，原复核配置保持不变'))
+      ElMessage.success(uiText(audioForm.value ? '算法更新成功' : llmReviewConfigLoaded.value ? '算法及大模型复核配置更新成功' : '算法更新成功，原复核配置保持不变'))
       showAlgorithmEditDialog.value = false
 
       // new Load current algorithm algorithm
@@ -2217,4 +2233,3 @@ const handleAlgorithmEditCancel = () => {
 }
 
 </style>
-

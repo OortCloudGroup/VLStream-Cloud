@@ -1,3 +1,4 @@
+import { isAudioAlgorithm, isAudioAnnotationType } from './algorithmTaxonomy.mjs'
 import { buildTrainingOptions } from './trainingOptions.js'
 import { deploymentStatus } from './modelDispatchBatch.mjs'
 import { startsAnnotationFlow } from './assistantAnnotationFlow.mjs'
@@ -11,7 +12,7 @@ const clean = value => String(value ?? '').trim().replace(/[。！!?？]+$/, '')
 const id = raw => typeof raw === 'string' ? raw.trim() : Number.isSafeInteger(raw) ? String(raw) : ''
 const code = value => String(value?.code ?? value ?? '').toLowerCase()
 const unquoted = text => text.replace(/[「“"][^」”"]+[」”"]/g, '')
-const readyData = row => Number(row.annotatedCount) > 0 && Object.hasOwn(taskTypes, row.annotationType)
+const readyData = row => !isAudioAnnotationType(row.annotationType) && Number(row.annotatedCount) > 0 && Object.hasOwn(taskTypes, row.annotationType)
 const readyNode = row => row.schedulable === true && (row.billingType !== 'POINTS' || row.paidAdmissionEnabled === true)
 const actions = [
     ['deploymentStatus', /(?:查询|查看|跟踪|核对|等待).*(?:下发|部署)(?:状态|结果|回执|完成)/],
@@ -274,7 +275,7 @@ async function handleDeployment({ api, flow, owner, text, signal, guard, done, s
             guard()
         }
     }
-    const models = (await pages(params => api.getDeviceModelCandidates(params), guard)).filter(row => row.deployable === true)
+    const models = (await pages(params => api.getDeviceModelCandidates(params), guard)).filter(row => !isAudioAlgorithm(row) && !isAudioAnnotationType(row.annotationType) && row.deployable === true)
     const modelPrompt = !flow.model && select('model', models)
     if (modelPrompt) return modelPrompt
     const catalog = await api.getVideoDeviceCatalog({ signal: signal })
@@ -458,7 +459,7 @@ export function createAssistantTrainingFlow(loadApi, wait = ms => new Promise(re
             const dataset = (await api.getAlgorithmAnnotationById(flow.data.value)).data
             guard()
             if (!dataset || id(dataset.id) !== flow.data.value || !readyData(dataset)) return done('原数据集已失效或缺少标注，请核对数据集。')
-            const compatible = (await algorithms()).filter(a => (a.category?.code ?? a.category ?? a.type) === taskTypes[dataset.annotationType])
+            const compatible = (await algorithms()).filter(a => !isAudioAlgorithm(a) && (a.category?.code ?? a.category ?? a.type) === taskTypes[dataset.annotationType])
             if (!flow.algorithm) {
                 if (task && !compatible.some(a => id(a.id) === id(task.algorithmId))) return done('原任务算法与该数据集不匹配，请重新选择数据集。')
                 const prompt = select('algorithm', compatible, task && id(task.algorithmId))

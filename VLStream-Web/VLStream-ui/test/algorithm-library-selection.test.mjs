@@ -1,3 +1,4 @@
+import { getDefaultFormats, isAudioAlgorithm } from '../src/utils/algorithmTaxonomy.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
@@ -53,6 +54,7 @@ test('preset cards can dispatch and publish without allowing edits or deletion',
  const handler = source.slice(source.indexOf('async function handleAlgorithmCommand('), source.indexOf('const TreePreview'))
  const actions = []
  const runCommand = runInNewContext(handler + '\nhandleAlgorithmCommand', {
+  isAudioAlgorithm,
   emit: command => actions.push(command),
   ElMessageBox: { confirm: () => assert.fail('read-only algorithms must not prompt for deletion') }
  })
@@ -63,7 +65,8 @@ test('preset cards can dispatch and publish without allowing edits or deletion',
   await runCommand(command, foreign)
  }
  await runCommand('edit', { id: '3', catalogReadOnly: false })
- assert.deepEqual(actions, ['deploy', 'publish', 'edit'])
+ for (const command of ['test', 'deploy', 'publish', 'edit', 'delete']) await runCommand(command, { ...preset, category: 'speechTranslation' })
+ assert.deepEqual(actions, ['deploy', 'publish', 'edit', 'test'])
 })
 
 for (const loaded of [false, true]) {
@@ -73,6 +76,7 @@ for (const loaded of [false, true]) {
   const end=source.indexOf('const handleAlgorithmEditCancel =',start)
   const calls=[]
   const context={
+   getDefaultFormats, audioForm: { value: false },
    imageUploading:{value:false},algorithmEditFormRef:{value:{validate:async()=>{}}},submitting:{value:false},
    algorithmEditForm:{value:{repositoryId:'2',name:'fire',imageUrl:''}},editingAlgorithm:{value:{id:'9007199254740993'}},
    updateAlgorithm:async(id,data)=>{calls.push(['algorithm',id,data.repositoryId]);return {code:200}},
@@ -98,6 +102,7 @@ for (const isSystem of ['YES', 'NO']) {
   const review = { enabled: true, providerId: '42' }
   const calls = []
   const context = {
+   getDefaultFormats, audioForm: { value: false },
    imageUploading: {value:false}, submitting: {value:false}, draftGeneration: {value:null}, algorithmEditFormRef: {value:{validate:async () => {}}},
    algorithmEditForm: {value:{name:'fire', repositoryId:'100', isSystem, ptModelFilePath:'/models/base.pt', onnxModelFilePath:'/models/base.onnx'}},
    pendingCover: {value:pendingCover}, llmReviewForm: {value:review}, showAlgorithmEditDialog: {value:true},

@@ -1,6 +1,7 @@
 import { algorithmRepositoryOptions } from './algorithmRepositoryOptions.mjs'
 
-const types = {detect:'目标检测',segment:'实例分割',semanticSeg:'语义分割',classify:'图像分类',pose:'关键点检测',obb:'旋转目标检测'}
+import { MODALITY_GROUPS, getDefaultFormats, isAudioAlgorithm } from './algorithmTaxonomy.mjs'
+const types = Object.fromEntries(MODALITY_GROUPS.flatMap(group => group.items.map(item => [item.value, item.shortLabel])))
 const reply = answer => ({data:{answer,tools:[],sources:['算法管理']}})
 const idOf = value => (typeof value === 'string' || Number.isSafeInteger(value)) && /^\d+$/.test(String(value)) ? String(value) : ''
 const unquote = value => String(value || '').trim().replace(/^[「“"]|[」”"]$/g,'')
@@ -35,7 +36,7 @@ function parse(question) {
     let library, category
     const inLibrary=/^在(?:算法库)?[「“"]([^」”"]+)[」”"](?:算法库)?(?:中|里)?\s*(?=新增|新建|添加|创建|生成|一键生成)/.exec(text)
     if (inLibrary) {library=inLibrary[1];text=text.slice(inLibrary[0].length)}
-    const createType=/^(新增|新建|添加|创建)(一个)?(旋转目标检测|目标检测|实例分割|语义分割|图像分类|关键点检测)算法/.exec(text)
+    const createType=/^(新增|新建|添加|创建)(一个)?(旋转目标检测|目标检测|实例分割|语义分割|图像分类|关键点检测|语音识别|语音合成|声音分类|声纹识别|语音唤醒|语音翻译)算法/.exec(text)
     if (createType) {category=typeFrom(createType[3]);text=createType[1]+'算法'+text.slice(createType[0].length)}
     const names=quoted(text)
     const change=/^(?:把|将)算法(?!分类|库|仓库)(.+?)(移到|移入|移至|移动到|改名为|重命名为|的描述(?:改为|更新为|修改为)|的类型(?:改为|修改为))(.+)$/.exec(text)
@@ -55,7 +56,7 @@ function parse(question) {
     if (op==='get' && ((!target && !tail) || !names.length && /^(?:有多少|有哪些|数量|总数|列表|个数|统计|训练|任务|模型)/.test(tail))) return null
     if(op==='create' || op==='draft') {
         library ||= /(?:放到|放入|保存到|所属库(?:是|为)?|所属算法库(?:是|为)?)(?:算法库)?[「“"]([^」”"]+)[」”"]/.exec(tail)?.[1]
-        const statedType=/类型(?:是|为|用)?[：:\s]*(旋转目标检测|目标检测|实例分割|语义分割|图像分类|关键点检测)/.exec(instruction)?.[1]
+        const statedType=/类型(?:是|为|用)?[：:\s]*(旋转目标检测|目标检测|实例分割|语义分割|图像分类|关键点检测|语音识别|语音合成|声音分类|声纹识别|语音唤醒|语音翻译)/.exec(instruction)?.[1]
         if(statedType) category=typeFrom(statedType)
     }
     return {op,target,next:names[1],library,category}
@@ -167,6 +168,7 @@ export function createAssistantAlgorithmFlow(loadApi) {
                 const described=message=>{const response=done(message);response.data.algorithmRef=id;return response}
                 if (op==='get') return described(title+' · 算法库 #'+algorithm.repositoryId+' · '+(types[algorithm.category]||algorithm.category)+'\n'+(algorithm.description || '尚未填写描述。'))
                 if (op==='reviewConfig' || op==='reviewToggle') {
+                    if (isAudioAlgorithm(algorithm)) return done('音频算法不支持视觉复核。')
                     if (op==='reviewToggle' && (algorithm.catalogReadOnly || algorithm.catalogSeed)) return done(title+' 是只读算法，不能修改复核设置。')
                     const [cfg,providers]=await Promise.all([api.getAlgorithmLlmReviewConfig(id),api.getLlmProviders()])
                     check()
@@ -264,7 +266,7 @@ export function createAssistantAlgorithmFlow(loadApi) {
                 if (creating) {
                     flow.category ||= typeFrom(currentInput('type'))
                     if (!flow.category) return setStage('type','这个算法属于哪种类型？可选'+typesText+'。')
-                    fields={...fields,name:flow.target,category:flow.category,isSystem:'YES',inputFormat:'image',outputFormat:'json',gpuRequired:0}
+                    fields={...fields,name:flow.target,category:flow.category,isSystem:'YES',...getDefaultFormats(flow.category),gpuRequired:0}
                     if (op==='draft') {
                         if (!flow.cover) {
                             if (!confirm.test(currentInput('generate'))) return setStage('generate','将调用已配置的模型生成「'+flow.target+'」的说明和封面，服务可能计费。请回复“确认生成”或“取消”。')
@@ -297,6 +299,7 @@ export function createAssistantAlgorithmFlow(loadApi) {
                     return setStage('value',field==='name'?'请给出 2 至 50 个字符的新名称。':'请输入算法的新描述。')
                 }
                 fields[field]=field==='category'?typeFrom(value):value
+                if (field==='category') Object.assign(fields,getDefaultFormats(fields.category))
             }
             check();flow.stage='writing'
             await api.updateAlgorithm(flow.objectId,fields);check()

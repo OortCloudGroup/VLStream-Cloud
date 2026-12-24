@@ -126,6 +126,7 @@
 </template>
 
 <script setup>
+import { isAudioAlgorithm, isAudioAnnotationType } from '@/utils/algorithmTaxonomy.mjs'
 import { translatePhrase as uiText } from '@/i18n'
 
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
@@ -212,7 +213,7 @@ async function loadModels({ keep = false } = {}) {
     const response = await getDeviceModelCandidates({ current: page.value, size: pageSize.value, keyword: keyword.value.trim(), category: category.value })
     if (sequence !== requestSequence || !props.modelValue) return
     if (!Array.isArray(response?.data?.records)) throw new Error('模型列表响应格式不正确')
-    models.value = response.data.records.map(model => ({ ...model, id: String(model.id) }))
+    models.value = response.data.records.filter(model => !isAudioAlgorithm(model) && !isAudioAnnotationType(model.annotationType)).map(model => ({ ...model, id: String(model.id) }))
     total.value = Number(response.data.total || 0)
     if (!keyword.value.trim() && !category.value) sourceTotal.value = total.value
     // The first page estimates the card height; re-fit once a rendered card can be measured.

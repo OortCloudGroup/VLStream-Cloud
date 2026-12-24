@@ -1095,6 +1095,7 @@
 </template>
 
 <script setup>
+import { isAudioAlgorithm, isAudioAnnotationType } from '@/utils/algorithmTaxonomy.mjs'
 import { translatePhrase as uiText } from '@/i18n'
 
 import {computed, h, nextTick, onMounted, onUnmounted, ref} from 'vue'
@@ -1660,7 +1661,7 @@ const buildTrainingPayload = async () => {
   }
   // Annotation changes invalidate the generated path; do not start from a stale selection.
   const latestDataset = await getAlgorithmAnnotationById(dataset.value)
-  if (latestDataset.code !== 200 || !latestDataset.data) {
+  if (latestDataset.code !== 200 || !latestDataset.data || isAudioAnnotationType(latestDataset.data.annotationType)) {
     throw new Error('无法核对数据集状态，请刷新后重试')
   }
   dataset.datasetPath = latestDataset.data.datasetPath
@@ -3160,7 +3161,7 @@ const loadDatasetOptions = async () => {
 
     const response = await getAlgorithmAnnotationPage(params)
     if (response.code === 200) {
-      datasetOptions.value = response.data.records.map(item => ({
+      datasetOptions.value = response.data.records.filter(item => !isAudioAnnotationType(item.annotationType)).map(item => ({
         value: String(item.id),
         label: `${item.annotationName} (${item.annotatedCount}/${item.totalCount}) · ${datasetStateLabel(item)}`,
         annotationName: item.annotationName,
@@ -3196,7 +3197,7 @@ const loadAlgorithmOptions = async (name = '') => {
     const response = await getTrainingAlgorithmOptions(params)
     const records = response?.data?.records || response?.records || []
     if (request !== algorithmOptionRequest) return
-    algorithmOptions.value = records.map(item => {
+    algorithmOptions.value = records.filter(item => !isAudioAlgorithm(item)).map(item => {
       const name = item.catalogName ? `${item.catalogName} / ${item.name}` : item.name
       return {
         value: item.id,

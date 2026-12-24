@@ -36,12 +36,13 @@
       <el-button v-if="operationId" :loading="refreshing" :disabled="busy" @click="refresh">{{ $tp('刷新结果') }}</el-button>
       <el-button v-if="operationId && !batch && submitRequest" :disabled="busy || refreshing" @click="recoverSubmission">{{ $tp('恢复原提交') }}</el-button>
       <el-button v-if="operationId" type="primary" :loading="busy" :disabled="!retryableDeviceIds(batch).length || refreshing" @click="retryFailed">{{ $tp('仅重试失败 / 未发送项') }} ({{ retryableDeviceIds(batch).length }})</el-button>
-      <el-button v-else type="primary" :loading="busy" :disabled="!confirmed || (!algorithmId && !model) || !targets.length" @click="submit">{{ $tp('确认部署') }} ({{ targets.length }})</el-button>
+      <el-button v-else type="primary" :loading="busy" :disabled="isAudioAlgorithm(model) || isAudioAnnotationType(model?.annotationType) || !confirmed || (!algorithmId && !model) || !targets.length" @click="submit">{{ $tp('确认部署') }} ({{ targets.length }})</el-button>
     </template>
   </el-dialog>
 </template>
 
 <script setup>
+import { isAudioAlgorithm, isAudioAnnotationType } from '@/utils/algorithmTaxonomy.mjs'
 import { ref, watch, onBeforeUnmount } from 'vue'
 import { v4 as uuid } from 'uuid'
 import { translatePhrase as uiText } from '@/i18n'
@@ -150,7 +151,7 @@ watch(() => props.modelValue, async visible => {
     const response = await getAlgorithmPage({ current: 1, size: 1000 })
     if (!current(version)) return
     if (response?.code !== 200 || !Array.isArray(response?.data?.records)) throw new Error('算法列表加载失败')
-    algorithms.value = response.data.records
+    algorithms.value = response.data.records.filter(item => !isAudioAlgorithm(item))
   } catch (ex) { if (current(version)) error.value = message(ex) }
   finally { if (version === session) algorithmLoading.value = false }
 })

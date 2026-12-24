@@ -128,7 +128,7 @@ test('hiding the assistant after the POST starts retires the upload and reports 
 
 test('the original four tasks accept paired PT/YAML or one ZIP and enforce exact identifiers and size limits', () => {
     const fields = { ...initial, modelName: model.modelName, mode: 'zip', archive: new File(['zip'], 'model.ZIP') }
-    for (const { value: annotationType } of helpers.modelImportTypes) {
+    for (const { value: annotationType } of helpers.modelImportTypes.filter(item => item.modality === 'vision')) {
         const form = { ...fields, annotationType }
         assert.deepEqual([...helpers.buildModelImport(form).payload.keys()].sort(),
             ['algorithmId', 'annotationType', 'archive', 'description', 'modelName', 'version'])
@@ -140,4 +140,17 @@ test('the original four tasks accept paired PT/YAML or one ZIP and enforce exact
         assert.throws(() => helpers.buildModelImport({ ...pair, dataYaml: { name: 'labels.yaml', size: 1024 * 1024 + 1 } }), /1 MiB/)
         assert.throws(() => helpers.buildModelImport({ ...pair, file: new File(['wrong'], 'model.onnx') }), /\.pt/)
     }
+})
+
+test('audio imports accept optional config and preserve raw archives without relaxing vision', () => {
+  const file = name => new File(['data'], name)
+  const form = { ...initial, annotationType: 'speech_recognition', modelName: '转写', file: file('model.onnx') }
+  const build = overrides => helpers.buildModelImport({ ...form, ...overrides }).payload
+  assert.equal(build().has('dataYaml'), false)
+  assert.equal(build({ file: file('model.pt'), dataYaml: file('config.json') }).get('dataYaml').name, 'config.json')
+  assert.equal(build({ mode: 'zip', archive: file('bundle.zip') }).get('archive').name, 'bundle.zip')
+  assert.equal(build({ file: file('bundle.zip') }).get('file').name, 'bundle.zip')
+  assert.throws(() => build({ dataYaml: file('wrong.txt') }))
+  assert.throws(() => build({ annotationType: 'object_detection', file: file('model.pt') }))
+  assert.throws(() => build({ annotationType: 'object_detection', dataYaml: file('config.yaml') }))
 })

@@ -21,20 +21,20 @@
       <div>
         <el-button v-if="project" link @click="back">{{ $tp('← 返回数据集') }}</el-button>
         <h2>{{ project ? project.annotationName : $tp('数据集管理') }}</h2>
-        <p>{{ project ? `${project.projectCode || $tp('历史数据集')} · ${typeName(project.annotationType)}` : $tp('导入图片、视频与标注数据，管理数据来源和数据集版本。') }}</p>
+        <p>{{ project ? `${project.projectCode || $tp('历史数据集')} · ${typeName(project.annotationType)}` : $tp('导入图片、视频、音频与标注数据，管理数据来源和数据集版本。') }}</p>
       </div>
       <div class="actions">
         <template v-if="project">
           <el-button @click="openProject(project)">{{ $tp('数据集设置') }}</el-button>
-          <el-button @click="annotate">{{ $tp('进入标注') }}</el-button>
-          <el-button @click="router.push({ path: '/smart-annotation', query: { dataset: project.id } })">{{ $tp('智能标注') }}</el-button>
+          <el-button @click="annotate()">{{ $tp('进入标注') }}</el-button>
+          <el-button v-if="!isAudioProject" @click="router.push({ path: '/smart-annotation', query: { dataset: project.id } })">{{ $tp('智能标注') }}</el-button>
           <el-button type="primary" @click="openImport">{{ $tp('导入样本') }}</el-button>
         </template>
         <el-button v-else type="primary" @click="openProject()">{{ $tp('新建数据集') }}</el-button>
       </div>
     </header>
 
-    <DataWorkflowGuide v-if="!tool" :can-annotate="true" :has-project="Boolean(project)" :disabled="busy" @navigate="navigateWorkflow" />
+    <DataWorkflowGuide v-if="!tool && !isAudioProject" :can-annotate="true" :has-project="Boolean(project)" :disabled="busy" @navigate="navigateWorkflow" />
 
     <template v-if="!project">
       <div class="filters">
@@ -46,7 +46,7 @@
       <el-table :data="projects" stripe :empty-text="$tp('暂无数据集，点击右上角新建数据集开始导入数据')">
         <el-table-column prop="annotationName" :label="$tp('数据集名称')" min-width="180"><template #default="{ row }"><el-link type="primary" @click="enter(row)">{{ row.annotationName }}</el-link></template></el-table-column>
         <el-table-column prop="projectCode" :label="$tp('数据集编号')" min-width="150" show-overflow-tooltip />
-        <el-table-column :label="$tp('标注配置')" width="160"><template #default="{ row }">{{ typeName(row.annotationType) }}</template></el-table-column>
+        <el-table-column :label="$tp('标注配置')" width="160"><template #default="{ row }"><el-tag size="small" :type="isAudioAnnotationType(row.annotationType) ? 'success' : 'info'">{{ $tp(isAudioAnnotationType(row.annotationType) ? '音频' : '视频') }}</el-tag> {{ typeName(row.annotationType) }}</template></el-table-column>
         <el-table-column v-if="tool" prop="totalCount" :label="$tp('样本数')" width="100" align="right" />
         <el-table-column v-if="tool" prop="annotatedCount" :label="$tp('已标注')" width="100" align="right" />
         <el-table-column v-else prop="remark" :label="$tp('数据集说明')" min-width="200" show-overflow-tooltip />
@@ -65,6 +65,7 @@
       <el-pagination v-model:current-page="projectQuery.page" :page-size="20" :total="projectTotal" layout="total, prev, pager, next" @current-change="loadProjects" />
     </template>
 
+    <el-alert v-else-if="tool && isAudioProject" :closable="false" type="info" :title="$tp('此工具仅支持视觉数据集，请返回选择其他数据集。')" />
     <template v-else-if="tool === 'synthetic'">
       <SampleActions ref="sampleActions" :dataset-id="project.id" focus="synthetic" @review="showReviews" />
       <SyntheticReview standalone :key="reviewKey" :dataset-id="String(project.id)" @upload="sampleActions?.openSynthetic()" />
@@ -81,7 +82,7 @@
             <el-input v-model="query.keyword" clearable :placeholder="$tp('样本名称')" @keyup.enter="search" />
             <el-input v-model="query.tag" clearable :placeholder="$tp('标签或标注类别（精确匹配）')" @keyup.enter="search" />
             <el-select v-model="query.source" clearable :placeholder="$tp('来源')"><el-option v-for="source in stats.sources || []" :key="source" :label="source" :value="source" /></el-select>
-            <el-select v-model="query.mediaType" clearable :placeholder="$tp('文件类型')"><el-option :label="$tp('图片')" value="image" /><el-option :label="$tp('视频')" value="video" /></el-select>
+            <el-select v-model="query.mediaType" clearable :placeholder="$tp('文件类型')"><el-option v-if="isAudioProject" :label="$tp('音频')" value="audio" /><template v-else><el-option :label="$tp('图片')" value="image" /><el-option :label="$tp('视频')" value="video" /></template></el-select>
             <el-select v-model="query.returnKind" clearable :placeholder="$tp('回流类型')"><el-option v-for="(label, value) in returnKinds" :key="value" :label="$tp(label)" :value="value" /></el-select>
             <el-select v-model="query.qualityStatus" clearable :placeholder="$tp('样本质量')"><el-option v-for="(label, value) in qualityNames" :key="value" :label="$tp(label)" :value="value" /></el-select>
             <el-select v-model="query.annotationStatus" clearable :placeholder="$tp('标注状态')"><el-option :label="$tp('已标注')" value="annotated" /><el-option :label="$tp('未标注')" value="unannotated" /></el-select>
@@ -90,49 +91,50 @@
           </div>
           <div class="sample-toolbar actions">
             <span>{{ $tp('已选') }} {{ selected.length }} {{ $tp('项') }}</span>
-            <SampleActions ref="sampleActions" :key="project.id" :dataset-id="project.id" :selected="selected" :busy="busy" :focus="tool"
+            <SampleActions v-if="!isAudioProject" ref="sampleActions" :key="project.id" :dataset-id="project.id" :selected="selected" :busy="busy" :focus="tool"
               @changed="run(refresh)" @review="showReviews" />
             <el-button v-if="!tool" :disabled="!selected.length || busy" type="danger" plain @click="batchAction">{{ $tp('批量删除') }}</el-button>
             <el-button v-if="!tool" :disabled="busy" @click="downloadSamples">{{ selected.length ? $tp('导出已选') : $tp('导出筛选结果') }}</el-button>
           </div>
-          <el-table :data="samples" row-key="id" stripe @selection-change="selected = $event" :empty-text="$tp(emptySamplesText)">
+          <el-table :data="samples" row-key="id" stripe @selection-change="selected = $event" :empty-text="$tp(isAudioProject ? '暂无匹配音频' : emptySamplesText)">
             <el-table-column type="selection" width="45" />
             <el-table-column :label="$tp('样本')" min-width="230"><template #default="{ row }"><div class="sample-name">
               <el-image v-if="row.mediaType === 'image' && row.previewUrl" :src="row.previewUrl" fit="cover" @click="showSample(row)"><template #error><span class="media-icon">{{ $tp('图片') }}</span></template></el-image>
+              <el-tag v-else-if="row.mediaType === 'audio'" type="success">♫ {{ $tp('音频') }}</el-tag>
               <span v-else class="media-icon">{{ row.mediaType === 'video' ? $tp('视频') : $tp('图片') }}</span>
-              <div><el-link type="primary" @click="showSample(row)">{{ row.imageName }}</el-link><small>{{ fileSize(row.fileSize) }} <template v-if="row.mediaWidth"> · {{ row.mediaWidth }}×{{ row.mediaHeight }}</template></small></div>
+              <div><el-link type="primary" @click="showSample(row)">{{ row.imageName }}</el-link><small><template v-if="row.mediaType === 'audio'">{{ audioMetadata(row) }} · </template>{{ fileSize(row.fileSize) }} <template v-if="row.mediaWidth"> · {{ row.mediaWidth }}×{{ row.mediaHeight }}</template></small></div>
             </div></template></el-table-column>
             <el-table-column :label="$tp('来源')" min-width="130" show-overflow-tooltip>
               <template #default="{ row }">{{ row.sampleSource }}<el-tag v-if="row.returnKind" size="small" class="tag">{{ $tp(returnKinds[row.returnKind]) }}</el-tag></template>
             </el-table-column>
             <el-table-column :label="$tp('样本质量')" width="105"><template #default="{ row }">
-              <el-button v-if="row.mediaType === 'image'" link :type="row.qualityStatus === 'low' ? 'warning' : 'primary'" @click="showSample(row)">{{ $tp(qualityNames[row.qualityStatus] || '待审核') }}</el-button>
+              <el-button v-if="row.mediaType === 'image' || row.mediaType === 'audio'" link :type="row.qualityStatus === 'low' ? 'warning' : 'primary'" @click="showSample(row)">{{ $tp(qualityNames[row.qualityStatus] || '待审核') }}</el-button>
               <span v-else>—</span>
             </template></el-table-column>
             <el-table-column :label="$tp('标签 / 类别')" min-width="160"><template #default="{ row }"><el-tag v-for="label in [...new Set([...(row.tags || []), ...(row.labels || [])])]" :key="label" size="small" class="tag">{{ label }}</el-tag><span v-if="!row.tags?.length && !row.labels?.length">—</span></template></el-table-column>
             <el-table-column :label="$tp('标注')" width="100"><template #default="{ row }">{{ row.annotationCount ? $tp('{value0} 个标注', { value0: row.annotationCount }) : $tp('未标注') }}</template></el-table-column>
             <el-table-column :label="$tp('数据集')" width="100"><template #default="{ row }">{{ $tp(splitNames[row.datasetSplit]) || $tp('未划分') }}</template></el-table-column>
-            <el-table-column :label="$tp('操作')" :width="tool ? 115 : 195" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="showSample(row)">{{ $tp('查看 / 编辑') }}</el-button><el-button v-if="row.mediaType === 'video'" link type="primary" :disabled="busy" @click="openVideoFrames(row)">{{ $tp('视频切图') }}</el-button></template></el-table-column>
+            <el-table-column :label="$tp('操作')" :width="tool ? 115 : 195" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="showSample(row)">{{ $tp('查看 / 编辑') }}</el-button><el-button v-if="row.mediaType === 'audio'" link type="primary" @click="annotate(row.id)">{{ $tp('编辑标注') }}</el-button><el-button v-if="!isAudioProject && row.mediaType === 'video'" link type="primary" :disabled="busy" @click="openVideoFrames(row)">{{ $tp('视频切图') }}</el-button></template></el-table-column>
           </el-table>
           <el-pagination v-model:current-page="query.page" v-model:page-size="query.size" :page-sizes="[20, 50, 100]" :total="sampleTotal" layout="total, sizes, prev, pager, next" @current-change="run(loadSamples)" @size-change="search" />
         </el-tab-pane>
-        <el-tab-pane v-if="!tool" :label="$tp('合成样本审核')" name="synthetic">
+        <el-tab-pane v-if="!tool && !isAudioProject" :label="$tp('合成样本审核')" name="synthetic">
           <SyntheticReview v-if="tab === 'synthetic'" :key="reviewKey" :dataset-id="String(project.id)"
             @upload="sampleActions?.openSynthetic()" @changed="run(refresh)" />
         </el-tab-pane>
-        <el-tab-pane v-if="!tool" :label="$tp('质量与增强效果')" name="analysis">
+        <el-tab-pane v-if="!tool && !isAudioProject" :label="$tp('质量与增强效果')" name="analysis">
           <IterationAnalysis v-if="tab === 'analysis'" :dataset-id="project.id" :can-train="canTraining" />
         </el-tab-pane>
         <el-tab-pane v-if="!tool" :label="$tp('数据集划分与版本')" name="versions">
-          <div class="dataset-intro"><div><h3>{{ $tp('训练集与验证集') }}</h3><p>{{ $tp('仅划分满足条件且已有标注的图片。视频保留为原始素材；相同文件内容不会分入两个集合。') }}</p></div><div class="actions">
+          <div class="dataset-intro"><div><h3>{{ $tp('训练集与验证集') }}</h3><p>{{ $tp(isAudioProject ? '仅划分符合条件且已有标注的音频，相同内容不会分入两个集合。' : '仅划分满足条件且已有标注的图片。视频保留为原始素材；相同文件内容不会分入两个集合。') }}</p></div><div class="actions">
             <el-button type="primary" :disabled="busy" @click="openSplit">{{ $tp('划分数据集') }}</el-button><el-button :disabled="busy" @click="versionDialog = true">{{ $tp('保存当前版本') }}</el-button>
-            <el-button :disabled="busy" @click="publish">{{ $tp('生成训练包') }}</el-button>
-            <el-button :loading="reviewingGenerationReport" @click="reviewGenerationReport">{{ $tp('查看生成检查') }}</el-button>
+            <el-button v-if="!isAudioProject" :disabled="busy" @click="publish">{{ $tp('生成训练包') }}</el-button>
+            <el-button v-if="!isAudioProject" :loading="reviewingGenerationReport" @click="reviewGenerationReport">{{ $tp('查看生成检查') }}</el-button>
           </div></div>
           <el-table :data="stats.distribution || []" :empty-text="$tp('尚无标注类别，请先在标注页面维护标签和标注')">
             <el-table-column prop="name" :label="$tp('类别')" /><el-table-column prop="total" :label="$tp('样本数')" /><el-table-column prop="train" :label="$tp('训练集')" /><el-table-column prop="val" :label="$tp('验证集')" />
           </el-table>
-          <p class="hint">{{ $tp('多类别图片会在对应类别分别计数；分层划分按首个类别分组，小类别的实际比例可能有取整差异。') }}</p>
+          <p class="hint">{{ $tp('多类别样本会在对应类别分别计数；分层划分按首个类别分组，小类别的实际比例可能有取整差异。') }}</p>
           <h3>{{ $tp('版本记录') }}</h3>
           <el-table :data="versions" stripe :empty-text="$tp('暂无版本，可保存当前状态或划分数据集自动生成版本')">
             <el-table-column :label="$tp('版本')" width="80"><template #default="{ row }">V{{ row.versionNumber }}</template></el-table-column>
@@ -167,7 +169,7 @@
       <el-form label-width="100px" @submit.prevent>
         <el-form-item :label="$tp('数据集名称')" required><el-input v-model="projectForm.annotationName" maxlength="100" /></el-form-item>
         <el-form-item :label="$tp('数据集编号')" required><el-input v-model="projectForm.projectCode" maxlength="64" :placeholder="$tp('字母、数字、下划线或短横线，租户内唯一')" /></el-form-item>
-        <el-form-item :label="$tp('标注类型')" required><span v-if="projectForm.id">{{ typeName(projectForm.annotationType) }}</span><el-select v-else v-model="projectForm.annotationType"><el-option v-for="(label, value) in annotationTypes" :key="value" :label="$tp(label)" :value="value" /></el-select></el-form-item>
+        <el-form-item :label="$tp('标注类型')" required><span v-if="projectForm.id">{{ typeName(projectForm.annotationType) }}</span><el-select v-else v-model="projectForm.annotationType"><el-option-group v-for="group in TASK_GROUPS" :key="group.key" :label="$tp(group.label)"><el-option v-for="item in group.items" :key="item.value" :label="$tp(item.label)" :value="item.value" /></el-option-group></el-select></el-form-item>
         <el-form-item v-if="projectForm.createTime" :label="$tp('创建时间')">{{ projectForm.createTime }}</el-form-item>
         <el-form-item :label="$tp('数据集说明')"><el-input v-model="projectForm.remark" type="textarea" :rows="3" maxlength="1000" show-word-limit /></el-form-item>
         <el-form-item :label="$tp('标注规则')"><el-input v-model="projectForm.annotationRules" type="textarea" :rows="3" maxlength="4000" :placeholder="$tp('说明应标注的对象、边界和排除规则')" /></el-form-item>
@@ -180,7 +182,8 @@
 
     <el-dialog v-model="sampleDialog" :title="$tp('样本详情与编辑')" width="960px" destroy-on-close :close-on-click-modal="false">
       <template v-if="activeSample"><div class="sample-detail"><div class="preview">
-        <video v-if="activeSample.mediaType === 'video' && activeSample.previewUrl" :src="activeSample.previewUrl" controls preload="metadata" />
+        <audio v-if="activeSample.mediaType === 'audio' && activeSample.previewUrl" :src="activeSample.previewUrl" controls preload="metadata" style="width:100%" />
+        <video v-else-if="activeSample.mediaType === 'video' && activeSample.previewUrl" :src="activeSample.previewUrl" controls preload="metadata" />
         <el-image v-else-if="activeSample.previewUrl" :src="activeSample.previewUrl" fit="contain" :preview-src-list="[activeSample.previewUrl]" preview-teleported />
         <el-empty v-else :description="activeSample.previewError || $tp('文件暂时无法预览')" />
       </div><div class="sample-fields"><el-form label-position="top">
@@ -189,19 +192,20 @@
         <el-form-item :label="$tp('样本标签')"><el-select v-model="sampleForm.tags" multiple filterable allow-create default-first-option :reserve-keyword="false"><el-option v-for="label in sampleForm.tags" :key="label" :value="label" /></el-select></el-form-item>
       </el-form><p>{{ activeSample.annotationCount }} {{ $tp('个标注') }}</p>
       <p class="hint">{{ $tp('样本 ID：') }}{{ activeSample.id }}</p>
-      <template v-if="activeSample.mediaType === 'image'">
+      <p v-if="activeSample.mediaType === 'audio'">{{ audioMetadata(activeSample) }}</p>
+      <template v-if="activeSample.mediaType === 'image' || activeSample.mediaType === 'audio'">
         <p class="hint">{{ $tp('样本质量') }} · {{ $tp(qualityNames[activeSample.qualityStatus] || '待审核') }} {{ activeSample.qualityIssues }} {{ activeSample.qualityNote }}</p>
         <div class="actions"><el-button v-for="(label, action) in qualityNames" :key="action" size="small" :disabled="busy || action === activeSample.qualityStatus" @click="reviewQuality(action)">{{ $tp(label) }}</el-button></div>
-        <VideoFrameOrigins :dataset-id="project.id" :sample-id="activeSample.id" />
+        <VideoFrameOrigins v-if="!isAudioProject" :dataset-id="project.id" :sample-id="activeSample.id" />
       </template>
-      <el-button v-if="activeSample.mediaType === 'video'" type="primary" plain @click="openVideoFrames(activeSample)">{{ $tp('视频切图') }}</el-button>
+      <el-button v-if="!isAudioProject && activeSample.mediaType === 'video'" type="primary" plain @click="openVideoFrames(activeSample)">{{ $tp('视频切图') }}</el-button>
       </div></div>
       <el-collapse v-if="activeSample.instances?.length"><el-collapse-item :title="$tp('查看标注内容')"><pre>{{ JSON.stringify(activeSample.instances.map(item => ({ labelId: item.labelId, type: item.annotationType, data: item.annotationData })), null, 2) }}</pre></el-collapse-item></el-collapse>
-      </template><template #footer><el-button v-if="activeSample?.mediaType === 'image'" @click="annotate">{{ $tp('编辑标注') }}</el-button><el-button :loading="busy" type="primary" @click="saveSample">{{ $tp('保存信息') }}</el-button></template>
+      </template><template #footer><el-button v-if="['image','audio'].includes(activeSample?.mediaType)" @click="annotate(activeSample.id)">{{ $tp('编辑标注') }}</el-button><el-button :loading="busy" type="primary" @click="saveSample">{{ $tp('保存信息') }}</el-button></template>
     </el-dialog>
 
     <el-dialog v-model="splitDialog" :title="$tp('划分训练集和验证集')" width="620px" :close-on-click-modal="false">
-      <el-alert type="info" :closable="false" :title="$tp('每张图片只进入一个集合。保存后自动生成版本；已有划分会先自动备份。')" />
+      <el-alert type="info" :closable="false" :title="$tp('每条样本只进入一个集合。保存后自动生成版本；已有划分会先自动备份。')" />
       <el-form label-width="105px" class="dialog-form"><el-form-item :label="$tp('划分方式')"><el-select v-model="splitForm.mode"><el-option :label="$tp('按比例随机划分')" value="random" /><el-option :label="$tp('按类别分层划分')" value="stratified" /><el-option :label="$tp('手动指定验证样本')" value="manual" /></el-select></el-form-item>
         <template v-if="splitForm.mode !== 'manual'"><el-form-item :label="$tp('训练集比例')"><el-slider v-model="splitForm.trainPercent" :min="1" :max="99" show-input /><span>{{ $tp('验证集') }} {{ 100 - splitForm.trainPercent }}%</span></el-form-item><el-form-item :label="$tp('随机种子')"><el-input-number v-model="splitForm.seed" :min="0" :max="2147483647" /></el-form-item></template>
         <el-form-item v-else :label="$tp('验证样本 ID')"><el-input v-model="manualIds" type="textarea" :rows="4" :placeholder="$tp('输入样本 ID，逗号或换行分隔；其余满足条件的已标注图片进入训练集')" /><el-button link type="primary" @click="manualIds = selected.map(item => item.id).join('\n')">{{ $tp('使用样本列表中已选的') }} {{ selected.length }} {{ $tp('项') }}</el-button></el-form-item>
@@ -216,12 +220,13 @@
 </template>
 
 <script setup>
+import { TASK_GROUPS, isAudioAnnotationType, getTaskTypeLabel, audioMetadata } from '@/utils/algorithmTaxonomy.mjs'
 import FeaturedPublishActions from '@/components/FeaturedPublishActions.vue'
 import { translatePhrase as uiText } from '@/i18n'
 import DatasetGenerationDialog from './components/DatasetGenerationDialog.vue'
 import { viewTrainingDatasetReport } from '@/utils/datasetGeneration'
 
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import DataWorkflowGuide from './components/DataWorkflowGuide.vue'
 import DatasetSources from './components/DatasetSources.vue'
 import DatasetImportDialog from './components/DatasetImportDialog.vue'
@@ -259,17 +264,17 @@ const sampleDefaults = () => ({
   annotationStatus: tool === 'augment' ? 'annotated' : ''
 })
 const query = reactive(sampleDefaults())
-const annotationTypes = { object_detection: '物体检测', image_classification: '图像分类', instance_segmentation: '实例分割', semantic_segmentation: '语义分割' }
+const isAudioProject = computed(() => isAudioAnnotationType(project.value?.annotationType))
 const splitNames = { unassigned: '未划分', train: '训练集', val: '验证集' }
-const typeName = value => uiText(annotationTypes[value]) || value
+const typeName = value => uiText(getTaskTypeLabel(value))
 const warn = text => ElMessage.warning(text)
 const fileSize = bytes => !bytes ? '0 B' : bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${(bytes / 1024).toFixed(1)} KB`
-const summaryCards = computed(() => [{ label: '全部样本', value: stats.value.total || 0 }, { label: '图片 / 视频', value: `${stats.value.images || 0} / ${stats.value.videos || 0}` }, { label: '可划分图片', value: stats.value.eligible || 0 }, { label: '训练 / 验证', value: `${stats.value.splits?.train || 0} / ${stats.value.splits?.val || 0}` }])
+const summaryCards = computed(() => [{ label: '全部样本', value: stats.value.total || 0 }, isAudioProject.value ? { label: '音频样本', value: stats.value.audios || 0 } : { label: '图片 / 视频', value: `${stats.value.images || 0} / ${stats.value.videos || 0}` }, { label: isAudioProject.value ? '可划分音频' : '可划分图片', value: stats.value.eligible || 0 }, { label: '训练 / 验证', value: `${stats.value.splits?.train || 0} / ${stats.value.splits?.val || 0}` }])
 const run = async task => { if (busy.value) return; busy.value = true; try { return await task() } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error(error.message || uiText('操作失败，请重试')) } finally { busy.value = false } }
 const loadProjects = async () => { loading.value = true; try { const result = await api.listDataProjects(projectQuery); projects.value = result.records; projectTotal.value = result.total } catch (error) { ElMessage.error(error.message) } finally { loading.value = false } }
 const loadSamples = async () => { const result = await api.listDataSamples(project.value.id, query); samples.value = result.records; sampleTotal.value = result.total; selected.value = [] }
 const refresh = async () => {
-  if (['synthetic', 'quality', 'effects'].includes(tool)) return
+  if ((tool && isAudioProject.value) || ['synthetic', 'quality', 'effects'].includes(tool)) return
   const id = project.value.id
   const [summary, history, current] = await Promise.all([api.dataStatistics(id), tool ? [] : api.listDataVersions(id), api.getDataProject(id)])
   stats.value = summary
@@ -278,11 +283,32 @@ const refresh = async () => {
   await loadSamples()
 }
 const searchProjects = () => { projectQuery.page = 1; return loadProjects() }
-const enter = row => run(async () => { project.value = row; Object.assign(query, sampleDefaults()); await router.replace({ query: { dataset: row.id } }); await refresh() })
-const back = async () => { project.value = null; await router.replace({ query: {} }); await loadProjects() }
+const clearProjectView = () => {
+  stats.value = {}
+  versions.value = []
+  samples.value = []
+  sampleTotal.value = 0
+  selected.value = []
+}
+const enter = row => run(async () => {
+  clearProjectView()
+  project.value = row
+  tab.value = 'samples'
+  Object.assign(query, sampleDefaults())
+  await router.replace({ query: { dataset: row.id } })
+  await refresh()
+})
+const back = async () => {
+  clearProjectView()
+  project.value = null
+  await router.replace({ query: {} })
+  await loadProjects()
+}
 const search = () => run(async () => { query.page = 1; await loadSamples() })
 const resetSearch = () => { Object.assign(query, sampleDefaults()); search() }
-const annotate = () => project.value && router.push(project.value.annotationType === 'object_detection' ? { path: '/algorithm-standard', query: { annotationId: project.value.id } } : { path: '/dataset-annotation', query: { dataset: project.value.id } })
+const annotate = sampleId => project.value && router.push(isAudioProject.value
+  ? { path: '/dataset-annotation', query: { dataset: String(project.value.id), image: sampleId == null ? undefined : String(sampleId) } }
+  : project.value.annotationType === 'object_detection' ? { path: '/algorithm-standard', query: { annotationId: project.value.id } } : { path: '/dataset-annotation', query: { dataset: project.value.id } })
 
 const workspaceTabs = ref(null)
 const workflowProjectDialog = ref(false), workflowAction = ref(''), workflowProjects = ref([]), workflowProjectTotal = ref(0)
@@ -360,7 +386,7 @@ const setSample = sample => { activeSample.value = sample; Object.assign(sampleF
 const showSample = row => run(async () => { setSample(await api.getDataSample(project.value.id, row.id)) })
 const reviewQuality = action => run(async () => {
   const row = activeSample.value
-  const { value } = await ElMessageBox.prompt(uiText('修改后需重新生成训练包。低质量和剔除的图片不会参加训练。'), uiText('标记为{value0}', { value0: uiText(qualityNames[action]) }), {
+  const { value } = await ElMessageBox.prompt(uiText(isAudioProject.value ? '低质量和剔除的音频不参与划分。' : '修改后需重新生成训练包。低质量和剔除的图片不会参加训练。'), uiText('标记为{value0}', { value0: uiText(qualityNames[action]) }), {
     inputValue: row.qualityNote || '', inputPlaceholder: uiText('审核备注（选填）'), inputValidator: text => !text || text.length <= 1000
   })
   await api.batchDataSamples(project.value.id, {
@@ -421,6 +447,21 @@ onMounted(async () => {
     await run(async () => { project.value = await api.getDataProject(id); await refresh() })
   }
   if (!project.value) await loadProjects()
+})
+
+watch(() => route.query.dataset || route.query.project, async newId => {
+  const nextId = newId ? String(newId) : ''
+  const currentId = project.value?.id ? String(project.value.id) : ''
+  if (nextId === currentId) return
+  clearProjectView()
+  if (/^\d+$/.test(nextId)) {
+    tab.value = 'samples'
+    Object.assign(query, sampleDefaults())
+    await run(async () => { project.value = await api.getDataProject(nextId); await refresh() })
+  } else {
+    project.value = null
+    await loadProjects()
+  }
 })
 </script>
 

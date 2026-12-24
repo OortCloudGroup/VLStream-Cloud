@@ -44,9 +44,15 @@
           @row-click="handleRowClick"
         >
           <el-table-column type="selection" :width="clacPXToVW(55)" align="center" />
-          <el-table-column prop="name" :label="$tp('模型名称')" show-overflow-tooltip />
+          <el-table-column prop="name" :label="$tp('模型名称')" min-width="200">
+            <template #default="{ row }">
+              <span class="model-name-ellipsis" :title="row.name">{{ row.name }}</span>
+            </template>
+          </el-table-column>
           <el-table-column prop="source" :label="$tp('模型来源')" align="center" />
-          <el-table-column prop="annotationTypeLabel" :label="$tp('模型类型')" align="center" />
+          <el-table-column prop="annotationTypeLabel" :label="$tp('模型类型')" align="center" min-width="155">
+            <template #default="{ row }"><el-tag size="small" :type="row.audio ? 'success' : 'info'">{{ $tp(row.audio ? '音频' : '视频') }}</el-tag> {{ $tp(row.annotationTypeLabel) }}</template>
+          </el-table-column>
           <el-table-column prop="version" :label="$tp('版本')" align="center" />
           <el-table-column prop="downloadCount" :label="$tp('下载次数')" align="center" />
           <el-table-column prop="createTime" :label="$tp('创建时间')" />
@@ -111,7 +117,7 @@
           </div>
           <div class="info-item">
             <span class="info-label">{{ $tp('模型类型：') }}</span>
-            <span class="info-value">{{ currentModel?.type || $tp('物体检测') }}</span>
+            <span class="info-value">{{ $tp(currentModel?.audio ? '音频' : '视频') }} · {{ $tp(currentModel?.annotationTypeLabel || '—') }}</span>
           </div>
           <div class="info-item">
             <span class="info-label">{{ $tp('模型来源：') }}</span>
@@ -233,9 +239,10 @@
 </template>
 
 <script setup>
+import { isAudioAnnotationType, getTaskTypeLabel } from '@/utils/algorithmTaxonomy.mjs'
 import FeaturedPublishActions from '@/components/FeaturedPublishActions.vue'
 import ModelImportDialog from '@/components/BusinessAssistant/ModelImportDialog.vue'
-import { modelImportTypes } from '@/utils/modelImport.mjs'
+import { AUDIO_MODEL_EXTENSIONS } from '@/utils/modelImport.mjs'
 import { translatePhrase as uiText } from '@/i18n'
 
 import {computed, h, onMounted, onUnmounted, ref} from 'vue'
@@ -312,8 +319,7 @@ const modelForm = ref({
 })
 
 const modelFormatOptions = [
-  { label: 'onnx', value: 'onnx' },
-  { label: 'pt', value: 'pt' },
+  ...AUDIO_MODEL_EXTENSIONS.map(value => ({ label: value, value })),
   { label: 'other', value: 'other' }
 ]
 
@@ -399,7 +405,7 @@ const generateVersionData = (modelData) => {
       description: originalData.description || '-',
       createTime: originalData.createTime || modelData.createTime,
       modelPath: originalData.modelPath,
-      modelName: `${modelData.name}.pt`
+      modelName: `${modelData.name}.${originalData.modelFormat || 'pt'}`
     }
   ]
 }
@@ -426,7 +432,8 @@ const loadModelData = async () => {
         id: item.id,
         name: item.modelName,
         source: getModelSource(item.trainingId),
-        annotationTypeLabel: modelImportTypes.find(type => type.value === item.annotationType)?.label || '—',
+        annotationTypeLabel: getTaskTypeLabel(item.annotationType),
+        audio: isAudioAnnotationType(item.annotationType),
         version: item.version,
         downloadCount: item.downloadCount,
         createTime: item.createTime,
@@ -647,7 +654,7 @@ const downloadModelFile = async (modelRow) => {
       return
     }
 
-    const downloadType = await promptDownloadModelType(modelRow)
+    const downloadType = isAudioAnnotationType(originalData.annotationType) ? originalData.modelFormat || 'pt' : await promptDownloadModelType(modelRow)
     identity.assertCurrent()
     if (!downloadType) {
       return
@@ -656,7 +663,7 @@ const downloadModelFile = async (modelRow) => {
     const fallbackName = modelRow?.name || originalData?.modelName || 'model'
     const fileName = `${fallbackName}.${downloadType === 'classes' ? 'classes.yaml' : downloadType}`
 
-    const blob = await downloadModelArtifact(modelId, downloadType)
+    const blob = await downloadModelArtifact(String(modelId), downloadType)
     identity.assertCurrent()
 
     if (blob instanceof Blob && blob.type && blob.type.includes('application/json')) {
@@ -837,6 +844,14 @@ onUnmounted(() => window.removeEventListener('modelHubAuthChanged', onModelIdent
 </script>
 
 <style scoped lang="scss">
+
+.model-name-ellipsis {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .tenant_Page {
   height: 100%;

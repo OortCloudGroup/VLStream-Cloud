@@ -3,6 +3,24 @@
  * SPDX-License-Identifier: MIT
  */
 
+import { isAudioAlgorithm } from './algorithmTaxonomy.mjs'
+
+export const AUDIO_ALGORITHM_COVERS = [
+  ['#073b50','#078d91'], ['#182764','#495ad7'], ['#362676','#9062de'],
+  ['#092755','#057ac2'], ['#122771','#2367f3'], ['#064665','#14baca']
+].map(([base, glow], variant) => {
+  const bars = Array.from({ length: 61 }, (_, index) => {
+    const height = 2 + 52 * Math.sin(index * Math.PI / 60) ** 2 * Math.abs(Math.sin(index * .38 + variant) * Math.cos(index * .91 + variant))
+    return `M${index * 5} ${100 - height}v${2 * height}`
+  }).join(' ')
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 200" width="300" height="200">
+    <defs><radialGradient id="tone" cx="65%" cy="35%" r="80%"><stop stop-color="${glow}"/><stop offset="1" stop-color="${base}"/></radialGradient></defs>
+    <rect width="300" height="200" fill="url(#tone)"/>
+    <g fill="none" stroke="#cbffff"><path opacity=".25" d="M0 100Q60 30 150 100T300 100M0 100Q75 180 150 100T300 100"/>
+    <path d="${bars}" stroke-width="3" stroke-linecap="round"/></g></svg>`
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+})
+
 // Default algorithm covers (300x200) for algorithms without an uploaded image:
 // one harmonious family of soft gradients with a faint grid and glow, so the
 // catalog reads as deliberate instead of flat colour blocks.
@@ -37,13 +55,13 @@ const LEGACY_GENERATED_COVER_PREFIX = 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0
 export const isLegacyGeneratedCover = url => String(url || '').startsWith(LEGACY_GENERATED_COVER_PREFIX)
 
 // Stable per-algorithm pick; works on Long ids that exceed Number precision.
-export const defaultAlgorithmCover = id => {
+export const defaultAlgorithmCover = (id, covers = ALGORITHM_COVERS) => {
   const digits = String(id ?? '')
   let remainder = 0
   if (/^\d+$/.test(digits)) {
-    for (const digit of digits) remainder = (remainder * 10 + Number(digit)) % ALGORITHM_COVERS.length
+    for (const digit of digits) remainder = (remainder * 10 + Number(digit)) % covers.length
   }
-  return ALGORITHM_COVERS[remainder]
+  return covers[remainder]
 }
 
 const BUILTIN_COVER_PREFIX = 'builtin://algorithm-covers/'
@@ -62,5 +80,5 @@ export const algorithmImageUrl = algorithm => {
 
 export const algorithmCoverUrl = algorithm => {
   const url = algorithmImageUrl(algorithm)
-  return url && !isLegacyGeneratedCover(url) ? url : defaultAlgorithmCover(algorithm?.id)
+  return url && !isLegacyGeneratedCover(url) ? url : defaultAlgorithmCover(algorithm?.id, isAudioAlgorithm(algorithm) ? AUDIO_ALGORITHM_COVERS : ALGORITHM_COVERS)
 }

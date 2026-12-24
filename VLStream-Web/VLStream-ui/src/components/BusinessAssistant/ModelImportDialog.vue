@@ -4,7 +4,9 @@
   <el-form :disabled="importing || !!receipt" label-width="110px" label-position="left" v-loading="importing">
     <el-form-item :label="$tp('模型类型')" required>
       <el-select v-model="importForm.annotationType" :teleported="teleportOptions" :disabled="lockedAlgorithm" :placeholder="$tp('请选择模型类型')" style="width: 100%" @change="handleImportTypeChange">
-        <el-option v-for="item in importTaskTypes" :key="item.value" :label="$tp(item.label)" :value="item.value" />
+        <el-option-group v-for="group in TASK_GROUPS" :key="group.key" :label="$tp(group.label)">
+          <el-option v-for="item in group.items" :key="item.value" :label="$tp(item.label)" :value="item.value" />
+        </el-option-group>
       </el-select>
     </el-form-item>
     <el-form-item :label="$tp('所属算法')" required>
@@ -29,17 +31,17 @@
     <el-form-item v-if="importForm.mode === 'zip'" :label="$tp('ZIP 文件')" required>
       <input :key="importFileInputKey" type="file" accept=".zip" :aria-label="$tp('ZIP 文件')" :disabled="importing || !!receipt" @change="selectImportArchive" />
     </el-form-item>
-    <el-form-item v-else :label="$tp('PT 文件')" required>
-      <input :key="importFileInputKey" type="file" accept=".pt" :aria-label="$tp('PT 文件')" :disabled="importing || !!receipt" @change="selectImportFile" />
+    <el-form-item v-else :label="$tp(audio ? '模型文件' : 'PT 文件')" required>
+      <input :key="importFileInputKey" type="file" :accept="audio ? '.' + AUDIO_MODEL_EXTENSIONS.join(',.') : '.pt'" :aria-label="$tp(audio ? '模型文件' : 'PT 文件')" :disabled="importing || !!receipt" @change="selectImportFile" />
     </el-form-item>
-    <el-form-item v-if="importForm.mode === 'files'" :label="$tp('类别配置')" required>
-      <input :key="importFileInputKey" type="file" accept=".yaml,.yml" :aria-label="$tp('类别配置')" :disabled="importing || !!receipt" @change="selectImportYaml" />
+    <el-form-item v-if="importForm.mode === 'files'" :label="$tp(audio ? '配置文件（可选）' : '类别配置')" :required="!audio">
+      <input :key="importFileInputKey" type="file" :accept="audio ? '.yaml,.yml,.json' : '.yaml,.yml'" :aria-label="$tp('类别配置')" :disabled="importing || !!receipt" @change="selectImportYaml" />
     </el-form-item>
     <el-form-item :label="$tp('描述')">
       <el-input v-model="importForm.description" type="textarea" :rows="2" maxlength="200" />
     </el-form-item>
     <el-alert type="info" :closable="false"
-              :title="$tp('ZIP 中放一份 .pt 和一份类别 YAML；也可分别选择两个文件。类别编号和顺序须与模型一致。导入后可下载 PT，转换需另行发起。')" />
+              :title="$tp(audio ? '支持 PT、PTH、ONNX、BIN、SafeTensors 或 ZIP 原包（≤500 MiB）。分别选择文件时可附 YAML 或 JSON（≤1 MiB）。' : 'ZIP 中放一份 .pt 和一份类别 YAML；也可分别选择两个文件。类别编号和顺序须与模型一致。导入后可下载 PT，转换需另行发起。')" />
     <el-alert v-if="notice" type="warning" :closable="false" :title="notice" />
     <el-progress v-if="importing" :percentage="importProgress" style="margin-top: 16px" />
   </el-form>
@@ -58,9 +60,10 @@ import { translatePhrase as uiText } from '@/i18n'
 import { getAlgorithmById, getAlgorithmPage } from '@/api/algorithmManagement'
 import { getModelById, importModelArchive, importModelFiles } from '@/api/algorithmModel'
 import { captureComputeIdentity } from '@/utils/computeIdentityRequest'
-import { algorithmModelType, buildModelImport, matchesImportAlgorithm, modelImportId,
+import { TASK_GROUPS, isAudioModelType, AUDIO_MODEL_EXTENSIONS, algorithmModelType, buildModelImport, matchesImportAlgorithm, modelImportId,
     modelImportTypes as importTaskTypes, verifiedModelImport } from '@/utils/modelImport.mjs'
 
+const audio = computed(() => isAudioModelType(importForm.value.annotationType))
 const props = defineProps({
     modelValue: Boolean,
     initialValues: { type: Object, default: () => ({}) },
@@ -189,6 +192,7 @@ watch(() => props.modelValue, open => {
 onBeforeUnmount(() => { session = null })
 
 function handleImportTypeChange() {
+    handleImportModeChange()
     importForm.value.algorithmId = ''
     importAlgorithmOptions.value = []
     notice.value = ''

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
 import { canAccessPage, filterMenuRoutes } from '../src/utils/menuAccess.mjs'
+import { isAudioAnnotationType } from '../src/utils/algorithmTaxonomy.mjs'
 
 const component = await readFile(new URL('../src/views/AlgorithmTraining/SmartAnnotation.vue', import.meta.url), 'utf8')
 const qualityDefaults = component.slice(component.indexOf('const llmQualityDefaults ='), component.indexOf('const form ='))
@@ -17,7 +18,7 @@ const ungenerated = { id: '2122504598019956738', annotationName: '待生成', an
 function harness(overrides = {}) {
   const ref = value => ({ value })
   const computed = fn => ({ get value() { return fn() } })
-  const requests = { projects: [], options: [], create: [], errors: [], compute: 0, list: [], destinations: [] }
+  const requests = { projects: [], options: [], create: [], errors: [], compute: 0, list: [], destinations: [], project: [] }
   const form = { datasetId: '', computeNodeId: '10', taskName: '', mode: 'active', providerId: '', modelName: '', prompt: '', llmConfidence: 0.50 }
   const provider = { id: '2122504598019956740', name: 'OortCloud', modelName: 'vision-default' }
   const llmProviders = ref([])
@@ -36,6 +37,8 @@ function harness(overrides = {}) {
     listSmartLlmProviders: async () => [provider],
     listSmartLlmModels: async () => ['vision-default', 'vision-alternative'],
     typeNames: { object_detection: '物体检测' },
+    isAudioAnnotationType,
+    getDataProject: async id => { requests.project.push(id); return { id, annotationType: 'object_detection' } },
     listDataProjects: async query => {
       requests.projects.push(query)
       return { records: query.includeGeneratedStatus ? [generated, ungenerated]
@@ -625,4 +628,19 @@ test('SmartAnnotation template and polling timer wire silent background polling 
   assert.match(component, /const pollActiveTask = \(\) => \{[\s\S]*?!document\.hidden[\s\S]*?refresh\(\{ silent: true \}\)/)
   assert.match(component, /document\.addEventListener\('visibilitychange', pollActiveTask\)/)
   assert.match(component, /document\.removeEventListener\('visibilitychange', pollActiveTask\)/)
+})
+
+test('audio datasets stay out of visual annotation and an audio deep link is not selected', async () => {
+  const audio = { id: '2122504598019956739', annotationName: '环境声音', annotationType: 'sound_classification', datasetGenerated: true }
+  const lookedUp = []
+  const ui = harness({
+    route: { query: { dataset: audio.id } },
+    listDataProjects: async () => ({ records: [generated, audio] }),
+    getDataProject: async id => { lookedUp.push(id); return { id, annotationType: id === audio.id ? audio.annotationType : 'object_detection' } }
+  })
+  await ui.openCreate()
+  assert.deepEqual(lookedUp, [audio.id])
+  assert.deepEqual(ui.state.datasets.value.map(row => row.id), [generated.id])
+  assert.equal(ui.state.form.datasetId, '')
+  assert.deepEqual(ui.requests.options, [])
 })

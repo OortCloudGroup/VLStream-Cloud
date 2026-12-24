@@ -216,13 +216,14 @@
 </template>
 
 <script setup>
+import { isAudioAnnotationType } from '@/utils/algorithmTaxonomy.mjs'
 import { translatePhrase as uiText } from '@/i18n'
 
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { annotationComputeNodes } from '@/utils/trainingComputeQueue.mjs'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { listDataProjects } from '@/api/dataManagement'
+import { getDataProject, listDataProjects } from '@/api/dataManagement'
 import { listSmartTasks, smartOptions, listSmartLlmProviders, listSmartLlmModels, createSmartTask, getSmartTask, smartPredictions, getSmartPrediction, fetchSmartPredictionImage, reviewSmartPrediction, confirmSmartBatch, confirmAllSmartPredictions, nextSmartRound, continueSmartLlm, rerunSmartLlmPilot, finishSmartTask, retrySmartTask, cancelSmartTask } from '@/api/smartAnnotation'
 import SmartAnnotationReview from './components/SmartAnnotationReview.vue'
 import TrainingComputeSelector from './components/TrainingComputeSelector.vue'
@@ -556,7 +557,7 @@ const searchDatasets = async keyword => {
     if (form.mode === 'llm') request.includeLlmAnnotationStatus = true
     const result = await listDataProjects(request)
     if (sequence === datasetSequence && creating.value) {
-      datasets.value = form.mode === 'llm' ? result.records : result.records.filter(dataset => typeNames[dataset.annotationType])
+      datasets.value = result.records.filter(dataset => !isAudioAnnotationType(dataset.annotationType) && (form.mode === 'llm' || typeNames[dataset.annotationType]))
     }
   } catch (error) {
     if (sequence === datasetSequence && creating.value) {
@@ -644,7 +645,15 @@ const changeMode = async () => {
 const openCreate = async () => {
   if (form.mode === 'llm') Object.assign(form, llmQualityDefaults)
   creating.value = true
-  if (route.query.dataset) form.datasetId = String(route.query.dataset)
+  if (route.query.dataset) {
+    const id = String(route.query.dataset)
+    form.datasetId = ''
+    try {
+      const project = await getDataProject(id)
+      if (!creating.value) return
+      if (!isAudioAnnotationType(project.annotationType)) form.datasetId = id
+    } catch (error) { handleError(error) }
+  }
   await changeMode()
 }
 

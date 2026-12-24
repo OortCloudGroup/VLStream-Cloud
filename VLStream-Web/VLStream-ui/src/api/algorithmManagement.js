@@ -47,6 +47,13 @@ export function getEnabledAlgorithmRepositories() {
   })
 }
 
+export const getAudioTestProviders = () => request.get('/vlsAlgorithm/audio/providers')
+export const getAudioTestProviderModels = providerId => request.get(`/vlsAlgorithm/audio/providers/${encodeURIComponent(String(providerId))}/models`, { silentError: true })
+export const runAudioAlgorithmTest = (algorithmId, formData) => request({
+  url: `/vlsAlgorithm/${encodeURIComponent(String(algorithmId))}/audio-test`, method: 'post', data: formData,
+  headers: { 'Content-Type': 'multipart/form-data' }, timeout: 180000, silentError: true
+})
+
 /**
  * Query algorithm
  * @param {string} repositoryType

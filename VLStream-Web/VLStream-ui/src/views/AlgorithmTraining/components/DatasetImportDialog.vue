@@ -7,8 +7,8 @@
     </el-form>
     <template v-if="method === 'local'">
       <el-alert :title="$tp('支持单文件 ≤4 GiB 断点续传；更大的文件会继续尝试，受存储容量和文件内容限制。')" type="info" :closable="false" />
-      <p class="import-tip">{{ $tp('支持 JPG/JPEG、PNG、BMP、MP4、MOV、ZIP。图片最多 4000 万像素。ZIP 支持 ZIP64，默认解压容量 32 GiB，最多 30000 个文件。上传完成后，系统会校验格式和标注。') }}</p>
-      <el-upload v-model:file-list="files" drag :auto-upload="false" multiple :limit="500" :disabled="uploading" :accept="annotated ? '.zip' : '.jpg,.jpeg,.png,.bmp,.mp4,.mov,.zip'"><p>{{ $tp('拖入文件或点击选择文件') }}</p><p class="import-tip">{{ $tp('恢复上传时重新选择同一原文件即可') }}</p></el-upload>
+      <p class="import-tip">{{ $tp(isAudio ? '支持 WAV、MP3、M4A、OGG、FLAC、WebM、ZIP。单条音频最大 25 MiB；带标注请使用 VLS 归档。' : '支持 JPG/JPEG、PNG、BMP、MP4、MOV、ZIP。图片最多 4000 万像素。ZIP 支持 ZIP64，默认解压容量 32 GiB，最多 30000 个文件。上传完成后，系统会校验格式和标注。') }}</p>
+      <el-upload v-model:file-list="files" drag :auto-upload="false" multiple :limit="500" :disabled="uploading" :accept="annotated ? '.zip' : isAudio ? AUDIO_ACCEPT + ',.zip' : '.jpg,.jpeg,.png,.bmp,.mp4,.mov,.zip'"><p>{{ $tp('拖入文件或点击选择文件') }}</p><p class="import-tip">{{ $tp('恢复上传时重新选择同一原文件即可') }}</p></el-upload>
       <input ref="directoryInput" type="file" webkitdirectory multiple hidden @change="selectDirectory" />
       <el-button v-if="!annotated" :disabled="uploading" @click="directoryInput.click()">{{ $tp('选择本地文件夹') }}</el-button>
       <div v-if="phase" class="transfer-progress"><span>{{ phase }}</span><el-progress :percentage="Math.min(100, Math.round(progress))" /><span class="import-tip">{{ currentName }}</span></div>
@@ -18,7 +18,7 @@
       <el-form label-width="110px"><el-form-item :label="$tp('数据来源')"><el-select v-model="sourceId" filterable :placeholder="$tp('选择已配置来源')" @change="sourceChanged"><el-option v-for="source in sources" :key="source.id" :value="source.id" :label="source.name" /></el-select><el-button link type="primary" @click="emit('sources')">{{ $tp('管理数据来源') }}</el-button><el-button link @click="loadSources">{{ $tp('刷新') }}</el-button></el-form-item>
         <template v-if="method === 's3'"><el-form-item :label="$tp('对象 / Prefix')"><el-input v-model="remotePath" :placeholder="$tp('填写来源 Prefix 内的对象键或目录前缀')" /></el-form-item><el-form-item :label="$tp('导入范围')"><el-radio-group v-model="directory"><el-radio :label="false">{{ $tp('单个文件 / ZIP') }}</el-radio><el-radio v-if="!annotated" :label="true">{{ $tp('目录内全部兼容文件') }}</el-radio></el-radio-group><el-button link type="primary" :disabled="!sourceId" @click="browse">{{ $tp('查看文件') }}</el-button></el-form-item><el-table v-if="remoteFiles.length" :data="remoteFiles" max-height="200" @row-click="row => { remotePath = row.key; directory = false }"><el-table-column prop="key" :label="$tp('对象键（点击选择）')" /><el-table-column :label="$tp('大小')" width="110"><template #default="{ row }">{{ size(row.size) }}</template></el-table-column></el-table><el-button v-if="nextToken" link @click="browse(true)">{{ $tp('下一页') }}</el-button></template>
       </el-form>
-      <p class="import-tip">{{ $tp('公开来源支持可直接下载的兼容图片、视频和 ZIP；GitHub blob、Hugging Face blob、Gitee blob 链接会转换为文件地址。登录/受限数据、Parquet/TAR、任意仓库首页暂不支持。') }}</p>
+      <p class="import-tip">{{ $tp(isAudio ? '请提供可直接下载的音频文件或 ZIP 归档链接。' : '公开来源支持可直接下载的兼容图片、视频和 ZIP；GitHub blob、Hugging Face blob、Gitee blob 链接会转换为文件地址。登录/受限数据、Parquet/TAR、任意仓库首页暂不支持。') }}</p>
       <el-button type="primary" :disabled="!sourceId" :loading="submitting" @click="remoteImport">{{ $tp('创建导入任务') }}</el-button>
     </template>
     <DatasetImportHistory ref="history" :dataset-id="datasetId" @completed="emit('completed')" />
@@ -28,7 +28,8 @@
 <script setup>
 import { translatePhrase as uiText } from '@/i18n'
 
-import { onUnmounted, ref, watch } from 'vue'
+import { isAudioAnnotationType, AUDIO_ACCEPT, AUDIO_EXTENSIONS } from '@/utils/algorithmTaxonomy.mjs'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { uploadDatasetFile } from '@/utils/datasetFileUpload'
 import * as api from '@/api/datasetImport'
@@ -42,7 +43,7 @@ const size = bytes => `${(Number(bytes || 0) / 1024 / 1024).toFixed(1)} MB`
 const pause = () => { stopped = true; controller?.abort(); phase.value = '已暂停，已完成的分片保留，可继续上传' }
 const close = () => { if (uploading.value) pause(); emit('update:modelValue', false) }
 const selectDirectory = event => {
-  const selected = Array.from(event.target.files || []).filter(file => /\.(jpg|jpeg|png|bmp|mp4|mov|zip)$/i.test(file.name))
+  const selected = Array.from(event.target.files || []).filter(file => isAudio.value ? [...AUDIO_EXTENSIONS, 'zip'].includes(file.name.split('.').pop().toLowerCase()) : /\.(jpg|jpeg|png|bmp|mp4|mov|zip)$/i.test(file.name))
   if (selected.length > 500) return ElMessage.warning(uiText('单次请选择不超过 500 个文件，可分批继续'))
   files.value = selected.map((file, index) => ({ name: file.webkitRelativePath || file.name, raw: file, uid: Date.now() + index })); event.target.value = ''
 }
@@ -83,6 +84,8 @@ const sourceChanged = () => { remotePath.value = sources.value.find(source => so
 const browse = async (next = false) => { try { const result = await api.browseDatasetSource(sourceId.value, remotePath.value, next === true ? nextToken.value : undefined); remoteFiles.value = result.files; nextToken.value = result.nextToken } catch (error) { ElMessage.error(error.message) } }
 const remoteImport = async () => { submitting.value = true; try { await api.importRemoteDataset({ datasetId: props.datasetId, sourceId: sourceId.value, path: remotePath.value, directory: method.value === 's3' && directory.value, annotationFormat: annotated.value ? annotationFormat.value : 'none' }); ElMessage.success(uiText('已创建后台导入任务')); history.value?.refresh() } catch (error) { ElMessage.error(error.message) } finally { submitting.value = false } }
 watch(() => props.modelValue, async visible => { if (visible) { if (props.initialSource) method.value = props.initialSource.sourceType; await loadSources(); if (props.initialSource) { if (!sources.value.some(item => item.id === props.initialSource.id)) sources.value.push(props.initialSource); sourceId.value = props.initialSource.id; sourceChanged() } } }, { immediate: true })
+const isAudio = computed(() => isAudioAnnotationType(props.annotationType))
+watch(() => props.datasetId, () => { files.value = []; annotationFormat.value = 'vls' })
 watch(annotated, value => { if (value) directory.value = false })
 onUnmounted(pause)
 </script>
