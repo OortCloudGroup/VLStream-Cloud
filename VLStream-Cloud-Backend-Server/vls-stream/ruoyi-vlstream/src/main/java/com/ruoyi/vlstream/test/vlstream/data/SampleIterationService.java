@@ -59,10 +59,16 @@ public class SampleIterationService {
         @NotNull @Size(max = 300) private String note = "";
     }
 
+    private void requireVision(Long id) {
+        if (AnnotationTaskType.isAudioCode(data.project(id).getAnnotationType()))
+            throw new ServiceException("音频数据集不支持图片回流、合成审核或图像增强");
+    }
+
     public Map<String, Object> mark(Long id, ReturnRequest request) {
         requireKind(request.kind);
         return new TransactionTemplate(transactions).execute(tx -> {
             data.lockDatasetForTask(id);
+            requireVision(id);
             List<AnnotationImage> selected = data.requireSelection(id, request.ids);
             int count = 0;
             for (AnnotationImage sample : selected) {
@@ -83,7 +89,7 @@ public class SampleIterationService {
     }
 
     public Map<String, Object> upload(Long id, String kind, MultipartFile file) throws IOException {
-        data.project(id);
+        requireVision(id);
         boolean synthetic = "synthetic".equals(kind);
         if (!synthetic) requireKind(kind);
         String name = DataTransferService.safeName(file.getOriginalFilename());
@@ -97,6 +103,7 @@ public class SampleIterationService {
         try {
             keep = Boolean.TRUE.equals(new TransactionTemplate(transactions).execute(tx -> {
                 data.lockDatasetForTask(id);
+                requireVision(id);
                 String tenant = data.tenant();
                 if (synthetic) {
                     if (jdbc.queryForObject("SELECT COUNT(*) FROM vls_synthetic_review WHERE tenant_id=? AND dataset_id=? "
@@ -139,7 +146,7 @@ public class SampleIterationService {
     }
 
     public Map<String, Object> list(Long id, String state, int page, int size) {
-        data.project(id);
+        requireVision(id);
         String tenant = data.tenant();
         String filter = " FROM vls_synthetic_review WHERE tenant_id=? AND dataset_id=? AND state=?";
         Long total = jdbc.queryForObject("SELECT COUNT(*)" + filter, Long.class, tenant, id, state);
@@ -158,7 +165,7 @@ public class SampleIterationService {
     }
 
     public void review(Long id, String reviewId, Review request) throws IOException {
-        data.project(id);
+        requireVision(id);
         String tenant = data.tenant();
         boolean pass = request.realistic && request.relevant;
         if (!pass && request.note.trim().isEmpty()) throw new ServiceException("驳回时请填写理由");
@@ -171,6 +178,7 @@ public class SampleIterationService {
         if (pass && !info.getSha256().equals(row.get("sha256"))) throw new ServiceException("图片内容已改变，请重新上传审核");
         new TransactionTemplate(transactions).execute(tx -> {
             data.lockDatasetForTask(id);
+            requireVision(id);
             String actor = LoginHelper.getUsername();
             if (jdbc.update("UPDATE vls_synthetic_review SET state=?,realistic=?,relevant=?,note=?,reviewed_by=?,reviewed_at=NOW()" + condition,
                 pass ? "approved" : "rejected", request.realistic, request.relevant, request.note.trim(), actor, tenant, id, reviewId) != 1)
@@ -210,6 +218,7 @@ public class SampleIterationService {
         Set<String> operations = new LinkedHashSet<>(request.operations);
         if (!SampleTransform.OPERATIONS.containsAll(operations) || operations.size() * request.ids.size() > 50)
             throw new ServiceException("增强操作无效或超过每批 50 张的上限");
+        requireVision(id);
         String kind = data.project(id).getAnnotationType();
         List<AnnotationImage> sources = data.requireSelection(id, request.ids);
         Map<Long, String> revisions = new HashMap<>();
@@ -256,6 +265,7 @@ public class SampleIterationService {
             // No object I/O while holding the dataset lock. Recheck all inputs before committing the batch.
             Set<String> kept = new TransactionTemplate(transactions).execute(tx -> {
                 data.lockDatasetForTask(id);
+                requireVision(id);
                 if (!kind.equals(data.project(id).getAnnotationType())) throw new ServiceException("标注类型已变更");
                 for (AnnotationImage source : data.requireSelection(id, request.ids)) {
                     if (!revision(source, labels(id, source.getId())).equals(revisions.get(source.getId())))
@@ -321,7 +331,7 @@ public class SampleIterationService {
     }
 
     public List<Map<String, Object>> stats(Long id) {
-        data.project(id);
+        requireVision(id);
         return jdbc.query("SELECT return_kind,COUNT(*) total,SUM(marked) annotated,"
             + "SUM(CASE WHEN quality_status NOT IN ('low','excluded') THEN marked ELSE 0 END) usable,"
             + "SUM(quality_status='accepted') accepted,SUM(quality_status='pending') pending,"

@@ -42,7 +42,9 @@ public class AlgorithmDraftService {
             .put("category", request.getCategory().getDescription())
             .put("description", StringUtils.trimToEmpty(request.getDescription()))
             .put("language", StringUtils.defaultIfBlank(request.getLanguage(), "zh-CN"));
-        String answer = chat.generateAlgorithmDraft(provider, INSTRUCTIONS, input.toString());
+        String instructions = request.getCategory().isAudio() ? INSTRUCTIONS
+            + "简述语音或声学用途，以波形、声谱或麦克风构图，不要使用监控或目标检测画面。" : INSTRUCTIONS;
+        String answer = chat.generateAlgorithmDraft(provider, instructions, input.toString());
         JsonNode result = readResult(answer);
         JsonNode field = result.path("description");
         String description = field.isTextual() ? field.textValue().trim() : "";

@@ -1,5 +1,6 @@
 package com.ruoyi.vlstream.test.vlstream.service;
 
+import com.ruoyi.vlstream.test.vlstream.enums.AlgorithmCategoryEnum;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -132,6 +133,18 @@ public class AlgorithmCatalogService {
     }
 
     public Page<Algorithm> algorithmPage(Long categoryId, String keyword, String type, long current, long size) {
+        return algorithmPage(categoryId, keyword, type, null, current, size);
+    }
+
+    public Page<Algorithm> algorithmPage(Long categoryId, String keyword, String type, String modality, long current, long size) {
+        String mode = modality == null ? "" : modality.trim().toLowerCase(java.util.Locale.ROOT);
+        type = type == null ? "" : type.trim();
+        List<String> codes = mode.isEmpty() ? null : AlgorithmCategoryEnum.codesByModality(mode);
+        if (codes != null && codes.isEmpty()) throw new ServiceException("算法模态筛选参数不合法");
+        if (codes != null && !type.isEmpty()) {
+            if (!codes.contains(type)) return new Page<>(Math.max(1, current), Math.max(1, Math.min(100, size)));
+            codes = null;
+        }
         List<AlgorithmRepository> rows = categories();
         Set<Long> visible = rows.stream().filter(row -> Integer.valueOf(1).equals(row.getStatus()))
             .map(AlgorithmRepository::getId).collect(Collectors.toSet());
@@ -151,12 +164,14 @@ public class AlgorithmCatalogService {
         Page<Algorithm> page = new Page<>(Math.max(1, current), Math.max(1, Math.min(100, size)));
         if (visible.isEmpty()) return page;
         if (shared != null && shared.available()) {
-            return shared.page(page, visible, keyword == null ? null : keyword.trim(), type);
+            String search = keyword == null ? null : keyword.trim();
+            return codes == null ? shared.page(page, visible, search, type) : shared.page(page, visible, search, type, codes);
         }
         return algorithms.selectPage(page, new LambdaQueryWrapper<Algorithm>()
             .in(Algorithm::getRepositoryId, visible)
             .like(keyword != null && !keyword.trim().isEmpty(), Algorithm::getName, keyword == null ? null : keyword.trim())
-            .eq(type != null && !type.isEmpty(), Algorithm::getCategory, type)
+            .in(codes != null, Algorithm::getCategory, codes)
+            .eq(!type.isEmpty(), Algorithm::getCategory, type)
             .orderByDesc(Algorithm::getCreateTime, Algorithm::getId));
     }
 

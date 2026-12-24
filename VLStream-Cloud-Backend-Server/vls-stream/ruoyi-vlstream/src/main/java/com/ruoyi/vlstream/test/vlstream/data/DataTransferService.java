@@ -29,9 +29,10 @@ public class DataTransferService {
     private String tempDirectory;
 
     public Map<String, Object> upload(Long projectId, MultipartFile[] files, String source) {
-        data.project(projectId);
+        String task = data.project(projectId).getAnnotationType();
         if (files == null || files.length == 0 || files.length > 100) throw new ServiceException("每次支持导入 1 至 100 个文件");
         if (source == null || source.trim().isEmpty() || source.length() > 128) throw new ServiceException("来源不能为空且不能超过 128 字符");
+        for (MultipartFile file : files) AudioMedia.check(task, safeName(file.getOriginalFilename()), null);
         List<Map<String, Object>> results = new ArrayList<>();
         for (MultipartFile file : files) {
             String filename = file.getOriginalFilename();
@@ -99,6 +100,12 @@ public class DataTransferService {
                 JsonNode shape = json.readTree(instance.getAnnotationData());
                 if (shape == null || !shape.isObject() || shape.isEmpty()) return "标注数据为空或格式无效";
                 if (instance.getLabelId() == null) return "标注缺少类别";
+                if ("audio".equals(mediaType)) {
+                    String kind = shape.path("kind").asText();
+                    if (!AnnotationTaskType.isAudioCode(kind)) return "音频标注类型无效";
+                    AnnotationPayloads.validateAudio(AnnotationTaskType.of(kind),
+                        AnnotationPayloads.read(kind, Collections.singletonList(instance), json), null);
+                }
                 if (instance.getAnnotationType() != null && "rect".equals(instance.getAnnotationType().name())) {
                     for (String key : Arrays.asList("x", "y", "width", "height"))
                         if (!shape.has(key) || !shape.get(key).isNumber()) return "矩形标注缺少有效坐标";
@@ -175,6 +182,8 @@ public class DataTransferService {
             if (entries.isEmpty()) throw new ServiceException("ZIP 内没有可导入文件");
             // Validate all files and hashes before the first storage/database write.
             Map<String, SampleMediaInspector.Inspection> inspections = new LinkedHashMap<>();
+            String task = data.project(projectId).getAnnotationType();
+            for (String name : entries.keySet()) AudioMedia.check(task, name, null);
             for (Map.Entry<String, Path> entry : entries.entrySet()) inspections.put(entry.getKey(), inspector.inspect(safeName(entry.getKey()), Files.readAllBytes(entry.getValue())));
             if (manifest != null) {
                 for (AnnotationImage sample : manifest.getSamples()) {

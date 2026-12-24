@@ -201,6 +201,7 @@ public class HubPublicationArtifacts {
         return file;
     }
     private static String annotationType(AlgorithmCategoryEnum category) {
+        if (category != null && category.isAudio()) throw new ServiceException("音频算法不支持视觉模型发布");
         if (category == AlgorithmCategoryEnum.detect || category == AlgorithmCategoryEnum.personDetect) return "object_detection";
         if (category == AlgorithmCategoryEnum.classify) return "image_classification";
         if (category == AlgorithmCategoryEnum.segment) return "instance_segmentation";
@@ -208,6 +209,7 @@ public class HubPublicationArtifacts {
         return null;
     }
     private static String category(String type) {
+        if (com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType.isAudioCode(type)) throw new ServiceException("音频模型和数据集不支持视觉发布");
         if ("object_detection".equals(type)) return "目标检测";
         if ("image_classification".equals(type)) return "图像分类";
         if ("instance_segmentation".equals(type)) return "实例分割";

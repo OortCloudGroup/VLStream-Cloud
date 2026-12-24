@@ -23,7 +23,9 @@ public enum AlgorithmAnnotationTypeEnum {
 	circle("circle", "圆形"),
 	polygon("polygon", "多边形"),
 	classification("classification", "整图分类"),
-	mask("mask", "像素掩膜");
+	mask("mask", "像素掩膜"),
+    audio_label("audio_label", "音频分类"),
+    audio_text("audio_text", "音频文本");
 
 	@EnumValue
 	private final String code;

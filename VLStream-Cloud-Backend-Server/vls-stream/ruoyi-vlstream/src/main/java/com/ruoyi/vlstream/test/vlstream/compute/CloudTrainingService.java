@@ -71,6 +71,7 @@ public class CloudTrainingService {
         }
         if (algorithm == null && sharedAlgorithms != null) algorithm = sharedAlgorithms.visible(training.getAlgorithmId());
         AnnotationTaskType type = AnnotationTaskType.of(dataset.getAnnotationType());
+        if (type.isAudio() || (algorithm != null && "audio".equals(algorithm.getModality()))) throw new ServiceException("音频算法/数据集暂不支持启动 YOLO 视觉训练");
         if (algorithm == null || algorithm.getCategory() == null || !type.getModelTask().equals(algorithm.getCategory().getCode())) throw new ServiceException("算法不存在、无权访问或与数据集标注类型不匹配");
         String baseModel = resolveBaseModel(request.getModelSource(), algorithm.getPtModelFilePath(), type.getModelTask());
         if(companyShared)baseModel=sharedQueue.verifyBaseModel(baseModel,type.getCode(),taskOwner);

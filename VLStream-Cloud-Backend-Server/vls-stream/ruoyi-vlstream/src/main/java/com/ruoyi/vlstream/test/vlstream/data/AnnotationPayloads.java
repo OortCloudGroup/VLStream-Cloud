@@ -14,6 +14,10 @@ public final class AnnotationPayloads {
 
     public static void validate(String kind, List<SmartAnnotationRequests.Box> regions, Integer width, Integer height) {
         AnnotationTaskType task = AnnotationTaskType.of(kind);
+        if (task.isAudio()) {
+            validateAudio(task, regions, null);
+            return;
+        }
         if (regions == null || regions.isEmpty() || regions.size() > 1000) throw new ServiceException("请完成标注后确认；没有目标的图片可以跳过");
         if (width == null || height == null) throw new ServiceException("图片尺寸缺失");
         AnnotationMask.checkDimensions(width, height);
@@ -47,6 +51,32 @@ public final class AnnotationPayloads {
         if (semantic != null && semantic.cardinality() != width * height) throw new ServiceException("语义分割仍有未分配类别的像素，请填充剩余区域后确认");
     }
 
+    public static void validateAudio(AnnotationTaskType task, List<SmartAnnotationRequests.Box> regions, Long durationMs) {
+        if (!task.isAudio() || regions == null || regions.isEmpty() || regions.size() > 1000)
+            throw new ServiceException("请提供 1 至 1000 条音频标注");
+        double limit = durationMs == null || durationMs <= 0 ? Double.MAX_VALUE : durationMs / 1000.0 + 0.5;
+        for (SmartAnnotationRequests.Box region : regions) {
+            if (region == null || region.getLabelId() == null || region.getLabelId() <= 0) throw new ServiceException("请选择音频标签");
+            Double start = region.getStartSec(), end = region.getEndSec();
+            for (Double time : new Double[]{start, end}) {
+                if (time != null && (!Double.isFinite(time) || time < 0 || time > limit)) throw new ServiceException("时间点超出音频范围");
+            }
+            if (start != null && end != null && end <= start) throw new ServiceException("结束时间须晚于开始时间");
+            Double confidence = region.getConfidence();
+            if (confidence != null && (!Double.isFinite(confidence) || confidence < 0 || confidence > 1)) throw new ServiceException("置信度必须介于0和1之间");
+            checkText(region.getTranscript(), 10000, task.isAudioText(), "原文");
+            checkText(region.getTranslatedText(), 10000, task == AnnotationTaskType.SPEECH_TRANSLATION, "译文");
+            checkText(region.getTargetLanguage(), 50, false, "目标语言");
+            checkText(region.getSpeaker(), 100, false, "说话人");
+            checkText(region.getNote(), 1000, false, "备注");
+        }
+    }
+
+    private static void checkText(String text, int limit, boolean required, String field) {
+        if (required && !DataManagementService.hasText(text)) throw new ServiceException(field + "不能为空");
+        if (text != null && text.length() > limit) throw new ServiceException(field + "不能超过" + limit + "字符");
+    }
+
     private static int integer(Double value) {
         if (value == null || !Double.isFinite(value) || value != Math.rint(value) || value > Integer.MAX_VALUE || value < Integer.MIN_VALUE)
             throw new ServiceException("像素掩膜坐标和尺寸必须为整数");
@@ -55,13 +85,23 @@ public final class AnnotationPayloads {
 
     public static AlgorithmAnnotationTypeEnum geometry(String kind) {
         AnnotationTaskType task = AnnotationTaskType.of(kind);
+        if (task.isAudioLabel()) return AlgorithmAnnotationTypeEnum.audio_label;
+        if (task.isAudioText()) return AlgorithmAnnotationTypeEnum.audio_text;
         return task == AnnotationTaskType.CLASSIFICATION ? AlgorithmAnnotationTypeEnum.classification
             : task.isMask() ? AlgorithmAnnotationTypeEnum.mask : AlgorithmAnnotationTypeEnum.rect;
     }
 
     public static Map<String, Object> content(String kind, SmartAnnotationRequests.Box region) {
         Map<String, Object> content = new LinkedHashMap<>(); content.put("kind", kind);
-        if (AnnotationTaskType.of(kind) != AnnotationTaskType.CLASSIFICATION) {
+        if (AnnotationTaskType.isAudioCode(kind)) {
+            if (region.getStartSec() != null) content.put("startSec", region.getStartSec());
+            if (region.getEndSec() != null) content.put("endSec", region.getEndSec());
+            if (region.getTranscript() != null) content.put("transcript", region.getTranscript());
+            if (region.getTranslatedText() != null) content.put("translatedText", region.getTranslatedText());
+            if (region.getTargetLanguage() != null) content.put("targetLanguage", region.getTargetLanguage());
+            if (region.getSpeaker() != null) content.put("speaker", region.getSpeaker());
+            if (region.getNote() != null) content.put("note", region.getNote());
+        } else if (AnnotationTaskType.of(kind) != AnnotationTaskType.CLASSIFICATION) {
             content.put("x", region.getX()); content.put("y", region.getY()); content.put("width", region.getWidth()); content.put("height", region.getHeight());
             if (AnnotationTaskType.of(kind).isMask()) { content.put("maskEncoding", "png-base64"); content.put("maskData", region.getMaskData()); }
             else content.put("rotation", 0);
@@ -76,7 +116,17 @@ public final class AnnotationPayloads {
                 JsonNode value = json.readTree(instance.getAnnotationData());
                 SmartAnnotationRequests.Box region = new SmartAnnotationRequests.Box(); region.setLabelId(instance.getLabelId());
                 region.setConfidence(instance.getConfidence() == null ? null : instance.getConfidence().doubleValue());
-                if (AnnotationTaskType.of(kind) == AnnotationTaskType.CLASSIFICATION) {
+                if (AnnotationTaskType.isAudioCode(kind)) {
+                    if (instance.getAnnotationType() != geometry(kind) || !kind.equals(value.path("kind").asText()))
+                        throw new ServiceException("音频标注与当前任务不匹配");
+                    region.setStartSec(number(value, "startSec"));
+                    region.setEndSec(number(value, "endSec"));
+                    region.setTranscript(value.path("transcript").asText(null));
+                    region.setTranslatedText(value.path("translatedText").asText(null));
+                    region.setTargetLanguage(value.path("targetLanguage").asText(null));
+                    region.setSpeaker(value.path("speaker").asText(null));
+                    region.setNote(value.path("note").asText(null));
+                } else if (AnnotationTaskType.of(kind) == AnnotationTaskType.CLASSIFICATION) {
                     if (instance.getAnnotationType() != AlgorithmAnnotationTypeEnum.classification) throw new ServiceException("历史标注不是整图类别，请重新确认分类");
                 } else if (instance.getAnnotationType() == AlgorithmAnnotationTypeEnum.circle && AnnotationTaskType.of(kind) == AnnotationTaskType.DETECTION) {
                     double radius = value.path("r").asDouble(-1);

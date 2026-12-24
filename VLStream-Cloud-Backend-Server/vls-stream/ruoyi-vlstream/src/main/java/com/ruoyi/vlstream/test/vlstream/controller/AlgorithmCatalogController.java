@@ -41,9 +41,10 @@ public class AlgorithmCatalogController {
     public R<Page<Algorithm>> algorithms(@RequestParam(required = false) Long categoryId,
                                         @RequestParam(required = false) String keyword,
                                         @RequestParam(required = false) String type,
+                                        @RequestParam(required = false) String modality,
                                         @RequestParam(defaultValue = "1") long current,
                                         @RequestParam(defaultValue = "24") long size) {
-        Page<Algorithm> page = catalog.algorithmPage(categoryId, keyword, type, current, size);
+        Page<Algorithm> page = catalog.algorithmPage(categoryId, keyword, type, modality, current, size);
         page.getRecords().forEach(covers::prepare);
         return R.data(page);
     }

@@ -8,6 +8,8 @@
 
 package com.ruoyi.vlstream.test.vlstream.service.impl;
 
+import com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType;
+import com.ruoyi.vlstream.test.vlstream.data.AnnotationPayloads;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -325,7 +327,13 @@ public class VlsAnnotationInstanceServiceImpl extends BaseServiceImpl<VlsAnnotat
 		if (removal && "object_detection".equals(project.getAnnotationType())) return;
 		AnnotationImage image = dataManagementService.sample(annotationId, imageId);
 		if ("video".equals(image.getMediaType())) throw new com.ruoyi.common.exception.ServiceException("视频需先切图后再标注");
-		Integer width = image.getMediaWidth(), height = image.getMediaHeight();
+        if (AnnotationTaskType.isAudioCode(project.getAnnotationType())) {
+            if (!"audio".equals(image.getMediaType())) throw new com.ruoyi.common.exception.ServiceException("请选择音频样本");
+            AnnotationPayloads.validateAudio(AnnotationTaskType.of(project.getAnnotationType()),
+                AnnotationPayloads.read(project.getAnnotationType(), values, objectMapper), image.getMediaDurationMs());
+            return;
+        }
+        Integer width = image.getMediaWidth(), height = image.getMediaHeight();
 		if (width == null || height == null || width <= 0 || height <= 0) {
 			try (java.io.InputStream input = dataMediaStorage.read(image.getLocalPath()); java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream()) {
 				byte[] buffer = new byte[32768]; int count;

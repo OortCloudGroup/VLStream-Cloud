@@ -11,7 +11,7 @@ final class AssistantOperationCommand {
     private static final String PREFIX = "^(?:请(?:帮我)?|帮我|麻烦(?:帮我)?)?\\s*";
     private static final String BEFORE_NAME = "(?:\\s+|[，,]?\\s*(?:名为|名叫|名称为|名称叫|名字叫|叫|命名为)\\s*|(?=[「“\"]))";
     private static final Pattern CREATE = pattern("(?:新建|新增|创建|添加)(?:一?个)?\\s*" + KIND + BEFORE_NAME + VALUE);
-    private static final Pattern TYPED_DATASET = pattern("(?:新建|新增|创建|添加)(?:一?个)?\\s*(图像分类|物体检测|目标检测|实例分割|语义分割)数据集" + BEFORE_NAME + VALUE);
+    private static final Pattern TYPED_DATASET = pattern("(?:新建|新增|创建|添加)(?:一?个)?\\s*(图像分类|物体检测|目标检测|实例分割|语义分割|语音识别|语音合成|声音分类|声纹识别|语音唤醒|语音翻译)数据集" + BEFORE_NAME + VALUE);
     private static final Pattern CHILD = pattern("在(?:算法分类|父分类)\\s*" + VALUE
         + "\\s*(?:下面|下)(?:新建|新增|创建|添加)(?:一个)?子分类" + BEFORE_NAME + VALUE);
     private static final Pattern RENAME = pattern("(?:把|将)?\\s*" + KIND + "\\s*" + VALUE + "\\s*(?:的名称)?(?:重命名为|改名为|改为|改成|改名叫)\\s*" + VALUE);

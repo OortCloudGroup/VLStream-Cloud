@@ -37,11 +37,14 @@ public class DatasetAnnotationEditor {
         DatasetSnapshot snapshot = data.snapshot(datasetId);
         AnnotationImage image = data.sample(datasetId, sampleId);
         List<AnnotationInstance> own = snapshot.getInstances().stream().filter(instance -> sampleId.equals(instance.getImageId())).collect(Collectors.toList());
-        int[] dimensions = dimensions(image);
+        boolean audio = AnnotationTaskType.isAudioCode(snapshot.getAnnotationType());
+        int[] dimensions = audio ? new int[]{0, 0} : dimensions(image);
         List<SmartAnnotationRequests.Box> regions; String legacyError = null;
         try { regions = AnnotationPayloads.read(snapshot.getAnnotationType(), own, json); }
         catch (ServiceException incompatible) { regions = Collections.emptyList(); legacyError = incompatible.getMessage(); }
         return DataManagementService.map("annotationType", snapshot.getAnnotationType(), "imageId", sampleId.toString(), "imageName", image.getImageName(),
+            "mediaType", image.getMediaType(), "mediaDurationMs", image.getMediaDurationMs(),
+            "audioSampleRate", image.getAudioSampleRate(), "audioChannels", image.getAudioChannels(),
             "previewUrl", storage.preview(image.getLocalPath()), "width", dimensions[0], "height", dimensions[1], "regions", regions,
             "labels", snapshot.getLabels(), "revision", revision(image, own), "legacyError", legacyError);
     }
@@ -59,14 +62,19 @@ public class DatasetAnnotationEditor {
             DataRequests.Version backup = new DataRequests.Version(); backup.setName("历史标注格式备份 · " + image.getImageName().substring(0, Math.min(60, image.getImageName().length())));
             backup.setDescription("用户确认替换旧标注格式前自动保存"); data.saveVersion(datasetId, backup);
         }
-        int[] dimensions = dimensions(image);
-        if (!request.getBoxes().isEmpty()) AnnotationPayloads.validate(snapshot.getAnnotationType(), request.getBoxes(), dimensions[0], dimensions[1]);
+        AnnotationTaskType task = AnnotationTaskType.of(snapshot.getAnnotationType());
+        if (task.isAudio()) {
+            AnnotationPayloads.validateAudio(task, request.getBoxes(), image.getMediaDurationMs());
+        } else {
+            int[] dimensions = dimensions(image);
+            if (!request.getBoxes().isEmpty()) AnnotationPayloads.validate(snapshot.getAnnotationType(), request.getBoxes(), dimensions[0], dimensions[1]);
+        }
         data.validateAnnotationOwner(datasetId, sampleId, request.getBoxes().stream().map(SmartAnnotationRequests.Box::getLabelId).collect(Collectors.toList()));
         List<AnnotationInstance> saved = new ArrayList<>();
         for (SmartAnnotationRequests.Box region : request.getBoxes()) {
             AnnotationInstance instance = new AnnotationInstance(); instance.setTenantId(data.tenant()); instance.setAnnotationId(datasetId); instance.setImageId(sampleId);
             instance.setLabelId(region.getLabelId()); instance.setAnnotationType(AnnotationPayloads.geometry(snapshot.getAnnotationType()));
-            instance.setAnnotationData(data.writeJson(AnnotationPayloads.content(snapshot.getAnnotationType(), region))); instance.setVerified(1); instance.setConfidence(BigDecimal.ONE); saved.add(instance);
+            instance.setAnnotationData(data.writeJson(AnnotationPayloads.content(snapshot.getAnnotationType(), region))); instance.setVerified(1); instance.setConfidence(task.isAudio() && region.getConfidence() != null ? BigDecimal.valueOf(region.getConfidence()) : BigDecimal.ONE); saved.add(instance);
         }
         annotations.batchSaveAnnotations(datasetId, sampleId, saved);
     }

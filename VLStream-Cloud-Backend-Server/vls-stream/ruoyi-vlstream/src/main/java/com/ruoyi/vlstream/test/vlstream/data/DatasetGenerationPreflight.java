@@ -17,7 +17,13 @@ public class DatasetGenerationPreflight {
     private final SampleMediaInspector inspector;
     private final ObjectMapper json;
 
+    static void requireVision(DatasetSnapshot snapshot) {
+        if (AnnotationTaskType.isAudioCode(snapshot.getAnnotationType()))
+            throw new ServiceException("音频数据集暂不支持生成 YOLO 视觉训练包，请使用数据集版本导出音频归档");
+    }
+
     public DatasetGenerationReport check(Long id, DatasetSnapshot current) throws IOException {
+        requireVision(current);
         DatasetGenerationReport report = new DatasetGenerationReport();
         report.setDatasetId(id.toString()); report.setOriginalJson(json.writeValueAsString(current));
         DatasetSnapshot prepared = json.readValue(report.getOriginalJson(), DatasetSnapshot.class);

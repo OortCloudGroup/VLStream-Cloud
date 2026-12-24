@@ -38,7 +38,10 @@ public class SharedAlgorithmCatalog {
     }
 
     public List<AlgorithmRepository> categories(List<AlgorithmRepository> owned) {
-        if (!available()) return owned;
+        if (!available()) {
+            owned.stream().filter(SharedAlgorithmCatalog::audioPreset).forEach(row -> row.setCatalogReadOnly(true));
+            return owned;
+        }
         Map<Long, Long> aliases = owned.stream().filter(row -> row.getSharedCatalogId() != null)
             .collect(Collectors.toMap(AlgorithmRepository::getId, AlgorithmRepository::getSharedCatalogId));
         List<AlgorithmRepository> result = owned.stream().filter(row -> row.getSharedCatalogId() == null)
@@ -53,9 +56,15 @@ public class SharedAlgorithmCatalog {
     }
 
     public Page<Algorithm> page(Page<Algorithm> page, Set<Long> repositoryIds, String keyword, String category) {
+        return page(page, repositoryIds, keyword, category, null);
+    }
+
+    public Page<Algorithm> page(Page<Algorithm> page, Set<Long> repositoryIds, String keyword, String category,
+                                List<String> categories) {
         if (!available()) throw new ServiceException("缺少可信算法库访问上下文");
-        IPage<Algorithm> result = algorithms.selectSharedCatalogPage(page, TenantContextHolder.getTenantId(),
-            repositoryIds, keyword, category);
+        IPage<Algorithm> result = categories == null ? algorithms.selectSharedCatalogPage(page, TenantContextHolder.getTenantId(),
+            repositoryIds, keyword, category) : algorithms.selectSharedCatalogPage(page, TenantContextHolder.getTenantId(),
+            repositoryIds, keyword, category, categories);
         page.setRecords(result.getRecords());
         return page;
     }
@@ -92,11 +101,15 @@ public class SharedAlgorithmCatalog {
         return ids;
     }
 
+    private static boolean audioPreset(AlgorithmRepository repository) {
+        return repository.getSharedCatalogId() != null && "智能语音".equals(repository.getName());
+    }
+
     public void checkAlgorithmWritable(Algorithm algorithm) {
-        if (multiTenant && Boolean.TRUE.equals(algorithm.getCatalogSeed())) throw new ServiceException("系统预置算法为只读");
+        if ((multiTenant || "audio".equals(algorithm.getModality())) && Boolean.TRUE.equals(algorithm.getCatalogSeed())) throw new ServiceException("系统预置算法为只读");
     }
 
     public void checkCatalogWritable(AlgorithmRepository repository) {
-        if (multiTenant && repository.getSharedCatalogId() != null) throw new ServiceException("系统预置算法库为只读");
+        if ((multiTenant && repository.getSharedCatalogId() != null) || audioPreset(repository)) throw new ServiceException("系统预置算法库为只读");
     }
 }

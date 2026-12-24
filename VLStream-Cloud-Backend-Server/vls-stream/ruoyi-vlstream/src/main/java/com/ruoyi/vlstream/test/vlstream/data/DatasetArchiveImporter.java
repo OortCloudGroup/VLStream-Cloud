@@ -28,6 +28,8 @@ public class DatasetArchiveImporter {
     @Value("${vlstream.data-management.max-unpacked-bytes:34359738368}") private long maxUnpackedBytes=32L*1024*1024*1024;
 
     public Map<String,Object> importFile(Long datasetId,Path file,String filename,String format,String sourceName,LongConsumer progress) throws IOException {
+        String task = data.project(datasetId).getAnnotationType();
+        AudioMedia.check(task, filename, format);
         if(!filename.toLowerCase(Locale.ROOT).endsWith(".zip")) {
             if(!"none".equals(format))throw new ServiceException("带标注导入请选择同时包含媒体和标注文件的 ZIP 归档");
             SampleMediaInspector.Inspection inspection=inspector.inspectFile(filename,file);
@@ -46,7 +48,8 @@ public class DatasetArchiveImporter {
             Map<String,Path> entries=extract(file,directory,progress);
             Map<String,Path> media=new LinkedHashMap<>();
             entries.forEach((name,path)->{if(isMedia(name))media.put(name,path);});
-            if(media.isEmpty()) throw new ServiceException("ZIP 内没有支持的图片或视频");
+            if(media.isEmpty()) throw new ServiceException("ZIP 内没有支持的图片、视频或音频");
+            for (String name : media.keySet()) AudioMedia.check(task, name, format);
             DatasetSnapshot manifest=null;
             if("vls".equals(format)) {
                 String manifestName=entries.keySet().stream().filter(k->k.equals("vls-samples.json")||k.endsWith("/vls-samples.json")).findFirst().orElseThrow(()->new ServiceException("未找到 vls-samples.json"));
@@ -159,6 +162,6 @@ public class DatasetArchiveImporter {
         AnnotationLabel label=new AnnotationLabel();label.setId(index+1L);label.setName(name.toString());label.setColor("#409eff");return label;
     }
     private void cleanup(String key) {try{storage.remove(key);}catch(RuntimeException ignored){} }
-    static boolean isMedia(String name) {return name.matches("(?i).+\\.(jpg|jpeg|png|bmp|mp4|mov)$");}
+    static boolean isMedia(String name) {return name.matches("(?i).+\\.(jpg|jpeg|png|bmp|mp4|mov)$") || AudioMedia.audio(name);}
     private String suffix(String name){return name.substring(name.lastIndexOf('.')).toLowerCase(Locale.ROOT);}
 }

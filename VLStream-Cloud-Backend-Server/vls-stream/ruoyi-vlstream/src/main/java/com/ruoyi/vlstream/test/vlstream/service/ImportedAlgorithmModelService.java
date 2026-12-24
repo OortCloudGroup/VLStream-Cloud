@@ -51,6 +51,7 @@ public class ImportedAlgorithmModelService {
 
     /** Validates an existing model record and both of its immutable, tenant-scoped archive objects. */
     public boolean readyForAnnotation(AlgorithmModel model, String annotationType) {
+        if (AnnotationTaskType.isAudioCode(annotationType)) return false;
         String tenant = ModelArtifactObjectStore.tenant();
         if (!tenant.equals(model.getTenantId()) || model.getId() == null || model.getTrainingId() != null
             || !"pt".equals(model.getModelFormat()) || !annotationType.equals(model.getAnnotationType())
@@ -64,6 +65,14 @@ public class ImportedAlgorithmModelService {
 
     public AlgorithmModel importModel(Long algorithmId, String annotationType, String modelName, Integer version,
                                       String description, MultipartFile pt, MultipartFile dataYaml) throws IOException {
+        if (AnnotationTaskType.isAudioCode(annotationType)) {
+            String name = pt == null ? null : pt.getOriginalFilename();
+            if (name == null || !name.matches("(?i).+\\.(pt|pth|onnx|bin|safetensors|zip)"))
+                throw new ServiceException("音频模型仅支持 PT、PTH、ONNX、BIN、SAFETENSORS 或 ZIP");
+            validateFile(pt, name.substring(name.lastIndexOf('.')).toLowerCase(Locale.ROOT), MAX_PT_BYTES);
+            return persist(algorithmId, annotationType, modelName, version, description, name,
+                dataYaml == null ? null : audioConfig(dataYaml), pt::getInputStream);
+        }
         validateFile(pt, ".pt", MAX_PT_BYTES);
         validateYamlFile(dataYaml);
         return persist(algorithmId, annotationType, modelName, version, description,
@@ -73,6 +82,9 @@ public class ImportedAlgorithmModelService {
     public AlgorithmModel importArchive(Long algorithmId, String annotationType, String modelName, Integer version,
                                         String description, MultipartFile archive) throws IOException {
         validateFile(archive, ".zip", MAX_PT_BYTES);
+        if (AnnotationTaskType.isAudioCode(annotationType)) {
+            return importModel(algorithmId, annotationType, modelName, version, description, archive, null);
+        }
         Path root = Paths.get(tempDir).toAbsolutePath().normalize();
         Files.createDirectories(root);
         Path extractedPt = Files.createTempFile(root, "model-import-", ".pt");
@@ -136,14 +148,16 @@ public class ImportedAlgorithmModelService {
             .eq(AlgorithmModel::getVersion, version).eq(AlgorithmModel::getIsDeleted, 0)) > 0) {
             throw new ServiceException("当前租户已存在同名同版本模型");
         }
-        ModelClassFileService.validate(yaml);
-        ModelClassFileService.validateAnnotationType(yaml, task.getCode());
+        if (task.isVision()) {
+            ModelClassFileService.validate(yaml);
+            ModelClassFileService.validateAnnotationType(yaml, task.getCode());
+        }
 
         String fileName = ModelArtifactObjectStore.safeName(originalName);
         if (fileName.length() > 200) throw new ServiceException("模型文件名不能超过 200 字符");
-        String path = "imports/" + UUID.randomUUID() + "/weights/" + fileName;
+        String path = "imports/" + UUID.randomUUID() + (task.isAudio() ? "/audio/" : "/weights/") + fileName;
         String classPath = ModelClassFileService.storagePath(path);
-        if (!storage.archive(classPath, "data.yaml", target -> Files.write(target, yaml.getBytes(StandardCharsets.UTF_8)))) {
+        if (yaml != null && !storage.archive(classPath, "data.yaml", target -> Files.write(target, yaml.getBytes(StandardCharsets.UTF_8)))) {
             throw new IOException("类别配置正在保存，请稍后重试");
         }
         if (!storage.archive(path, fileName, target -> {
@@ -155,7 +169,7 @@ public class ImportedAlgorithmModelService {
         model.setAlgorithmId(algorithmId);
         model.setModelName(modelName.trim());
         model.setVersion(version);
-        model.setModelFormat("pt");
+        model.setModelFormat(fileName.substring(fileName.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT));
         model.setAnnotationType(task.getCode());
         model.setModelPath(path);
         model.setDescription(description == null ? null : description.trim());
@@ -168,6 +182,7 @@ public class ImportedAlgorithmModelService {
     }
 
     private static boolean matchesCategory(AnnotationTaskType task, AlgorithmCategoryEnum category) {
+        if (task.isAudio()) return category != null && task.getModelTask().equals(category.getCode());
         switch (task) {
             case CLASSIFICATION: return category == AlgorithmCategoryEnum.classify;
             case DETECTION: return category == AlgorithmCategoryEnum.detect || category == AlgorithmCategoryEnum.personDetect;
@@ -175,6 +190,27 @@ public class ImportedAlgorithmModelService {
             case SEMANTIC_SEGMENTATION: return category == AlgorithmCategoryEnum.semanticSeg;
             default: return false;
         }
+    }
+
+    private static String audioConfig(MultipartFile file) throws IOException {
+        String name = file.getOriginalFilename();
+        if (name == null || !name.matches("(?i).+\\.(yaml|yml|json)") || file.isEmpty() || file.getSize() > MAX_YAML_BYTES)
+            throw new ServiceException("音频配置须为不超过 1 MiB 的 YAML 或 JSON 文件");
+        String content = readYaml(file.getBytes());
+        try {
+            if (isYaml(name)) {
+                org.yaml.snakeyaml.LoaderOptions options = new org.yaml.snakeyaml.LoaderOptions();
+                options.setMaxAliasesForCollections(10);
+                new org.yaml.snakeyaml.Yaml(new org.yaml.snakeyaml.constructor.SafeConstructor(options)).load(content);
+            } else {
+                new com.fasterxml.jackson.databind.ObjectMapper()
+                    .enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readValue(content, com.fasterxml.jackson.databind.JsonNode.class);
+            }
+        } catch (IOException | RuntimeException ex) {
+            throw new ServiceException("音频配置文件格式无效");
+        }
+        return content;
     }
 
     private static void validateFile(MultipartFile file, String suffix, long maxBytes) {

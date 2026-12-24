@@ -76,6 +76,7 @@ class TaskRecordAdmissionTest {
         VlsRemoteServersMapper servers=mock(VlsRemoteServersMapper.class);when(servers.selectActiveServer()).thenReturn(server);
         ssh=mock(SSHService.class);ReflectionTestUtils.setField(scheduler,"sshService",ssh);
         ReflectionTestUtils.setField(scheduler,"containerInstanceMapper",mapper);
+        ReflectionTestUtils.setField(scheduler,"algorithmService",mock(IVlsAlgorithmService.class));ReflectionTestUtils.setField(scheduler,"trainingDatasets",mock(com.ruoyi.vlstream.test.vlstream.mapper.VlsAlgorithmAnnotationMapper.class));
     }
     @AfterEach void cleanup() {RequestContextHolder.resetRequestAttributes();TenantContextHolder.clear();SaTokenContextForThreadLocalStorage.clearBox();SaManager.setSaTokenContext(previous);}
     private CloudTrainingService cloud() {
@@ -204,5 +205,15 @@ class TaskRecordAdmissionTest {
     }
     @Test void explicitOwnedLifecycleStopRemainsAllowedWithoutClientExecutionMutation() {
         scheduler.enqueue("detect",1L,"/fixture/dataset.yaml","@preset/detect",1,2,320);assertTrue(containers.stopContainer(20L));assertEquals("stopping",inserted.get().getInstanceStatus());verifyNoInteractions(ssh);
+    }
+    @Test void audioAlgorithmOrDatasetNeverReachesTheLegacyTrainingQueue() {
+        IVlsAlgorithmService algorithms=mock(IVlsAlgorithmService.class);Algorithm algorithm=new Algorithm();algorithm.setCategory(AlgorithmCategoryEnum.speechRecognition);when(algorithms.getById(2L)).thenReturn(algorithm);ReflectionTestUtils.setField(scheduler,"algorithmService",algorithms);
+        com.ruoyi.vlstream.test.vlstream.mapper.VlsAlgorithmAnnotationMapper datasets=mock(com.ruoyi.vlstream.test.vlstream.mapper.VlsAlgorithmAnnotationMapper.class);AlgorithmAnnotation audio=new AlgorithmAnnotation();audio.setAnnotationType("sound_classification");when(datasets.selectById(7L)).thenReturn(audio);ReflectionTestUtils.setField(scheduler,"trainingDatasets",datasets);
+        assertThrows(ServiceException.class,()->scheduler.enqueue("detect",1L,"/fixture/dataset.yaml","@preset/detect",1,2,320));
+        when(algorithms.getById(2L)).thenReturn(null);training.setDatasetId(7L);
+        assertThrows(ServiceException.class,()->scheduler.enqueue("detect",1L,"/fixture/dataset.yaml","@preset/detect",1,2,320));
+        training.setDatasetId(null);
+        assertThrows(ServiceException.class,()->scheduler.enqueue("speechRecognition",1L,"/fixture/dataset.yaml","@preset/detect",1,2,320));
+        verify(mapper,never()).insert(any(ContainerInstance.class));verifyNoInteractions(ssh);
     }
 }

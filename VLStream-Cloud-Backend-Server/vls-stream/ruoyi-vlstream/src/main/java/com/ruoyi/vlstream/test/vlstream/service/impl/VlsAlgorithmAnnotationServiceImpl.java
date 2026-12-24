@@ -8,6 +8,7 @@
 
 package com.ruoyi.vlstream.test.vlstream.service.impl;
 
+import com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType;
 import cn.hutool.core.io.FileUtil;
 import cn.hutool.json.JSONUtil;
 import com.ruoyi.oss.core.OssClient;
@@ -697,7 +698,10 @@ public class VlsAlgorithmAnnotationServiceImpl extends BaseServiceImpl<VlsAlgori
 		}
 
 		// new
-		// Project metadata edits cannot overwrite statistics owned by the image/instance workflow.
+        if (annotation.getAnnotationType() != null) {
+            dataManagementService.validateTypeChange(existing, AnnotationTaskType.of(annotation.getAnnotationType()));
+        }
+        // Project metadata edits cannot overwrite statistics owned by the image/instance workflow.
 		annotation.setTotalCount(existing.getTotalCount());
 		annotation.setAnnotatedCount(existing.getAnnotatedCount());
 		annotation.setProgress(existing.getProgress());
@@ -841,9 +845,11 @@ public class VlsAlgorithmAnnotationServiceImpl extends BaseServiceImpl<VlsAlgori
 			throw new IllegalArgumentException("Annotation not found: " + annotationId);
 		}
 
-		Path tempDirectory = null;
-		try {
-			tempDirectory = Files.createTempDirectory("annotation-zip-");
+        if (AnnotationTaskType.isAudioCode(annotation.getAnnotationType()))
+            throw new com.ruoyi.common.exception.ServiceException("音频数据集不支持视觉标注 ZIP，请使用音频归档导入");
+        Path tempDirectory = null;
+        try {
+            tempDirectory = Files.createTempDirectory("annotation-zip-");
 			Path zipPath = saveZipToTemp(tempDirectory, zipFile);
 			Path extractRoot = tempDirectory.resolve("unzipped");
 			unzipFile(zipPath, extractRoot);

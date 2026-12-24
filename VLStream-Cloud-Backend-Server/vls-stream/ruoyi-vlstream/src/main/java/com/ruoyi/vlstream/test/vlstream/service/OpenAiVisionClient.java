@@ -85,13 +85,13 @@ public class OpenAiVisionClient {
 			String base = StringUtils.removeEnd(StringUtils.trim(provider.getBaseUrl()), "/");
 			base = StringUtils.removeEnd(base, "/chat/completions");
 			connection = (HttpURLConnection) new URL(base + "/models").openConnection();
-			if (annotation || scene) connection.setInstanceFollowRedirects(false);
+			connection.setInstanceFollowRedirects(false);
 			connection.setConnectTimeout(15000);
 			connection.setReadTimeout(15000);
 			connection.setRequestProperty("Authorization", "Bearer " + key);
 			int status = connection.getResponseCode();
 			if (status < 200 || status >= 300) throw new ServiceException("加载模型列表失败，HTTP " + status);
-			String response = annotation || scene ? readModelResponse(connection.getInputStream()) : read(connection.getInputStream());
+			String response = readModelResponse(connection.getInputStream());
 			JSONArray models = JSONUtil.parseObj(response).getJSONArray("data");
 			if (models == null) throw new ServiceException("模型列表响应格式不正确");
 			Set<String> names = new LinkedHashSet<>();

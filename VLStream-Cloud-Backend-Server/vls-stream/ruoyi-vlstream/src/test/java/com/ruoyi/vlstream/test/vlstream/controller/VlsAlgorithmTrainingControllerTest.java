@@ -338,24 +338,72 @@ class VlsAlgorithmTrainingControllerTest {
 		assertTrue(command.getValue().contains("'/data/a'\"'\"'$(touch bad)/dataset.yaml'"));
 	}
 
-	private SSHService assertDatasetRejected(String path, String output, boolean success, String message) throws Exception {
+	@Test
+	void audioDatasetIsRejectedBeforeAnyRemoteProbe() throws Exception {
+		assertAudioRejected("sound_classification", AlgorithmCategoryEnum.detect);
+	}
+
+	@Test
+	void audioAlgorithmIsRejectedBeforeAnyRemoteProbe() throws Exception {
+		assertAudioRejected("object_detection", AlgorithmCategoryEnum.speechRecognition);
+	}
+
+	private void assertAudioRejected(String annotationType, AlgorithmCategoryEnum category) throws Exception {
 		IVlsAlgorithmTrainingService trainingService = mock(IVlsAlgorithmTrainingService.class);
 		IVlsAlgorithmAnnotationService annotationService = mock(IVlsAlgorithmAnnotationService.class);
+		IVlsAlgorithmService algorithmService = mock(IVlsAlgorithmService.class);
 		GpuTrainingSchedulerService scheduler = mock(GpuTrainingSchedulerService.class);
 		AlgorithmTraining training = new AlgorithmTraining();
 		training.setId(40L);
+		training.setAlgorithmId(50L);
+		Algorithm algorithm = new Algorithm();
+		algorithm.setCategory(category);
 		AlgorithmAnnotation annotation = new AlgorithmAnnotation();
-        annotation.setAnnotationType("object_detection");
-		annotation.setDatasetPath(path);
+		annotation.setAnnotationType(annotationType);
+		annotation.setDatasetPath("/data/dataset.yaml");
 		when(trainingService.selectAlgorithmTrainingById(40L)).thenReturn(training);
 		when(annotationService.getById(2096777217777467393L)).thenReturn(annotation);
+		when(algorithmService.getById(50L)).thenReturn(algorithm);
 		VlsAlgorithmTrainingController controller = new VlsAlgorithmTrainingController();
-        setField(controller, "trainingPublicationService", mock(com.ruoyi.vlstream.test.vlstream.service.TrainingPublicationService.class));
-        setField(controller, "trainingDatasetPreflight", mock(com.ruoyi.vlstream.test.vlstream.service.TrainingDatasetPreflight.class));
+		setField(controller, "trainingPublicationService", mock(com.ruoyi.vlstream.test.vlstream.service.TrainingPublicationService.class));
+		setField(controller, "trainingDatasetPreflight", mock(com.ruoyi.vlstream.test.vlstream.service.TrainingDatasetPreflight.class));
 		setField(controller, "vlsAlgorithmTrainingService", trainingService);
 		setField(controller, "algorithmAnnotationService", annotationService);
 		setField(controller, "dataManagementService", mock(com.ruoyi.vlstream.test.vlstream.data.DataManagementService.class));
+		setField(controller, "algorithmService", algorithmService);
 		setField(controller, "gpuTrainingSchedulerService", scheduler);
+		SSHService ssh = mockDatasetProbe(controller, "READY", true);
+		ServiceException rejected = org.junit.jupiter.api.Assertions.assertThrows(ServiceException.class,
+			() -> controller.startTraining(40L, 10, 2096777217777467393L, 16, 640, null));
+		assertTrue(rejected.getMessage().contains("音频"));
+		verify(trainingService, never()).updateAlgorithmTraining(org.mockito.ArgumentMatchers.any());
+		org.mockito.Mockito.verifyNoInteractions(scheduler, ssh);
+	}
+
+	private SSHService assertDatasetRejected(String path, String output, boolean success, String message) throws Exception {
+		IVlsAlgorithmTrainingService trainingService = mock(IVlsAlgorithmTrainingService.class);
+        IVlsAlgorithmAnnotationService annotationService = mock(IVlsAlgorithmAnnotationService.class);
+        IVlsAlgorithmService algorithmService = mock(IVlsAlgorithmService.class);
+        GpuTrainingSchedulerService scheduler = mock(GpuTrainingSchedulerService.class);
+        AlgorithmTraining training = new AlgorithmTraining();
+        training.setId(40L);
+        training.setAlgorithmId(50L);
+        Algorithm algorithm = new Algorithm();
+        algorithm.setCategory(AlgorithmCategoryEnum.detect);
+        AlgorithmAnnotation annotation = new AlgorithmAnnotation();
+        annotation.setAnnotationType("object_detection");
+        annotation.setDatasetPath(path);
+        when(trainingService.selectAlgorithmTrainingById(40L)).thenReturn(training);
+        when(annotationService.getById(2096777217777467393L)).thenReturn(annotation);
+        when(algorithmService.getById(50L)).thenReturn(algorithm);
+        VlsAlgorithmTrainingController controller = new VlsAlgorithmTrainingController();
+        setField(controller, "trainingPublicationService", mock(com.ruoyi.vlstream.test.vlstream.service.TrainingPublicationService.class));
+        setField(controller, "trainingDatasetPreflight", mock(com.ruoyi.vlstream.test.vlstream.service.TrainingDatasetPreflight.class));
+        setField(controller, "vlsAlgorithmTrainingService", trainingService);
+        setField(controller, "algorithmAnnotationService", annotationService);
+        setField(controller, "dataManagementService", mock(com.ruoyi.vlstream.test.vlstream.data.DataManagementService.class));
+        setField(controller, "algorithmService", algorithmService);
+        setField(controller, "gpuTrainingSchedulerService", scheduler);
 		SSHService ssh = mockDatasetProbe(controller, output, success);
 		R<RemoteTrainingService.StartResult> response = controller.startTraining(40L, 10, 2096777217777467393L, 16, 640, null);
 		assertFalse(response.isSuccess());

@@ -90,6 +90,7 @@ public class VlsAlgorithmServiceImpl extends BaseServiceImpl<VlsAlgorithmMapper,
 	public boolean createAlgorithm(Algorithm algorithm) {
 		log.info("创建算法：{}", algorithm.getName());
         String tenantId = TenantContextHolder.getTenantId();
+        algorithm.defaultFormats();
         validateTargetRepository(algorithm.getRepositoryId(), tenantId);
         algorithm.setTenantId(tenantId);
 
@@ -141,6 +142,8 @@ public class VlsAlgorithmServiceImpl extends BaseServiceImpl<VlsAlgorithmMapper,
             throw new ServiceException("同一算法库下算法名称已存在");
         }
         // Moving a category never transfers tenant ownership supplied by a client.
+        if (algorithm.getInputFormat() != null && algorithm.getInputFormat().trim().isEmpty()) algorithm.setInputFormat(existing.getInputFormat());
+        if (algorithm.getOutputFormat() != null && algorithm.getOutputFormat().trim().isEmpty()) algorithm.setOutputFormat(existing.getOutputFormat());
         algorithm.setTenantId(existing.getTenantId());
         algorithm.setRepositoryId(newRepositoryId);
         boolean result = updateById(algorithm);
@@ -207,8 +210,8 @@ public class VlsAlgorithmServiceImpl extends BaseServiceImpl<VlsAlgorithmMapper,
 
 		// Get Delete algorithm info
 		List<Algorithm> algorithms = listByIds(ids);
-        if (shared != null && shared.available()) {
-            if (algorithms.size() != new HashSet<>(ids).size()) throw new ServiceException("部分算法不存在或无权操作");
+        if (shared != null) {
+            if (shared.available() && algorithms.size() != new HashSet<>(ids).size()) throw new ServiceException("部分算法不存在或无权操作");
             algorithms.forEach(shared::checkAlgorithmWritable);
         }
 		Map<Long, Boolean> repositoryMap = new HashMap<>();
@@ -229,7 +232,8 @@ public class VlsAlgorithmServiceImpl extends BaseServiceImpl<VlsAlgorithmMapper,
 		log.info("更新算法部署状态：ID={}, Status={}", id, deployStatus);
 
 		UpdateWrapper<Algorithm> updateWrapper = new UpdateWrapper<>();
-		if (shared != null && shared.available()) updateWrapper.eq("catalog_seed", 0);
+        updateWrapper.notIn("category", com.ruoyi.vlstream.test.vlstream.enums.AlgorithmCategoryEnum.codesByModality("audio"));
+        if (shared != null && shared.available()) updateWrapper.eq("catalog_seed", 0);
 		updateWrapper.eq("id", id).set("deploy_status", deployStatus);
 
 		// if is successfully, and new
@@ -251,7 +255,8 @@ public class VlsAlgorithmServiceImpl extends BaseServiceImpl<VlsAlgorithmMapper,
             owned.forEach(shared::checkAlgorithmWritable);
             updateWrapper.eq("catalog_seed", 0);
         }
-		updateWrapper.in("id", ids).set("deploy_status", deployStatus);
+        updateWrapper.notIn("category", com.ruoyi.vlstream.test.vlstream.enums.AlgorithmCategoryEnum.codesByModality("audio"));
+        updateWrapper.in("id", ids).set("deploy_status", deployStatus);
 
 		// if is successfully, and new
 		if ("deployed".equals(deployStatus)) {

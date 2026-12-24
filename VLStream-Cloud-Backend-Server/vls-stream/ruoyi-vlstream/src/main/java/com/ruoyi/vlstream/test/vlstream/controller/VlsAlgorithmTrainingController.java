@@ -441,6 +441,13 @@ public class VlsAlgorithmTrainingController extends BladeController {
 			if (annotation == null) {
 				return R.fail("数据集不存在");
 			}
+			Algorithm algorithm = trainingAlgorithm(training.getAlgorithmId());
+			if (algorithm == null) {
+				return R.fail("算法不存在");
+			}
+			com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType annotationTask = com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType.of(annotation.getAnnotationType());
+            if (annotationTask.isAudio() || "audio".equals(algorithm.getModality()))
+                throw new com.ruoyi.common.exception.ServiceException("音频算法/数据集暂不支持启动 YOLO 视觉训练");
 			if (annotation.getDatasetPath() == null || annotation.getDatasetPath().trim().isEmpty()) {
 				return R.fail("数据集尚未生成或已失效，请先到算法标注页面生成数据集");
 			}
@@ -451,12 +458,7 @@ public class VlsAlgorithmTrainingController extends BladeController {
 				if (datasetError != null) return R.fail(datasetError);
 			}
 
-			Algorithm algorithm = trainingAlgorithm(training.getAlgorithmId());
-			if (algorithm == null) {
-				return R.fail("算法不存在");
-			}
-			com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType annotationTask = com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType.of(annotation.getAnnotationType());
-			if (algorithm.getCategory() == null || !annotationTask.getModelTask().equals(algorithm.getCategory().getCode())) return R.fail("算法模型类型与数据集标注类型不匹配");
+            if (algorithm.getCategory() == null || !annotationTask.getModelTask().equals(algorithm.getCategory().getCode())) return R.fail("算法模型类型与数据集标注类型不匹配");
 			String baseModel = algorithm.getPtModelFilePath();
 			if (StringUtils.isBlank(baseModel)) baseModel = "@preset/" + annotationTask.getModelTask();
 			if (datasetArtifactRef != null) {

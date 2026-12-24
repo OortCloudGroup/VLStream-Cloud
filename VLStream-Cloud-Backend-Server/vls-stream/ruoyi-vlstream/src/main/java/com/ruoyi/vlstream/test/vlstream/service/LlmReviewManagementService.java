@@ -161,18 +161,19 @@ public class LlmReviewManagementService {
 	@Transactional(rollbackFor = Exception.class)
 	public AlgorithmLlmReviewConfig saveAlgorithmConfig(Long algorithmId,
 													 AlgorithmLlmReviewConfig input) {
-		lockWritableAlgorithm(algorithmId);
+		lockWritableAlgorithm(algorithmId, input != null && Boolean.TRUE.equals(input.getEnabled()));
 		return persistAlgorithmConfig(algorithmId,input,lockedConfig(algorithmId));
 	}
 
-	private void lockWritableAlgorithm(Long algorithmId) {
+	private void lockWritableAlgorithm(Long algorithmId, boolean enabling) {
 		com.ruoyi.vlstream.test.vlstream.pojo.entity.Algorithm algorithm = algorithmMapper.selectOne(
 			new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<com.ruoyi.vlstream.test.vlstream.pojo.entity.Algorithm>()
 				.eq("id", algorithmId).last("for update"));
 		if (algorithm == null) {
 			throw new ServiceException("算法不存在");
 		}
-		if (shared != null) shared.checkAlgorithmWritable(algorithm);
+        if (enabling && "audio".equals(algorithm.getModality())) throw new ServiceException("音频算法不支持视觉大模型事件复核");
+        if (shared != null) shared.checkAlgorithmWritable(algorithm);
 	}
 
 	private AlgorithmLlmReviewConfig lockedConfig(Long algorithmId) {
@@ -187,7 +188,7 @@ public class LlmReviewManagementService {
 
 	@Transactional(rollbackFor = Exception.class)
 	public AlgorithmLlmReviewConfig toggleAlgorithmConfig(Long id, boolean enabled, AlgorithmLlmReviewConfig expected, String modelName) {
-		lockWritableAlgorithm(id);
+		lockWritableAlgorithm(id, enabled);
 		AlgorithmLlmReviewConfig existing = lockedConfig(id);
 		AlgorithmLlmReviewConfig current = existing == null ? defaultAlgorithmConfig(id) : existing;
 		if (!reviewSettings(current).equals(reviewSettings(expected))) throw new ServiceException("复核配置已变化，请重新核对后确认。",409);

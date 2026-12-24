@@ -71,6 +71,29 @@ class ImportedAlgorithmModelServiceTest {
         return new ModelArtifactObjectStore.StoredArtifact("local-test", key, name, 10L, sha);
     }
 
+    @Test void audioBundlesRemainIntactAndConfigIsOptional() throws Exception {
+        Algorithm algorithm = new Algorithm();
+        algorithm.setCategory(AlgorithmCategoryEnum.speechRecognition);
+        when(algorithms.selectOne(any())).thenReturn(algorithm);
+        when(storage.archive(anyString(), anyString(), any())).thenReturn(true);
+        when(models.save(any(AlgorithmModel.class))).thenReturn(true);
+        String task = "speech_recognition";
+        for (String ext : new String[]{"onnx", "pth", "bin", "safetensors", "zip"}) {
+            MockMultipartFile file = new MockMultipartFile("file", "model." + ext, null, new byte[]{1, 2});
+            AlgorithmModel model = "zip".equals(ext) ? service.importArchive(42L, task, "asr", 1, "", file)
+                : service.importModel(42L, task, "asr", 1, "", file, null);
+            assertEquals(ext, model.getModelFormat());
+            assertTrue(model.getModelPath().endsWith("/audio/model." + ext));
+            assertFalse(service.readyForAnnotation(model, task));
+        }
+        MockMultipartFile config = new MockMultipartFile("config", "config.json", null, "{}".getBytes());
+        AlgorithmModel model = service.importModel(42L, task, "asr", 1, "", pt(), config);
+        verify(storage).archive(eq(ModelClassFileService.storagePath(model.getModelPath())), eq("data.yaml"), any());
+        algorithm.setCategory(AlgorithmCategoryEnum.detect);
+        assertThrows(com.ruoyi.common.exception.ServiceException.class, () -> service.importModel(42L, task, "asr", 1, "", pt(), null));
+        assertThrows(com.ruoyi.common.exception.ServiceException.class, () -> service.importModel(42L, "object_detection", "detect", 1, "", pt(), null));
+    }
+
     @Test void importsPairedArtifactsWithoutInventingTrainingTask() throws Exception {
         Algorithm algorithm = new Algorithm();
         algorithm.setId(42L);

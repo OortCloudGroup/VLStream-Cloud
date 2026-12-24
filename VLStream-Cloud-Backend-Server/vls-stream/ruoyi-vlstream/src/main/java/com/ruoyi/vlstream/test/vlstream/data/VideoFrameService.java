@@ -29,6 +29,8 @@ public class VideoFrameService {
     @Transactional(rollbackFor=Exception.class)
     public DatasetImportJob enqueue(VideoFrameRequest request) {
         VideoFrameExtractor.validate(request);
+        if (AnnotationTaskType.isAudioCode(data.project(request.getDatasetId()).getAnnotationType()))
+            throw new ServiceException("音频数据集不支持视频切图");
         data.lockDatasetForTask(request.getDatasetId());
         AnnotationImage video = data.sample(request.getDatasetId(),request.getVideoId());
         if (!"video".equals(video.getMediaType())) throw new ServiceException("请选择视频文件进行切图");
@@ -44,6 +46,8 @@ public class VideoFrameService {
     public Map<String,Object> process(DatasetImportJob job, LongConsumer heartbeat) throws Exception {
         VideoFrameRequest request = json.readValue(job.getRemotePath(),VideoFrameRequest.class);
         VideoFrameExtractor.validate(request);
+        if (AnnotationTaskType.isAudioCode(data.project(request.getDatasetId()).getAnnotationType()))
+            throw new ServiceException("音频数据集不支持视频切图");
         if(!Objects.equals(request.getDatasetId(),job.getDatasetId()))throw new ServiceException("切图任务归属不一致");
         AnnotationImage video=data.sample(job.getDatasetId(),request.getVideoId());
         if(!"video".equals(video.getMediaType())||!Objects.equals(job.getObjectKey(),video.getLocalPath()))throw new ServiceException("原视频已被修改，请重新创建切图任务");

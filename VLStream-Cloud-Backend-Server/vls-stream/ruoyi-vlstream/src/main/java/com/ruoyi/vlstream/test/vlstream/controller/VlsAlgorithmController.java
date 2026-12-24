@@ -8,6 +8,7 @@
 
 package com.ruoyi.vlstream.test.vlstream.controller;
 
+import com.ruoyi.vlstream.test.vlstream.enums.AlgorithmCategoryEnum;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaMode;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -105,16 +106,17 @@ public class VlsAlgorithmController extends BladeController {
 	@Operation(summary = "分页", description = "传入vlsAlgorithm")
 	public R<?> page(AlgorithmVO vlsAlgorithm, Query query,
 	                 @RequestParam(defaultValue = "false") boolean forTraining) {
+        vlsAlgorithm.setTrainingCategories(forTraining ? AlgorithmCategoryEnum.codesByModality("vision") : null);
         if (forTraining && shared != null && shared.available()) {
             cn.dev33.satoken.stp.StpUtil.checkPermission("vls:menu:algorithm-training");
             IPage<Algorithm> options = Condition.getPage(query);
             return R.data(shared.page(new Page<>(options.getCurrent(), options.getSize()), null, vlsAlgorithm.getName(),
-                vlsAlgorithm.getCategory() == null ? null : vlsAlgorithm.getCategory().getCode()));
+                vlsAlgorithm.getCategory() == null ? null : vlsAlgorithm.getCategory().getCode(), vlsAlgorithm.getTrainingCategories()));
         }
 		IPage<AlgorithmVO> pages = vlsAlgorithmService.selectVlsAlgorithmPage(Condition.getPage(query), vlsAlgorithm);
 		for (AlgorithmVO algorithm : pages.getRecords()) {
 			covers.prepare(algorithm);
-			algorithm.setCategoryName(algorithm.getCategory().getDescription());
+			algorithm.setCategoryName(algorithm.getCategory() == null ? null : algorithm.getCategory().getDescription());
 		}
 		return R.data(pages);
 	}
@@ -379,7 +381,10 @@ public class VlsAlgorithmController extends BladeController {
 			return R.fail("请选择要部署的设备");
 		}
 
-		boolean success = vlsAlgorithmService.deployAlgorithmToDevices(algorithmId, deviceIds);
+        Algorithm target = vlsAlgorithmService.getById(algorithmId);
+        if (target == null && shared != null) target = shared.visible(algorithmId);
+        if (target != null && "audio".equals(target.getModality())) return R.fail("音频算法暂不支持下发到视频摄像机");
+        boolean success = vlsAlgorithmService.deployAlgorithmToDevices(algorithmId, deviceIds);
 		if (success) {
 			return R.success("算法部署成功");
 		} else {

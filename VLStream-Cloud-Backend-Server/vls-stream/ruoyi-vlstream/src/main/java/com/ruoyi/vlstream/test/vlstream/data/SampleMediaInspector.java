@@ -26,6 +26,9 @@ public class SampleMediaInspector {
         private String mediaType;
         private String contentType;
         private String sha256;
+        private Long durationMs;
+        private Integer sampleRate;
+        private Integer channels;
         private int width;
         private int height;
         private double focusScore;
@@ -37,6 +40,7 @@ public class SampleMediaInspector {
         String extension = filename.substring(filename.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
         Inspection result = new Inspection();
         result.setSha256(sha256(bytes));
+        if (AudioMedia.audio(filename)) return inspectAudio(extension, bytes.length, result, bytes, null);
         if (Arrays.asList("mp4", "mov").contains(extension)) {
             inspectVideo(bytes);
             result.setMediaType("video");
@@ -45,7 +49,7 @@ public class SampleMediaInspector {
             return result;
         }
         if (!Arrays.asList("jpg", "jpeg", "png", "bmp").contains(extension))
-            throw new ServiceException("仅支持 JPG、PNG、BMP 图片和 MP4、MOV 视频");
+            throw new ServiceException("仅支持 JPG、PNG、BMP 图片和 MP4、MOV 视频及 WAV、MP3、M4A、OGG、FLAC、WebM 音频");
         if (bytes.length > 25 * 1024 * 1024) throw new ServiceException("图片不能超过 25 MB");
         try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
             Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
@@ -89,16 +93,21 @@ public class SampleMediaInspector {
         if (java.nio.file.Files.size(path) == 0) throw new ServiceException("文件不能为空");
         String extension = filename.substring(filename.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
         Inspection result = new Inspection();
+        if (AudioMedia.audio(filename)) {
+            inspectAudio(extension, java.nio.file.Files.size(path), result, null, path);
+            result.setSha256(DatasetFileIO.sha256(path));
+            return result;
+        }
         result.setSha256(DatasetFileIO.sha256(path));
         if (Arrays.asList("mp4", "mov").contains(extension)) {
-            try (java.io.RandomAccessFile file = new java.io.RandomAccessFile(path.toFile(), "r")) {
-                boolean[] flags = new boolean[3]; scanBoxes(file, 0, file.length(), 0, flags);
+            try (ImageInputStream file = new javax.imageio.stream.FileImageInputStream(path.toFile())) {
+                boolean[] flags = new boolean[3]; scanBoxes(file, 0, file.length(), 0, flags, "vide");
                 if (!flags[0] || !flags[1] || !flags[2]) throw new ServiceException("视频缺少文件标识、媒体内容或视频轨道");
             }
             result.setMediaType("video"); result.setContentType("mp4".equals(extension) ? "video/mp4" : "video/quicktime");
             result.setIssues("视频容器结构检查通过，内容可播放抽检"); return result;
         }
-        if (!Arrays.asList("jpg", "jpeg", "png", "bmp").contains(extension)) throw new ServiceException("仅支持 JPG、PNG、BMP、MP4、MOV 和 ZIP");
+        if (!Arrays.asList("jpg", "jpeg", "png", "bmp").contains(extension)) throw new ServiceException("仅支持 JPG、PNG、BMP、MP4、MOV、WAV、MP3、M4A、OGG、FLAC、WebM 和 ZIP");
         try (java.io.RandomAccessFile file = new java.io.RandomAccessFile(path.toFile(), "r")) {
             if (Arrays.asList("jpg", "jpeg").contains(extension)) {
                 if (file.length() < 4) throw new ServiceException("JPEG 文件不完整");
@@ -131,7 +140,26 @@ public class SampleMediaInspector {
         }
     }
 
-    private void scanBoxes(java.io.RandomAccessFile file, long start, long end, int depth, boolean[] flags) throws IOException {
+    private Inspection inspectAudio(String ext, long size, Inspection result, byte[] bytes, java.nio.file.Path path) {
+        if (size > AudioMedia.LIMIT) throw new ServiceException("音频不能超过 25 MiB");
+        try (ImageInputStream input = bytes == null ? new javax.imageio.stream.FileImageInputStream(path.toFile())
+                : new javax.imageio.stream.MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
+            if ("m4a".equals(ext)) {
+                boolean[] flags = new boolean[4];
+                scanBoxes(input, 0, size, 0, flags, "soun");
+                AudioMedia.require(flags[0] && flags[1] && flags[2] && !flags[3]);
+                result.setContentType("audio/mp4");
+            } else {
+                result.setContentType(AudioMedia.inspect(ext, input, size, result));
+            }
+            result.setMediaType("audio");
+            return result;
+        } catch (IOException | ServiceException ex) {
+            throw new ServiceException("音频文件损坏、截断或内容与扩展名不符");
+        }
+    }
+
+    private void scanBoxes(ImageInputStream file, long start, long end, int depth, boolean[] flags, String handler) throws IOException {
         if (depth > 8) throw new ServiceException("视频索引嵌套过深");
         long position = start;
         while (position < end) {
@@ -144,9 +172,11 @@ public class SampleMediaInspector {
             if (depth == 0 && "ftyp".equals(type)) flags[0] = size >= header + 8;
             if (depth == 0 && "mdat".equals(type)) flags[1] |= size > header;
             if ("hdlr".equals(type) && size >= header + 12) {
-                file.seek(position + header + 8); file.readFully(typeBytes); flags[2] |= "vide".equals(new String(typeBytes, StandardCharsets.US_ASCII));
+                file.seek(position + header + 8); file.readFully(typeBytes); String track = new String(typeBytes, StandardCharsets.US_ASCII);
+                flags[2] |= handler.equals(track);
+                if (flags.length > 3) flags[3] |= "vide".equals(track);
             }
-            if (Arrays.asList("moov", "trak", "mdia", "minf", "stbl").contains(type)) scanBoxes(file, position + header, position + size, depth + 1, flags);
+            if (Arrays.asList("moov", "trak", "mdia", "minf", "stbl").contains(type)) scanBoxes(file, position + header, position + size, depth + 1, flags, handler);
             position += size;
         }
     }

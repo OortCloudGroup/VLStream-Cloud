@@ -22,6 +22,10 @@ public class AlgorithmFormService {
 
     @Transactional(rollbackFor = Exception.class)
     public Long create(Algorithm algorithm, MultipartFile file, AlgorithmLlmReviewConfig review) throws IOException {
+        if ("audio".equals(algorithm.getModality()) && review != null && Boolean.TRUE.equals(review.getEnabled())) {
+            throw new ServiceException("音频算法不支持视觉大模型事件复核");
+        }
+        algorithm.defaultFormats();
         algorithm.setId(null);
         algorithm.setTenantId(TenantContextHolder.getTenantId());
         if (algorithm.getIsSystem() != YesNoEnum.NO) {

@@ -30,10 +30,15 @@ import java.util.Map;
  */
 public interface VlsAlgorithmMapper extends BaseMapper<Algorithm> {
 
+    default IPage<Algorithm> selectSharedCatalogPage(Page<Algorithm> page, String tenant,
+            java.util.Set<Long> repositoryIds, String keyword, String category) {
+        return selectSharedCatalogPage(page, tenant, repositoryIds, keyword, category, null);
+    }
+
     @InterceptorIgnore(tenantLine = "true")
     IPage<Algorithm> selectSharedCatalogPage(Page<Algorithm> page, @Param("tenant") String tenant,
         @Param("repositoryIds") java.util.Set<Long> repositoryIds, @Param("keyword") String keyword,
-        @Param("category") String category);
+        @Param("category") String category, @Param("categories") List<String> categories);
 
     @InterceptorIgnore(tenantLine = "true")
     Algorithm selectSharedCatalogAlgorithm(@Param("id") Long id, @Param("tenant") String tenant);

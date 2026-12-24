@@ -68,6 +68,10 @@
         </if>
         <if test="keyword != null and keyword != ''">AND a.name LIKE CONCAT('%', #{keyword}, '%')</if>
         <if test="category != null and category != ''">AND a.category = #{category}</if>
+        <if test="categories != null and categories.size() > 0">
+            AND a.category IN
+            <foreach collection="categories" item="code" open="(" separator="," close=")">#{code}</foreach>
+        </if>
         ORDER BY a.create_time DESC, a.id DESC
     </select>
 
@@ -87,6 +91,10 @@
             </if>
             <if test="vlsAlgorithm != null and vlsAlgorithm.name != null and vlsAlgorithm.name != ''">
                 and name like concat('%', #{vlsAlgorithm.name}, '%')
+            </if>
+            <if test="vlsAlgorithm != null and vlsAlgorithm.trainingCategories != null">
+                AND category IN
+                <foreach collection="vlsAlgorithm.trainingCategories" item="code" open="(" separator="," close=")">#{code}</foreach>
             </if>
             <if test="vlsAlgorithm != null and vlsAlgorithm.category != null">
                 and category = #{vlsAlgorithm.category}

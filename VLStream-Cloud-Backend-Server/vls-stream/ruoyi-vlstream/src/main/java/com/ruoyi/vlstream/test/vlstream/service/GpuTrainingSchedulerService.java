@@ -76,7 +76,9 @@ public class GpuTrainingSchedulerService {
 	@Resource
 	@org.springframework.context.annotation.Lazy
 	private com.ruoyi.vlstream.test.vlstream.data.SmartAnnotationWorker smartAnnotationWorker;
-	private static final String TYPE_SMART_ANNOTATION = "smart_annotation";
+    @Resource
+    private com.ruoyi.vlstream.test.vlstream.mapper.VlsAlgorithmAnnotationMapper trainingDatasets;
+    private static final String TYPE_SMART_ANNOTATION = "smart_annotation";
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
 	private com.ruoyi.vlstream.test.vlstream.compute.ComputeTrustedSelfPolicy trustedSelfPolicy;
 	private boolean companyPool(String host, int port) { return trustedSelfPolicy!=null && trustedSelfPolicy.companyEndpoint(host,port); }
@@ -113,7 +115,15 @@ public class GpuTrainingSchedulerService {
 													 Integer batchSize,
 													 Integer imgSize) {
 		requireLegacyExecution();
-		List<ContainerInstance> existing = containerInstanceService.list(
+        AlgorithmTraining task = algorithmTrainingService.getById(taskId);
+        if (task == null) throw new IllegalStateException("训练任务不存在");
+        com.ruoyi.vlstream.test.vlstream.pojo.entity.Algorithm algorithm = algorithmService.getById(task.getAlgorithmId());
+        com.ruoyi.vlstream.test.vlstream.pojo.entity.AlgorithmAnnotation dataset = task.getDatasetId() == null ? null : trainingDatasets.selectById(task.getDatasetId());
+        if ((algorithm != null && "audio".equals(algorithm.getModality()))
+                || (dataset != null && com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType.isAudioCode(dataset.getAnnotationType()))
+                || com.ruoyi.vlstream.test.vlstream.enums.AlgorithmCategoryEnum.codesByModality("audio").contains(taskType))
+            throw new com.ruoyi.common.exception.ServiceException("音频算法/数据集暂不支持启动 YOLO 视觉训练");
+        List<ContainerInstance> existing = containerInstanceService.list(
 			new LambdaQueryWrapper<ContainerInstance>()
 				.eq(ContainerInstance::getTrainingTaskId, taskId)
 				.eq(ContainerInstance::getInstanceType, TYPE_TRAINING)
@@ -133,8 +143,6 @@ public class GpuTrainingSchedulerService {
 		String workDir = server.getWorkDir();
 		String runName = "task_" + taskId + "_" + java.util.UUID.randomUUID().toString().replace("-", "");
 		String runDirectory = workDir + "/runs/vls/" + runName;
-		AlgorithmTraining task = algorithmTrainingService.getById(taskId);
-		if (task == null) throw new IllegalStateException("训练任务不存在");
 		try {
 			Map<String,Object> config = isBlank(task.getConfigParams()) ? new LinkedHashMap<>()
 				: objectMapper.readValue(task.getConfigParams(), new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>() {});

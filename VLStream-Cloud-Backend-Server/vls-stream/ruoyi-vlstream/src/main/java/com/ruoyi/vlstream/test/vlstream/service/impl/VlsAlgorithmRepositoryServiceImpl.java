@@ -185,8 +185,8 @@ public class VlsAlgorithmRepositoryServiceImpl extends BaseServiceImpl<VlsAlgori
 
 		UpdateWrapper<AlgorithmRepository> updateWrapper = new UpdateWrapper<>();
         if (shared != null && shared.available()) updateWrapper.isNull("shared_catalog_id");
-		updateWrapper.eq("id", id)
-			.set("status", status);
+        else updateWrapper.and(query -> query.isNull("shared_catalog_id").or().ne("name", "智能语音"));
+        updateWrapper.eq("id", id).set("status", status);
 
 		return update(new AlgorithmRepository(), updateWrapper);
 	}
@@ -203,8 +203,10 @@ public class VlsAlgorithmRepositoryServiceImpl extends BaseServiceImpl<VlsAlgori
             }
             owned.forEach(shared::checkCatalogWritable);
             updateWrapper.isNull("shared_catalog_id");
+        } else {
+            updateWrapper.and(query -> query.isNull("shared_catalog_id").or().ne("name", "智能语音"));
         }
-		updateWrapper.in("id", ids)
+        updateWrapper.in("id", ids)
 			.set("status", status);
 
 		return update(new AlgorithmRepository(), updateWrapper);

@@ -72,7 +72,8 @@ public class ModelFileDownloadService {
 		String normalizedType = StringUtils.defaultIfBlank(type, "pt").trim().toLowerCase(Locale.ROOT);
 		if (!"pt".equals(normalizedType) && !"onnx".equals(normalizedType)
 			&& !"rknn".equals(normalizedType) && !"int8-rknn".equals(normalizedType)
-			&& !"om".equals(normalizedType) && !"classes".equals(normalizedType)) {
+			&& !java.util.Arrays.asList("pth", "bin", "safetensors", "zip").contains(normalizedType)
+            && !"om".equals(normalizedType) && !"classes".equals(normalizedType)) {
 			throw new IllegalArgumentException("Unsupported model type: " + type);
 		}
 		return normalizedType;
@@ -99,10 +100,11 @@ public class ModelFileDownloadService {
 			case "om":
 				downloadPath = training.getOmModelOutputPath();
 				break;
-			case "pt":
-			default:
+            case "pt":
 				downloadPath = training.getModelOutputPath();
-				break;
+                break;
+            default:
+                throw new IllegalArgumentException("Unsupported model type: " + type);
 		}
 		return requirePath(downloadPath, type);
 	}
@@ -111,10 +113,14 @@ public class ModelFileDownloadService {
 	 * model in already .
 	 */
 	private String resolveModelPath(AlgorithmModel model, String type) throws FileNotFoundException {
-		String downloadPath;
-		switch (type) {
-			case "classes":
-				downloadPath = ModelClassFileService.storagePath(requirePath(model.getModelPath(), "pt"));
+        if (com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType.isAudioCode(model.getAnnotationType()) && !"classes".equals(type)) {
+            if (!type.equalsIgnoreCase(model.getModelFormat())) throw new FileNotFoundException("音频模型格式不匹配");
+            return requirePath(model.getModelPath(), type);
+        }
+        String downloadPath;
+        switch (type) {
+            case "classes":
+                downloadPath = ModelClassFileService.storagePath(requirePath(model.getModelPath(), "pt"));
 				break;
 			case "onnx":
 				downloadPath = model.getOnnxModelPath();
@@ -128,10 +134,11 @@ public class ModelFileDownloadService {
 			case "om":
 				downloadPath = model.getOmModelOutputPath();
 				break;
-			case "pt":
-			default:
+            case "pt":
 				downloadPath = model.getModelPath();
-				break;
+                break;
+            default:
+                throw new IllegalArgumentException("Unsupported model type: " + type);
 		}
 		return requirePath(downloadPath, type);
 	}

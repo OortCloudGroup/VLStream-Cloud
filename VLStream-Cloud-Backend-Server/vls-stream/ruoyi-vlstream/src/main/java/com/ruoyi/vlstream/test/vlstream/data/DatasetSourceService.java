@@ -119,12 +119,14 @@ public class DatasetSourceService {
     }
     @org.springframework.transaction.annotation.Transactional(rollbackFor=Exception.class)
     public DatasetImportJob enqueue(DatasetImportRequests.Remote request) {
-        DatasetSource source=lock(request.getSourceId()); data.project(request.getDatasetId());
+        DatasetSource source=lock(request.getSourceId());
+        String task = data.project(request.getDatasetId()).getAnnotationType();
         if(request.isDirectory()&&(!"s3".equals(source.getSourceType())||!"none".equals(request.getAnnotationFormat())))
             throw new ServiceException("目录导入暂支持无标注 S3 媒体；带标注请选择包含标注的 ZIP 对象");
         String path="s3".equals(source.getSourceType())?prefix(source,request.getPath()):publicDownloader.normalize(source.getEndpoint());
         String filename=request.isDirectory()?source.getName():DataTransferService.safeName("s3".equals(source.getSourceType())?path:publicDownloader.uri(path).getPath());
-        if(!request.isDirectory() && !filename.matches("(?i).+\\.(jpg|jpeg|png|bmp|mp4|mov|zip)$")) throw new ServiceException("请填写图片、视频或 ZIP 的文件下载链接，暂不解析仓库首页/Parquet/TAR");
+        if (!request.isDirectory()) AudioMedia.check(task, filename, request.getAnnotationFormat());
+        if (!request.isDirectory() && !DatasetArchiveImporter.isMedia(filename) && !filename.toLowerCase(java.util.Locale.ROOT).endsWith(".zip")) throw new ServiceException("请填写图片、视频、音频或 ZIP 的文件下载链接，暂不解析仓库首页/Parquet/TAR");
         DatasetImportJob job=uploads.createJob(request.getDatasetId(),"s3".equals(source.getSourceType())?(request.isDirectory()?"s3-directory":"s3-file"):"public",filename,request.getAnnotationFormat(),source.getName());
         job.setSourceId(source.getId()); job.setRemotePath(path); jobs.insert(job); return job;
     }

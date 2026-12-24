@@ -63,7 +63,7 @@ public class DataManagementService {
     }
 
     private void setLlmAnnotationStatuses(List<AlgorithmAnnotation> page) {
-        Set<String> types = Arrays.stream(AnnotationTaskType.values()).map(AnnotationTaskType::getCode).collect(Collectors.toSet());
+        Set<String> types = Arrays.stream(AnnotationTaskType.values()).filter(AnnotationTaskType::isVision).map(AnnotationTaskType::getCode).collect(Collectors.toSet());
         Set<Long> supported = page.stream().filter(project -> types.contains(project.getAnnotationType()))
             .map(AlgorithmAnnotation::getId).collect(Collectors.toSet());
         Set<Long> labeled = annotationEligibleProjects(supported,
@@ -121,6 +121,13 @@ public class DataManagementService {
             .eq("annotation_name", name).last("LIMIT 2"));
     }
 
+    public void validateTypeChange(AlgorithmAnnotation project, AnnotationTaskType task) {
+        if (Objects.equals(project.getAnnotationType(), task.getCode())) return;
+        if (instances.selectCount(scope(project.getId())) > 0) throw new ServiceException("已有标注的数据集不能直接更换标注类型");
+        if (AnnotationTaskType.isAudioCode(project.getAnnotationType()) != task.isAudio()
+                && samples.selectCount(scope(project.getId())) > 0) throw new ServiceException("已有样本的数据集不能切换音频与视觉模态");
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public void renameProject(Long id, String expectedName, String newName) {
         AlgorithmAnnotation project = lock(id);
@@ -158,14 +165,12 @@ public class DataManagementService {
 
     @Transactional(rollbackFor = Exception.class)
     public AlgorithmAnnotation saveProject(Long id, DataRequests.Project request) {
-        if (!Arrays.asList("object_detection", "image_classification", "instance_segmentation", "semantic_segmentation").contains(request.getAnnotationType()))
-            throw new ServiceException("不支持的标注类型");
+        AnnotationTaskType task = AnnotationTaskType.of(request.getAnnotationType());
         AlgorithmAnnotation project = id == null ? new AlgorithmAnnotation() : lock(id);
         QueryWrapper<AlgorithmAnnotation> duplicate = new QueryWrapper<AlgorithmAnnotation>().eq("tenant_id", tenant())
             .eq("project_code", request.getProjectCode().trim()).ne(id != null, "id", id);
         if (projects.selectCount(duplicate) > 0) throw new ServiceException("数据集编号已存在");
-        if (id != null && !Objects.equals(project.getAnnotationType(), request.getAnnotationType())
-            && instances.selectCount(scope(id)) > 0) throw new ServiceException("已有标注的数据集不能直接更换标注类型");
+        if (id != null) validateTypeChange(project, task);
         project.setAnnotationName(request.getAnnotationName().trim());
         project.setProjectCode(request.getProjectCode().trim());
         project.setProjectType(request.getProjectType().trim());
@@ -186,7 +191,7 @@ public class DataManagementService {
     }
 
     public IPage<Map<String, Object>> annotationImages(Long projectId, DataRequests.SampleQuery request, Long imageId) {
-        request.setMediaType("image");
+        request.setMediaType(AnnotationTaskType.isAudioCode(project(projectId).getAnnotationType()) ? "audio" : "image");
         request.setExcludeExcluded(true);
         if (imageId != null) {
             sample(projectId, imageId);
@@ -275,7 +280,7 @@ public class DataManagementService {
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> register(Long projectId, String filename, String key, long size, String source, SampleMediaInspector.Inspection inspection) {
-        lock(projectId);
+        AudioMedia.check(lock(projectId).getAnnotationType(), filename, null);
         return registerInspected(projectId, filename, key, size, source, inspection, null);
     }
 
@@ -361,7 +366,8 @@ public class DataManagementService {
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> registerArchiveFromSource(Long projectId, List<PendingSampleImport> files, DatasetSnapshot manifest, String sourceName) {
-        lock(projectId);
+        String task = lock(projectId).getAnnotationType();
+        for (PendingSampleImport file : files) AudioMedia.check(task, file.getFilename(), null);
         Map<String, Map<String, Object>> imported = new LinkedHashMap<>();
         List<String> hashes = files.stream().map(file -> file.getInspection().getSha256())
             .filter(DataManagementService::hasText).distinct().collect(Collectors.toList());
@@ -398,7 +404,10 @@ public class DataManagementService {
 
     @Transactional(rollbackFor = Exception.class)
     public void importMetadata(Long projectId, DatasetSnapshot manifest, Map<Long, Long> importedIds) {
-        lock(projectId);
+        String kind = lock(projectId).getAnnotationType();
+        if (!Objects.equals(kind, manifest.getAnnotationType())) throw new ServiceException("归档标注类型与当前项目不一致");
+        Map<Long, List<AnnotationInstance>> audioRegions = AnnotationTaskType.isAudioCode(kind)
+            ? manifest.getInstances().stream().collect(Collectors.groupingBy(AnnotationInstance::getImageId)) : Collections.emptyMap();
         List<AnnotationLabel> existingLabels = labels.selectList(scope(projectId));
         Map<Long, Long> labelIds = new HashMap<>();
         for (AnnotationLabel source : manifest.getLabels()) {
@@ -415,6 +424,9 @@ public class DataManagementService {
             Long targetId = importedIds.get(source.getId());
             if (targetId == null) continue;
             AnnotationImage target = sample(projectId, targetId);
+            List<AnnotationInstance> regions = audioRegions.get(source.getId());
+            if (regions != null) AnnotationPayloads.validateAudio(AnnotationTaskType.of(kind),
+                AnnotationPayloads.read(kind, regions, json), target.getMediaDurationMs());
             target.setImageName(source.getImageName());
             target.setSampleTags(writeJson(tags(source)));
             target.setSampleSource(hasText(source.getSampleSource()) ? source.getSampleSource() : "archive");
@@ -462,6 +474,9 @@ public class DataManagementService {
     }
 
     private void applyInspection(AnnotationImage sample, SampleMediaInspector.Inspection inspection) {
+        sample.setMediaDurationMs(inspection.getDurationMs());
+        sample.setAudioSampleRate(inspection.getSampleRate());
+        sample.setAudioChannels(inspection.getChannels());
         sample.setContentSha256(inspection.getSha256()); sample.setMediaWidth(inspection.getWidth());
         sample.setMediaHeight(inspection.getHeight()); sample.setFocusScore(inspection.getFocusScore());
         sample.setQualityIssues(inspection.getIssues()); sample.setQualityCheckedAt(new Date());
@@ -490,10 +505,12 @@ public class DataManagementService {
                 "train", ids.stream().filter(id -> "train".equals(byId.get(id).getDatasetSplit())).count(),
                 "val", ids.stream().filter(id -> "val".equals(byId.get(id).getDatasetSplit())).count()));
         }
-        return map("total", byId.size(), "images", snapshot.getSamples().stream().filter(s -> !"video".equals(s.getMediaType())).count(),
+        boolean audioProject = AnnotationTaskType.isAudioCode(snapshot.getAnnotationType());
+        return map("total", byId.size(), "images", snapshot.getSamples().stream().filter(s -> !"video".equals(s.getMediaType()) && !"audio".equals(s.getMediaType())).count(),
+            "audios", snapshot.getSamples().stream().filter(s -> "audio".equals(s.getMediaType())).count(),
             "videos", snapshot.getSamples().stream().filter(s -> "video".equals(s.getMediaType())).count(),
             "annotated", annotated.stream().filter(byId::containsKey).count(),
-            "eligible", snapshot.getSamples().stream().filter(DatasetPartitioner::usable).filter(s -> annotated.contains(s.getId())).count(),
+            "eligible", snapshot.getSamples().stream().filter(s -> DatasetPartitioner.usable(s, audioProject)).filter(s -> annotated.contains(s.getId())).count(),
             "quality", snapshot.getSamples().stream().collect(Collectors.groupingBy(s -> Objects.toString(s.getQualityStatus(), "pending"), TreeMap::new, Collectors.counting())),
             "splits", snapshot.getSamples().stream().collect(Collectors.groupingBy(s -> Objects.toString(s.getDatasetSplit(), "unassigned"), TreeMap::new, Collectors.counting())),
             "sources", snapshot.getSamples().stream().map(AnnotationImage::getSampleSource).filter(Objects::nonNull).distinct().sorted().collect(Collectors.toList()),
@@ -508,8 +525,10 @@ public class DataManagementService {
         Map<Long, String> labelNames = snapshot.getLabels().stream().collect(Collectors.toMap(AnnotationLabel::getId, AnnotationLabel::getName));
         snapshot.getInstances().stream().sorted(Comparator.comparing(i -> labelNames.getOrDefault(i.getLabelId(), "")))
             .forEach(i -> classes.putIfAbsent(i.getImageId(), labelNames.getOrDefault(i.getLabelId(), "")));
-        List<AnnotationImage> eligible = snapshot.getSamples().stream().filter(DatasetPartitioner::usable)
+        boolean audioProject = AnnotationTaskType.isAudioCode(snapshot.getAnnotationType());
+        List<AnnotationImage> eligible = snapshot.getSamples().stream().filter(s -> DatasetPartitioner.usable(s, audioProject))
             .filter(s -> classes.containsKey(s.getId())).collect(Collectors.toList());
+        if (audioProject && eligible.size() < 2) throw new ServiceException("至少需要两条有标注且未标记低质量/剔除的音频");
         Map<Long, String> partition = DatasetPartitioner.partition(eligible, classes, request);
         // Preserve the state before replacing an existing partition.
         if (snapshot.getSamples().stream().anyMatch(s -> Arrays.asList("train", "val").contains(s.getDatasetSplit())))
@@ -668,6 +687,8 @@ public class DataManagementService {
         samples.update(null, new UpdateWrapper<AnnotationImage>().eq("id", sample.getId()).eq("tenant_id", tenant()).eq("annotation_id", projectId)
             .set("image_name", sample.getImageName()).set("original_name", sample.getOriginalName()).set("local_path", sample.getLocalPath())
             .set("file_size", sample.getFileSize()).set("last_modified", sample.getLastModified()).set("is_imported", sample.getIsImported()).set("import_time", sample.getImportTime())
+            .set("media_duration_ms", sample.getMediaDurationMs()).set("audio_sample_rate", sample.getAudioSampleRate())
+            .set("audio_channels", sample.getAudioChannels())
             .set("media_type", sample.getMediaType()).set("sample_source", sample.getSampleSource()).set("sample_tags", sample.getSampleTags())
             .set("return_kind", sample.getReturnKind()).set("augmentation", sample.getAugmentation())
             .set("origin_sha256", sample.getOriginSha256()).set("synthetic_review_id", sample.getSyntheticReviewId())

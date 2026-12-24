@@ -23,6 +23,8 @@ import com.ruoyi.vlstream.test.vlstream.pojo.entity.Algorithm;
 @Data
 @EqualsAndHashCode(callSuper = true)
 public class AlgorithmVO extends Algorithm {
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private java.util.List<String> trainingCategories;
 	private static final long serialVersionUID = 1L;
 
 	/**

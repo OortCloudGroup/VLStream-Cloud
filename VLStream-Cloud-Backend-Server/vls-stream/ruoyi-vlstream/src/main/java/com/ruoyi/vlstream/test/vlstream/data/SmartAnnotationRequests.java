@@ -42,6 +42,13 @@ public final class SmartAnnotationRequests {
         private Double width;
         private Double height;
         @Size(max = 11200000) private String maskData;
+        private Double startSec;
+        private Double endSec;
+        private String transcript;
+        private String translatedText;
+        private String targetLanguage;
+        private String speaker;
+        private String note;
         private Double confidence;
     }
 

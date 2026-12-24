@@ -28,7 +28,9 @@ public class DataTrainingPublisher {
     public DatasetGenerationReport generate(Long projectId) {
         DatasetGenerationReport report;
         try {
-            report = preflight.check(projectId, data.snapshotForVersion(projectId));
+            DatasetSnapshot snapshot = data.snapshotForVersion(projectId);
+            DatasetGenerationPreflight.requireVision(snapshot);
+            report = preflight.check(projectId, snapshot);
             if ("BLOCKED".equals(report.getStatus())) return report;
             return publishChecked(projectId, report);
         } catch (IOException e) {
@@ -39,6 +41,7 @@ public class DataTrainingPublisher {
 
     DatasetGenerationReport checkCurrent(Long projectId, boolean generateIfReady, String expectedFingerprint) throws IOException {
         DatasetSnapshot snapshot = data.snapshotForVersion(projectId);
+        DatasetGenerationPreflight.requireVision(snapshot);
         DatasetGenerationReport report;
         try {
             report = preflight.check(projectId, snapshot);

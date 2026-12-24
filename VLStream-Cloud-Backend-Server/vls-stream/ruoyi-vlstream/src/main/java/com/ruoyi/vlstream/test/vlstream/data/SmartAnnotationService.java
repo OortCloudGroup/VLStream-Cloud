@@ -67,6 +67,7 @@ public class SmartAnnotationService {
     private AlgorithmAnnotation requireDataset(Long id) {
         AlgorithmAnnotation project = data.project(id);
         if (!Objects.equals(project.getTenantId(), data.tenant())) throw new ServiceException("数据集不存在或无权访问", 403);
+        if (AnnotationTaskType.isAudioCode(project.getAnnotationType())) throw new ServiceException("音频数据集暂不支持视觉智能标注，请进入标注页面手工标注");
         return project;
     }
 
@@ -302,6 +303,7 @@ public class SmartAnnotationService {
     }
 
     private AnnotationTaskType requireType(String annotationType, List<AnnotationLabel> labels) {
+        if (AnnotationTaskType.isAudioCode(annotationType)) throw new ServiceException("音频数据集暂不支持视觉智能标注，请进入标注页面手工标注");
         AnnotationTaskType type = AnnotationTaskType.of(annotationType);
         if (labels.isEmpty()) throw new ServiceException("请先在标注页面创建需要识别的标签");
         return type;
@@ -385,6 +387,7 @@ public class SmartAnnotationService {
     }
 
     private void enqueue(SmartAnnotationTask task, SmartAnnotationRound round, DatasetSnapshot snapshot) {
+        if (AnnotationTaskType.isAudioCode(snapshot.getAnnotationType())) throw new ServiceException("音频数据集暂不支持视觉智能标注，请进入标注页面手工标注");
         if (task.getComputeNodeId() == null) scheduler.enqueueSmartAnnotation(round.getId());
         else compute.enqueue(task, round, snapshot, LoginHelper.getUserId());
     }

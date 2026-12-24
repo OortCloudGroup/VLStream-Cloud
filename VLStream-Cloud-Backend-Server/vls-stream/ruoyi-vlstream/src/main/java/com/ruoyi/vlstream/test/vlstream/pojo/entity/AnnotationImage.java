@@ -81,6 +81,9 @@ public class AnnotationImage extends TenantEntity {
 	private Date importTime;
 
 	private String mediaType;
+    private Long mediaDurationMs;
+    private Integer audioSampleRate;
+    private Integer audioChannels;
 	private String sampleSource;
 	private String sampleTags;
 	private String qualityStatus;

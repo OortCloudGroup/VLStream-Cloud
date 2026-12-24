@@ -10,7 +10,11 @@ public final class DatasetPartitioner {
     private DatasetPartitioner() { }
 
     public static boolean usable(AnnotationImage sample) {
-        return !"video".equals(sample.getMediaType())
+        return usable(sample, false);
+    }
+
+    public static boolean usable(AnnotationImage sample, boolean audioProject) {
+        return audioProject == "audio".equals(sample.getMediaType()) && !"video".equals(sample.getMediaType())
             && !auxiliaryFile(sample.getOriginalName()) && !auxiliaryFile(sample.getImageName())
             && !"low".equals(sample.getQualityStatus()) && !"excluded".equals(sample.getQualityStatus());
     }

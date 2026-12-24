@@ -112,7 +112,7 @@ public class VlsAlgorithmAnnotationController extends BladeController {
 	@ApiOperationSupport(order = 5)
 	@Operation(summary = "修改", description = "传入vlsAlgorithmAnnotation")
 	public R update(@Valid @RequestBody AlgorithmAnnotation vlsAlgorithmAnnotation) {
-		return R.status(vlsAlgorithmAnnotationService.updateById(vlsAlgorithmAnnotation));
+		return R.status(vlsAlgorithmAnnotationService.updateAnnotation(vlsAlgorithmAnnotation));
 	}
 
 	/**
@@ -123,7 +123,8 @@ public class VlsAlgorithmAnnotationController extends BladeController {
 	@ApiOperationSupport(order = 6)
 	@Operation(summary = "新增或修改", description = "传入vlsAlgorithmAnnotation")
 	public R submit(@Valid @RequestBody AlgorithmAnnotation vlsAlgorithmAnnotation) {
-		return R.status(vlsAlgorithmAnnotationService.saveOrUpdate(vlsAlgorithmAnnotation));
+		return R.status(vlsAlgorithmAnnotation.getId() == null ? vlsAlgorithmAnnotationService.save(vlsAlgorithmAnnotation)
+            : vlsAlgorithmAnnotationService.updateAnnotation(vlsAlgorithmAnnotation));
 	}
 
 	/**

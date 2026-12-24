@@ -193,14 +193,14 @@ public class VlsAlgorithmModelController extends BladeController {
 		}
 	}
 
-	@Operation(summary = "导入分类、检测或分割 PT 模型")
+	@Operation(summary = "导入视觉 PT 模型（必传类别配置）或音频模型（配置可选）")
 	@SaCheckPermission("vls:menu:algorithm-model")
 	@PostMapping(value = "/import", consumes = "multipart/form-data")
 	public R<AlgorithmModel> importModel(@RequestParam Long algorithmId,
 		@RequestParam String annotationType, @RequestParam String modelName, @RequestParam Integer version,
 		@RequestParam(required = false) String description,
 		@RequestPart("file") MultipartFile file,
-		@RequestPart("dataYaml") MultipartFile dataYaml) {
+		@RequestPart(value = "dataYaml", required = false) MultipartFile dataYaml) {
 		try {
 			return R.data(importedAlgorithmModelService.importModel(
 				algorithmId, annotationType, modelName, version, description, file, dataYaml));
@@ -210,7 +210,7 @@ public class VlsAlgorithmModelController extends BladeController {
 		}
 	}
 
-	@Operation(summary = "从 ZIP 导入分类、检测或分割 PT 模型")
+	@Operation(summary = "从 ZIP 导入视觉 PT 模型或完整音频模型包")
 	@SaCheckPermission("vls:menu:algorithm-model")
 	@PostMapping(value = "/import-zip", consumes = "multipart/form-data")
 	public R<AlgorithmModel> importModelZip(@RequestParam Long algorithmId,

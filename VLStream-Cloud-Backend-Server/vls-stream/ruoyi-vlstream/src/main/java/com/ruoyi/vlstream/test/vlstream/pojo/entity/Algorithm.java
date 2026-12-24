@@ -51,6 +51,15 @@ public class Algorithm extends TenantEntity {
 	 */
 	@Schema(description = "算法分类")
 	private AlgorithmCategoryEnum category;
+
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    public String getModality() { return category == null ? "vision" : category.getModality(); }
+
+    public void defaultFormats() {
+        AlgorithmCategoryEnum task = category == null ? AlgorithmCategoryEnum.detect : category;
+        if (inputFormat == null || inputFormat.trim().isEmpty()) inputFormat = task.defaultInputFormat();
+        if (outputFormat == null || outputFormat.trim().isEmpty()) outputFormat = task.defaultOutputFormat();
+    }
 	/**
 	 * algorithm
 	 */
@@ -73,6 +82,10 @@ public class Algorithm extends TenantEntity {
     @JsonProperty(access = JsonProperty.Access.READ_ONLY)
     @TableField(exist = false)
     private Boolean catalogReadOnly;
+
+    public Boolean getCatalogReadOnly() {
+        return Boolean.TRUE.equals(catalogSeed) && "audio".equals(getModality()) ? Boolean.TRUE : catalogReadOnly;
+    }
 
     @TableField(exist = false)
     private String catalogName;

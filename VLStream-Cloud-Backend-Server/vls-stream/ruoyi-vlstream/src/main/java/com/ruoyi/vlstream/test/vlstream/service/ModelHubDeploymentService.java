@@ -36,6 +36,7 @@ public class ModelHubDeploymentService {
         String localTenant=access.tenant(),owner=access.owner();
         Algorithm algorithm=algorithms.selectOne(Wrappers.<Algorithm>lambdaQuery().eq(Algorithm::getId,algorithmId)
             .eq(Algorithm::getTenantId,localTenant).eq(Algorithm::getIsDeleted,0));
+        if (algorithm != null && "audio".equals(algorithm.getModality())) throw new ServiceException("音频算法暂不支持下发到视频摄像机");
         if(algorithm==null||(algorithm.getCategory()!=AlgorithmCategoryEnum.detect&&algorithm.getCategory()!=AlgorithmCategoryEnum.personDetect))
             throw new ServiceException("请选择当前租户的目标检测算法");
         for(String device:devices) {

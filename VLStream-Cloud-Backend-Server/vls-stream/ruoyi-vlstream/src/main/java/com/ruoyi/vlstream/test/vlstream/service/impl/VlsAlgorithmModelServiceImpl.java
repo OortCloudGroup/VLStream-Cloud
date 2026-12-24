@@ -362,9 +362,10 @@ public class VlsAlgorithmModelServiceImpl extends BaseServiceImpl<VlsAlgorithmMo
 			throw new RuntimeException("模型不存在");
 		}
 
-		// modelwhether
-		if (!existingModel.getStatus().equals(2)) {
-			throw new RuntimeException("模型未发布，无法部署");
+        if (com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType.isAudioCode(existingModel.getAnnotationType()))
+            throw new com.ruoyi.common.exception.ServiceException("音频模型暂不支持视觉部署");
+        if (!existingModel.getStatus().equals(2)) {
+            throw new RuntimeException("模型未发布，无法部署");
 		}
 
 		// model whether in

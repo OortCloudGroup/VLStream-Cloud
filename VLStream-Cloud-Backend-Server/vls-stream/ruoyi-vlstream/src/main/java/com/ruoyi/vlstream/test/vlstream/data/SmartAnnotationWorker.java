@@ -43,6 +43,7 @@ public class SmartAnnotationWorker {
     public String prepare(ContainerInstance instance) {
         SmartAnnotationRound round = service.round(instance.getTrainingTaskId());
         SmartAnnotationTask task = service.task(round.getTaskId());
+        if (AnnotationTaskType.isAudioCode(task.getAnnotationType())) throw new ServiceException("音频数据集暂不支持视觉智能标注，请进入标注页面手工标注");
         if (!"QUEUED".equals(task.getTaskState())) throw new ServiceException("智能标注任务不在队列中");
         state(task, round, "PREPARING", null);
         RemoteServers server = ssh.requireServer();
