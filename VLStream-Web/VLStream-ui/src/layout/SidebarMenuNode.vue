@@ -129,11 +129,11 @@ const svgMaskStyle = (src) => ({
   display: none;
 }
 
-:deep(.el-sub-menu.is-opened > .el-sub-menu__title .submenu-caret-right) {
+.el-sub-menu.is-opened > .el-sub-menu__title .submenu-caret-right {
   display: none;
 }
 
-:deep(.el-sub-menu.is-opened > .el-sub-menu__title .submenu-caret-bottom) {
+.el-sub-menu.is-opened > .el-sub-menu__title .submenu-caret-bottom {
   display: inline-flex;
 }
 </style>

@@ -2,6 +2,8 @@
 // Reviewed TSV entries in catalog.js take precedence. Generated from the
 // multi-language localization guide; edit entries directly when reviewing.
 export default {
+  "数据集与标注": "Nchịkọta data na itinye akara",
+  "模型训练": "Ọzụzụ ụdị",
   "登录": "Banye",
   "工作台": "Ebe ọrụ",
   "视频广场": "Mgbidi vidiyo",

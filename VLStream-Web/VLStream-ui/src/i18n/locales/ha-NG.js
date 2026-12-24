@@ -2,6 +2,8 @@
 // Reviewed TSV entries in catalog.js take precedence. Generated from the
 // multi-language localization guide; edit entries directly when reviewing.
 export default {
+  "数据集与标注": "Tarin bayanai da yi wa alama",
+  "模型训练": "Horar da samfuri",
   "登录": "Shiga",
   "工作台": "Wurin aiki",
   "视频广场": "Bangon bidiyo",

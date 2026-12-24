@@ -522,6 +522,7 @@ Object.entries({ ...uiEnglish, ...gbHelpEnglish, ...computeEnglish, ...siteEngli
 })
 
 const conciseEnglishNavigation = {
+  '数据集与标注': 'Data & labeling', '模型训练': 'Model training',
   '数据增强': 'Data augmentation', '合成样本审核': 'Synthetic review', '模型迭代管理': 'Model iteration',
   '样本回流': 'Sample feedback', '质量分析': 'Quality analysis', '增强效果分析': 'Augmentation impact',
   '系统管理': 'System', '设备管理': 'Devices', '通道管理': 'Channels',

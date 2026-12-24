@@ -110,6 +110,7 @@
           :key="sidebarActivePath"
           :default-active="sidebarActivePath"
           :default-openeds="defaultOpenMenuPaths"
+          :unique-opened="activeTopMenu === 'algorithm-warehouse'"
           router
           class="sidebar-menu"
           background-color="transparent"
@@ -630,13 +631,25 @@ const menuRoutesMap = {
   'algorithm-warehouse': [
     { path: '/algorithm-management', meta: { title: '算法管理', icon: '算法管理' } },
     { path: '/llm-provider-management', meta: { title: '大模型管理', icon: '算法管理' } },
-    { path: '/data-management', meta: { title: '数据集管理', icon: '算法标注' } },
-    { path: '/smart-annotation', meta: { title: '智能标注', icon: '算法标注' } },
-    { path: '/llm-smart-annotation', meta: { title: '大模型标注', icon: '算法标注' } },
-    { path: '/algorithm-standard', meta: { title: '算法标注', icon: '算法标注' } },
-    ...annotationTools.map(toolMenuItem),
-    { path: '/algorithm-training', meta: { title: '算法训练', icon: '算法训练' } },
-    { path: '/algorithm-model', meta: { title: '算法模型', icon: '算法模型' } },
+    {
+      path: 'dataset-annotation-menu',
+      meta: { title: '数据集与标注', icon: '数据集与标注' },
+      children: [
+        { path: '/data-management', meta: { title: '数据集管理', icon: '数据集与标注' } },
+        { path: '/smart-annotation', meta: { title: '智能标注', icon: '算法标注' } },
+        { path: '/llm-smart-annotation', meta: { title: '大模型标注', icon: '算法标注' } },
+        { path: '/algorithm-standard', meta: { title: '算法标注', icon: '算法标注' } },
+        ...annotationTools.map(toolMenuItem)
+      ]
+    },
+    {
+      path: 'model-training-menu',
+      meta: { title: '模型训练', icon: '算法训练' },
+      children: [
+        { path: '/algorithm-training', meta: { title: '算法训练', icon: '算法训练' } },
+        { path: '/algorithm-model', meta: { title: '算法模型', icon: '算法模型' } }
+      ]
+    },
     {
       path: 'model-iteration-menu',
       meta: { title: '模型迭代管理', icon: '模型迭代管理' },
@@ -855,7 +868,7 @@ const getMenuIcon = (iconName) => {
     '标签管理': Collection,
     '区域管理': OfficeBuilding,
     '分组管理': Collection,
-    '算法训练平台': School,
+    '数据集与标注': Collection,
     '数据增强': MagicStick,
     '合成样本审核': DocumentChecked,
     '模型迭代管理': Refresh,

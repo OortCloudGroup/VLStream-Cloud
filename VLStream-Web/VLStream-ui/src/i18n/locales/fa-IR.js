@@ -2,6 +2,8 @@
 // Reviewed TSV entries in catalog.js take precedence. Generated from the
 // multi-language localization guide; edit entries directly when reviewing.
 export default {
+  "数据集与标注": "مجموعه‌داده‌ها و برچسب‌گذاری",
+  "模型训练": "آموزش مدل",
   "VLS 业务助手": "دستیار VLS",
   "问 VLS 助手：现在有多少台设备在线？": "از دستیار VLS بپرسید: اکنون چند دستگاه آنلاین هستند؟",
   "问 VLS：今天有多少告警？": "از VLS بپرسید: امروز چند هشدار گزارش شده است؟",

@@ -2,6 +2,8 @@
 // Reviewed TSV entries in catalog.js take precedence. Generated from the
 // multi-language localization guide; edit entries directly when reviewing.
 export default {
+  "数据集与标注": "Conjuntos de datos y etiquetado",
+  "模型训练": "Entrenamiento de modelos",
   "登录": "Iniciar sesión",
   "工作台": "Espacio de trabajo",
   "视频广场": "Mosaico de vídeo",

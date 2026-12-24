@@ -2,6 +2,8 @@
 // Reviewed TSV entries in catalog.js take precedence. Generated from the
 // multi-language localization guide; edit entries directly when reviewing.
 export default {
+  "数据集与标注": "Set data dan pelabelan",
+  "模型训练": "Pelatihan model",
   "编辑节点": "Edit simpul",
   "超级管理员": "Superadministrator",
   "编辑": "Edit",

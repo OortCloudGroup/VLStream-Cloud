@@ -1,6 +1,8 @@
 // English baseline for complete Vue templates, including nested dialogs.
 // Translate interface phrases only; business data must retain its source value.
 export const uiEnglish = {
+  "数据集与标注": "Data & labeling",
+  "模型训练": "Model training",
   "取消取帧": "Cancel capture",
   "选择标定画面": "Choose a reference image",
   "使用摄像机原图绘制计数线和检测区域": "Use an uncropped camera frame to draw a line or zones.",

@@ -2,6 +2,8 @@
 // Reviewed TSV entries in catalog.js take precedence. Generated from the
 // multi-language localization guide; edit entries directly when reviewing.
 export default {
+  "数据集与标注": "مجموعات البيانات والتوسيم",
+  "模型训练": "تدريب النماذج",
   "平台设置": "إعدادات المنصة",
   "平台标识": "هوية المنصة",
   "自定义修改平台左上角 LOGO 标识": "تخصيص الشعار المعروض في الزاوية العلوية اليسرى من المنصة",

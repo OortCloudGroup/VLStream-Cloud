@@ -2,6 +2,8 @@
 // Reviewed TSV entries in catalog.js take precedence. Generated from the
 // multi-language localization guide; edit entries directly when reviewing.
 export default {
+  "数据集与标注": "డేటాసెట్‌లు మరియు లేబులింగ్",
+  "模型训练": "మోడల్ శిక్షణ",
   "登录": "సైన్ ఇన్ చేయండి",
   "工作台": "వర్క్‌స్పేస్",
   "视频广场": "వీడియో వాల్",
