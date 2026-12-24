@@ -201,7 +201,7 @@ def alert_batches(intervals, key, rule, detected, zone_alerts, at):
         if eligible:
             yield eligible
             intervals.recorded(key, scope, eligible, at)
-            covered.update((item['classId'], tuple(item['box'])) for item in eligible)
+            covered.update((item['classId'], tuple(item['box'])) for item in eligible if 'box' in item)
     counting = rule.get('lineCrossing')
     if counting:
         if not counting['keepAlerts']:
@@ -375,7 +375,7 @@ async def detect(root, config, base_state):
                         height, width = frame.shape[:2]
                         binding = rule['bindingId']
                         counter = counters[binding]
-                        crossings = counter.observe(detected, frame_at, width, height, frame_generation)
+                        crossings = counter.observe(detected, frame_at, width, height, frame_generation, frame)
                         outbox.observe(binding, counter.line_class, frame_at, crossings, counting.get('zones', []))
                         zone_alerts = counter.zone_alerts
                     for eligible in alert_batches(intervals, key, rule, detected, zone_alerts, frame_at):
@@ -390,6 +390,9 @@ async def detect(root, config, base_state):
                             requestedPreSeconds=fixed['preSeconds'], requestedPostSeconds=fixed['postSeconds'],
                             bindingId=fixed['bindingId'],
                             files={role: file_evidence(directory / (role + '.jpg')) for role in ('original', 'annotated')})
+                        if eligible[0].get('observation'):
+                            event['observation'] = {k: v for k, v in eligible[0].items() if k != 'observation'}
+                            event['detections'] = []
                         bound_event_labels(event)
                         atomic_json(directory / 'event.json', event)
                         manifest_value['events'].append(dict(id=event_id))

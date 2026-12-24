@@ -11,13 +11,15 @@ import static org.mockito.ArgumentMatchers.*;
 
 @Tag("dev")
 class CloudAiModelsTest {
-    @Test void catalogueOwnershipIsCorrelatedToOuterModel() {
+    @Test void catalogueIncludesTenantDetectionImportsAndKeepsTrainingOwnershipChecks() {
         IVlsAlgorithmModelService repository=mock(IVlsAlgorithmModelService.class);
         ComputePublicTaskAccess access=mock(ComputePublicTaskAccess.class);
         CloudAiModels models=new CloudAiModels(repository,access,null,null,new ObjectMapper(),null,null,null);
         com.ruoyi.common.helper.TenantContextHolder.setTenantId("000000");
         try { models.choices(new ComputeNode()); }
         finally { com.ruoyi.common.helper.TenantContextHolder.clear(); }
-        verify(access).filter(any(),eq("vls_algorithm_model.training_id"));
+        verify(access).filterModels(any());
+        verify(repository).list(argThat(query -> query.getSqlSegment().contains("annotation_type")
+            && query.getSqlSegment().contains("training_id IS NOT NULL")));
     }
 }

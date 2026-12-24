@@ -32,8 +32,10 @@ public class CloudAiModels {
 
     public List<ObjectNode> choices(ComputeNode node) {
         QueryWrapper<AlgorithmModel> query = new QueryWrapper<>();
-        query.eq("tenant_id", CloudAiService.tenant()).eq("is_deleted", 0).orderByDesc("create_time").last("LIMIT 500");
-        access.filter(query, "vls_algorithm_model.training_id");
+        // Standalone PT imports have no training row. Keep the same ownership checks as the model library.
+        access.filterModels(query);
+        query.and(q -> q.isNotNull("training_id").or().eq("annotation_type", "object_detection"))
+            .orderByDesc("create_time").last("LIMIT 500");
         List<ObjectNode> result = new ArrayList<>();
         for (AlgorithmModel model : models.list(query)) {
             ObjectNode item = summary(model);

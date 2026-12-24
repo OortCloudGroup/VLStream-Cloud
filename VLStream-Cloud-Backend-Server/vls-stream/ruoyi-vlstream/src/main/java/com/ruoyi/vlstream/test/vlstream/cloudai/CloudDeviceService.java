@@ -230,6 +230,7 @@ public class CloudDeviceService {
         List<Map<String,Object>> rows=jdbc.queryForList("SELECT b.*,g.node_id,g.resource_json,g.revision AS desired_revision,r.snapshot_json,r.cancel_requested,r.state,r.message,r.detail_json FROM vls_cloud_device_binding b JOIN vls_cloud_device_group g ON g.id=b.group_id LEFT JOIN vls_cloud_device_run r ON r.id=g.run_id WHERE b.tenant_id=? AND b.actor_id=? AND b.scope=? ORDER BY b.create_time DESC,b.id LIMIT ? OFFSET ?",tenant,actor,scope,size,(Math.max(1,page)-1L)*size);
         for(Map<String,Object> row:rows) {
             row.put("camera",read(String.valueOf(row.remove("camera_json"))));ObjectNode rule=(ObjectNode)read(String.valueOf(row.remove("rule_json")));rule.remove(Arrays.asList("path","sha256","size"));row.put("rule",rule);
+            row.put("campusRules", CloudCampusRules.choices(rule.path("labels")));
             row.put("nodeName",read(String.valueOf(row.remove("resource_json"))).path("nodeName").asText());
             boolean enabled = bindingEnabled(row);
             row.put("enabled",enabled);

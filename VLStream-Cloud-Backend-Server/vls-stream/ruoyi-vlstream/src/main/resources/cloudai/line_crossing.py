@@ -1,6 +1,7 @@
 """Line crossings and polygon visits for one video binding and its per-run durable outbox."""
 
 from contextlib import closing
+from collections import deque
 from dataclasses import dataclass, field
 import math
 from pathlib import Path
@@ -29,6 +30,9 @@ class DirectedLine:
 
 class Zone:
     def __init__(self, rule):
+        self.rule = rule
+        self.mode = rule.get('campusMode', 'entry')
+        self.reset()
         self.id = rule['id']
         self.name = rule['name']
         self.alerts = rule['alerts']
@@ -38,6 +42,61 @@ class Zone:
         self.edges = list(zip(vertices, vertices[1:] + vertices[:1]))
         xs, ys = zip(*vertices)
         self.bounds = min(xs), min(ys), max(xs), max(ys)
+
+    def reset(self):
+        self.condition = ZoneVisit()
+        self.reference = None
+        self.clear_frames = 0
+
+    def changed(self, frame, occupied):
+        # Compare a fixed, unobstructed region with this connection's first clear view.
+        # Centering luminance reduces sensitivity to broad changes in illumination.
+        if occupied or frame is None:
+            self.clear_frames = 0
+            return False
+        import cv2
+        import numpy as np
+        h, w = frame.shape[:2]
+        left, top, right, bottom = self.bounds
+        crop = frame[int(top*h):math.ceil(bottom*h), int(left*w):math.ceil(right*w)]
+        if min(crop.shape[:2]) < 8:
+            return False
+        gray = cv2.cvtColor(cv2.resize(crop, (64, 64), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+        polygon = np.array([[(x-left)*63/(right-left), (y-top)*63/(bottom-top)]
+                            for (x, y), _ in self.edges], np.int32)
+        mask = cv2.fillPoly(np.zeros_like(gray), [polygon], 1)
+        pixels = cv2.GaussianBlur(gray, (5, 5), 0)[mask == 1].astype(np.float32)
+        if len(pixels) < 64:
+            return False
+        pixels -= pixels.mean()
+        self.clear_frames += 1
+        if self.reference is None:
+            if self.clear_frames >= self.inertia:
+                self.reference = pixels
+            return False
+        return np.mean(np.abs(pixels - self.reference) > 32) >= .18
+
+    def group_alert(self, present, at, frame):
+        if self.mode == 'crowd':
+            active = len(present) >= self.rule['minPeople']
+        elif self.mode == 'absence':
+            active = not present
+        elif self.mode == 'change':
+            active = self.changed(frame, bool(present))
+        else:
+            return []
+        if self.condition.observe(self, active, at) != 'IN':
+            return []
+        if self.mode == 'crowd':
+            return [dict(d, zoneId=self.id, zoneName=self.name) for d in present]
+        return [dict(observation=True, zoneId=self.id, zoneName=self.name, classId=self.rule['classId'],
+                     mode=self.mode, durationMs=at-self.condition.since, points=self.rule['points'])]
+
+    def in_hours(self, at):
+        minute = (at // 60000 + 8 * 60) % 1440
+        now = '%02d:%02d' % divmod(minute, 60)
+        start, end = self.rule['startTime'], self.rule['endTime']
+        return start <= now < end if start < end else now >= start or now < end
 
     def contains(self, x, y):
         left, top, right, bottom = self.bounds
@@ -74,6 +133,40 @@ class ZoneVisit:
         return 'IN' if inside else 'OUT'
 
 
+class TargetAlarm:
+    """Keep alarm timing separate from visits. A moving vehicle still counts as a visit."""
+    def __init__(self, box, at):
+        self.path = deque(maxlen=32)
+        self.reset(box, at)
+
+    def reset(self, box, at):
+        self.anchor = box
+        self.since = at
+        self.frames = 0
+        self.sent = False
+        self.path.clear()
+
+    def evaluate(self, zone, detection, at, width, height):
+        x1, y1, x2, y2 = detection['box']
+        ax, ay, bx, by = self.anchor
+        if zone.mode == 'stationary':
+            if (abs(x1 + x2 - ax - bx) > .3 * (bx - ax) or abs(y2 - by) > .15 * (by - ay)):
+                self.reset(detection['box'], at)
+        elif zone.mode == 'track':
+            if not self.path or at - self.path[-1][0] >= 125:
+                self.path.append([at, round((x1 + x2) / (2 * width), 5), round(y2 / height, 5)])
+        self.frames += 1
+        if self.sent or self.frames < zone.inertia or at - self.since < zone.dwell_ms:
+            return None
+        if zone.mode == 'climb' and (by - y2 < .35 * (by - ay) or ay - y1 < .15 * (by - ay)):
+            return None
+        self.sent = True
+        item = dict(detection, zoneId=zone.id, zoneName=zone.name)
+        if self.path:
+            item['trajectory'] = list(self.path)
+        return item
+
+
 @dataclass
 class Track:
     box: tuple
@@ -87,6 +180,7 @@ class Track:
     on_line: tuple = None
     crossing: tuple = None
     visits: dict = field(default_factory=dict)
+    alarms: dict = field(default_factory=dict)
 
     def follow(self, box, at):
         elapsed = at - self.at
@@ -176,13 +270,16 @@ class LineCounter:
         self.tracks = {}
         self.zone_alerts = {}
 
-    def observe(self, detections, at, width, height, stream_generation):
+    def observe(self, detections, at, width, height, stream_generation, frame=None):
         self.zone_alerts.clear()
         context = (width, height, stream_generation)
-        if self.context != context:
+        if self.context != context or (self.last_frame is not None and at - self.last_frame > self.max_gap_ms):
             if self.line_class is not None:
                 self.line = DirectedLine(self.rule, width, height)
             self.tracks.clear()
+            for zones in self.zones.values():
+                for zone in zones:
+                    zone.reset()
             self.last_frame = None
             self.context = context
         if self.last_frame is not None and at <= self.last_frame:
@@ -195,6 +292,7 @@ class LineCounter:
                     all(math.isfinite(v) for v in box) and box[2] > box[0] and box[3] > box[1]):
                 by_class.setdefault(category, []).append(detection)
         passages = []
+        present = {}
         for category, objects in by_class.items():
             # One association per class, shared by all its zones and the optional line.
             for track, detection in self._follow(category, objects, at, (width, height)):
@@ -205,11 +303,36 @@ class LineCounter:
                 x, y = (track.box[0] + track.box[2]) / (2 * width), track.box[3] / height
                 for zone in self.zones.get(category, ()):
                     visit = track.visits.setdefault(zone.id, ZoneVisit())
-                    direction = visit.observe(zone, zone.contains(x, y), at)
+                    inside = zone.contains(x, y)
+                    direction = visit.observe(zone, inside, at)
                     if direction:
                         passages.append(dict(zoneId=zone.id, direction=direction, detectedAt=at))
-                        if direction == 'IN' and zone.alerts:
+                        if direction == 'IN' and zone.alerts and zone.mode == 'entry':
                             self.zone_alerts.setdefault(zone.id, []).append(dict(detection, zoneId=zone.id, zoneName=zone.name))
+                    if not zone.alerts or zone.mode == 'entry':
+                        continue
+                    if zone.mode == 'change':
+                        left, top, right, bottom = zone.bounds
+                        x1, y1, x2, y2 = track.box
+                        if x1 < right*width and x2 > left*width and y1 < bottom*height and y2 > top*height:
+                            present.setdefault(zone.id, []).append(detection)
+                    elif zone.mode in ('absence', 'crowd'):
+                        if inside:
+                            present.setdefault(zone.id, []).append(detection)
+                    elif not inside or (zone.mode == 'hours' and not zone.in_hours(at)):
+                        track.alarms.pop(zone.id, None)
+                    else:
+                        if zone.id not in track.alarms:
+                            track.alarms[zone.id] = TargetAlarm(track.box, at)
+                        item = track.alarms[zone.id].evaluate(zone, detection, at, width, height)
+                        if item:
+                            self.zone_alerts.setdefault(zone.id, []).append(item)
+        for zones in self.zones.values():
+            for zone in zones:
+                if zone.alerts:
+                    entries = zone.group_alert(present.get(zone.id, []), at, frame)
+                    if entries:
+                        self.zone_alerts[zone.id] = entries
         self.last_frame = at
         return passages
 
@@ -226,6 +349,7 @@ class LineCounter:
             else:
                 if track.at != self.last_frame:
                     # A miss breaks a pending confirmation but cannot create an exit.
+                    track.alarms.clear()
                     for visit in track.visits.values():
                         visit.consecutive = 0
                 track.follow(box, at)

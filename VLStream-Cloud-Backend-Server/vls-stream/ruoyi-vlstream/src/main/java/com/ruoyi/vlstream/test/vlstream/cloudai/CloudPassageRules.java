@@ -85,6 +85,7 @@ final class CloudPassageRules {
             if (!zone.path("alerts").isBoolean()) throw new ServiceException("请选择是否启用区域告警");
             ObjectNode target = output.addObject().put("id", id).put("name", name).put("classId", classId(zone, labels))
                 .put("inertia", inertia.intValue()).put("loiteringTime", dwell.intValue()).put("alerts", zone.path("alerts").booleanValue());
+            CloudCampusRules.validate(zone, target, labels);
             validatePolygon(zone.path("points"), target.putArray("points"));
         }
     }

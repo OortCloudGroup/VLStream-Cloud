@@ -35,7 +35,8 @@ public class CloudDeviceEvents {
             throw new ServiceException("告警不属于该摄像机的算法配置");
         long detectedAt = report.path("detectedAt").asLong();
         if (detectedAt < ((Number) run.get("planned_start")).longValue() - 60000 || detectedAt > System.currentTimeMillis() + 60000
-                || !report.path("detections").isArray() || report.path("detections").isEmpty() || report.path("detections").size() > 300) throw new ServiceException("检测事件时间或目标数据无效");
+                || !report.path("detections").isArray() || report.path("detections").size() > 300) throw new ServiceException("检测事件时间或目标数据无效");
+        JsonNode zone = validateEvidence(binding.path("lineCrossing"), report);
         for (JsonNode detection : report.path("detections")) {
             double score = detection.path("confidence").asDouble(-1);
             if (!Double.isFinite(score) || score < 0 || score > 1 || !model.path("labels").has(detection.path("classId").asText())) throw new ServiceException("检测类别或置信度无效");
@@ -51,9 +52,14 @@ public class CloudDeviceEvents {
             if (!evidence.containsKey("original") || !evidence.containsKey("annotated")) throw new ServiceException("事件截图尚未完成归档");
             event = new EventManagement(); event.setMqttMessageId("cloud-device:" + id); event.setDeviceEventId(id);
             event.setMediaId(evidence.get("annotated")); event.setReportImg(VlsEventReportApplicationService.mediaReference(evidence.get("annotated")));
-            String label = model.path("labels").path(report.path("detections").get(0).path("classId").asText()).asText();
-            event.setEventType(label.length() > 80 ? label.substring(0, 80) : label);
-            event.setEventDesc(snapshot.path("sceneName").asText() + " · " + camera.path("name").asText() + " · " + model.path("name").asText());
+            String label = model.path("labels").path((zone == null ? report.path("detections").get(0) : zone).path("classId").asText()).asText();
+            String eventName = zone != null && zone.has("campus") ? CloudCampusRules.valueOf(zone.path("campus").asText()).event : label;
+            event.setEventType(eventName.length() > 80 ? eventName.substring(0, 80) : eventName);
+            String description = snapshot.path("sceneName").asText() + " · " + camera.path("name").asText()
+                + (zone == null ? "" : " · " + zone.path("name").asText() + " · " + label)
+                + " · " + model.path("name").asText();
+            event.setEventDesc(description.codePointCount(0, description.length()) > 255
+                ? description.substring(0, description.offsetByCodePoints(0, 255)) : description);
             event.setReportDevice(device.getDeviceId()); event.setReportLocation(device.getAddress()); event.setReportTime(new Date(detectedAt));
             ObjectNode data = ((ObjectNode) report).deepCopy(); data.put("source", "CLOUD_DEVICE"); data.put("runId", runId); data.put("sceneId", String.valueOf(run.get("scene_id")));
             ObjectNode cameraReference = data.putObject("cameraReference");
@@ -87,6 +93,33 @@ public class CloudDeviceEvents {
         if (application.isMultiTenant()) {
             if (event != null) application.publishCloudAiEvidence(event, device, images, videos);
         } else localEvents.completeEvidence(tenant, event.getId(), images, videos);
+    }
+
+    // Empty-zone and scene-change evidence contain no fabricated person boxes or confidence scores.
+    static JsonNode validateEvidence(JsonNode rule, JsonNode report) {
+        JsonNode targets = report.path("detections");
+        boolean observation = report.has("observation");
+        if (targets.isEmpty() != observation) throw new ServiceException("检测目标与区域观测不符");
+        JsonNode first = observation ? report.path("observation") : targets.get(0);
+        if (!observation && !first.hasNonNull("zoneId")) {
+            for (JsonNode target : targets) if (target.hasNonNull("zoneId")) throw new ServiceException("不能混合多个区域的证据");
+            return null;
+        }
+        JsonNode zone = CloudPassageRules.zone(rule, first);
+        String mode = zone.path("campusMode").asText();
+        if (observation != ("absence".equals(mode) || "change".equals(mode)))
+            throw new ServiceException("该规则不接受此类区域证据");
+        if (observation) {
+            validateZoneAlert(rule, first);
+            if (!mode.equals(first.path("mode").asText()) || first.path("durationMs").asLong(-1) < zone.path("loiteringTime").asLong() * 1000)
+                throw new ServiceException("未达到区域观测条件");
+        }
+        for (JsonNode target : targets) {
+            if (!first.path("zoneId").equals(target.path("zoneId"))) throw new ServiceException("不能混合多个区域的证据");
+        }
+        if ("crowd".equals(mode) && targets.size() < zone.path("minPeople").asInt())
+            throw new ServiceException("未达到区域人数阈值");
+        return zone;
     }
 
     static void validateZoneAlert(JsonNode rule, JsonNode detection) {

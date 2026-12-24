@@ -26,7 +26,10 @@ public class CloudDeviceController {
     @PostMapping("/bindings") public R<?> apply(@RequestBody CloudDeviceService.Batch body){return R.data(service.apply(body));}
     public static class Toggle { public int revision;public boolean enabled; }
     @PutMapping("/bindings/{id}/enabled") public R<?> enabled(@PathVariable String id,@RequestBody Toggle body){service.enabled(id,body.revision,body.enabled);return R.success("配置已保存，正在应用");}
-    @GetMapping("/events") public R<?> events(@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int size){return R.data(events.page(page,size,null,null,null,null));}
+    @GetMapping("/events") public R<?> events(@RequestParam(defaultValue="1") int page, @RequestParam(defaultValue="20") int size,
+                                             @RequestParam(required=false) String search) {
+        return R.data(events.page(page, size, search, null, null, null));
+    }
     @GetMapping("/events/{id}") public R<?> event(@PathVariable Long id){return R.data(events.detail(id));}
 
     @PutMapping({"/bindings/{id}/line-crossing", "/bindings/{id}/passage-rules"})

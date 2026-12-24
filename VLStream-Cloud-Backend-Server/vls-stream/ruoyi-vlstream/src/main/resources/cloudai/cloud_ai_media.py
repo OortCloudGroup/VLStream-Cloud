@@ -41,6 +41,16 @@ def save_event_images(directory, frame, detections):
     annotated = frame.copy()
     height, width = frame.shape[:2]
     for detection in detections:
+        if detection.get('observation'):
+            import numpy as np
+            polygon = np.array([[round(p['x'] * (width-1)), round(p['y'] * (height-1))]
+                                for p in detection['points']], np.int32)
+            cv2.polylines(annotated, [polygon], True, (28, 112, 255), 3)
+            continue
+        if detection.get('trajectory'):
+            import numpy as np
+            points = np.array([[round(x * width), round(y * height)] for _, x, y in detection['trajectory']], np.int32)
+            cv2.polylines(annotated, [points], False, (0, 225, 255), 3)
         x1, y1, x2, y2 = detection['box']
         x1, x2 = max(0, min(width - 1, round(x1))), max(0, min(width - 1, round(x2)))
         y1, y2 = max(0, min(height - 1, round(y1))), max(0, min(height - 1, round(y2)))

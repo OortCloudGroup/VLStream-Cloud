@@ -125,6 +125,87 @@ class ZoneCounterTest(unittest.TestCase):
         self.assertEqual([], walk(counter, [outside] * 3, start=102000, generation=2))
 
 
+class CampusTest(unittest.TestCase):
+    def counter(self, mode, **options):
+        rule = dict(ZONE, campusMode=mode, loiteringTime=1, **options)
+        return LineCounter(dict(classId=0, keepAlerts=False, zones=[rule]))
+
+    def test_crowd_counts_only_simultaneous_visible_people(self):
+        counter = self.counter('crowd', minPeople=2)
+        crowd = [box(400, 600), box(530, 600)]
+        walk(counter, [crowd]*8 + [crowd[:1]] + [crowd]*10)
+        self.assertFalse(counter.zone_alerts)
+        walk(counter, [crowd], start=101900)
+        self.assertEqual(2, len(counter.zone_alerts[ZONE['id']]))
+        walk(counter, [crowd], start=102000)
+        self.assertFalse(counter.zone_alerts)
+
+    def test_absence_requires_continuous_frames_and_never_makes_person_boxes(self):
+        counter = self.counter('absence')
+        walk(counter, [[]]*10)
+        walk(counter, [[]]*8, start=102000)
+        self.assertFalse(counter.zone_alerts)
+        walk(counter, [[]]*10, start=102800, generation=2)
+        self.assertFalse(counter.zone_alerts)
+        walk(counter, [[box(500, 550)]] + [[]]*11, start=103800, generation=2)
+        observation = counter.zone_alerts[ZONE['id']][0]
+        self.assertNotIn('confidence', observation)
+        self.assertNotIn('box', observation)
+        self.assertEqual(1000, observation['durationMs'])
+
+    def test_moving_vehicle_is_not_parked_and_miss_breaks_dwell(self):
+        counter = self.counter('stationary')
+        walk(counter, [[box(x, 600)] for x in range(300, 600, 15)])
+        self.assertFalse(counter.zone_alerts)
+        stopped = [box(600, 600)]
+        walk(counter, [stopped]*8 + [[]] + [stopped]*10, start=102000)
+        self.assertFalse(counter.zone_alerts)
+        walk(counter, [stopped], start=103900)
+        self.assertIn(ZONE['id'], counter.zone_alerts)
+
+    def test_track_has_normalized_observed_points_and_single_trigger(self):
+        counter = self.counter('track')
+        walk(counter, [[box(x, 600)] for x in range(300, 411, 20)], step=200)
+        path = counter.zone_alerts[ZONE['id']][0]['trajectory']
+        self.assertEqual([100000, .3, .6], path[0])
+        self.assertEqual([101000, .4, .6], path[-1])
+        walk(counter, [[box(420, 600)]], start=101200)
+        self.assertFalse(counter.zone_alerts)
+
+    def test_hours_cross_midnight_and_start_while_already_inside(self):
+        counter = self.counter('hours', startTime='22:00', endTime='06:00')
+        start = 14 * 3600 * 1000
+        person = [box(500, 600)]
+        walk(counter, [person]*20, start=start-1000)
+        self.assertFalse(counter.zone_alerts)
+        walk(counter, [person], start=start+1000)
+        self.assertIn(ZONE['id'], counter.zone_alerts)
+        walk(counter, [person]*20, start=22*3600*1000)
+        self.assertFalse(counter.zone_alerts)
+
+    def test_vertical_motion_not_merely_standing_near_a_fence(self):
+        counter = self.counter('climb')
+        walk(counter, [[box(500, 650)]]*11)
+        self.assertFalse(counter.zone_alerts)
+        walk(counter, [[box(500, y)] for y in (630, 610, 590)], start=101100)
+        self.assertIn(ZONE['id'], counter.zone_alerts)
+
+    def test_property_change_ignores_people_lighting_and_resets_reference_on_restart(self):
+        import numpy as np
+        counter = self.counter('change')
+        plain = np.zeros((100, 100, 3), dtype=np.uint8)
+        changed = plain.copy()
+        changed[50:80, 20:50] = 200
+        for i in range(34):
+            frame = plain if i < 2 else plain + 60 if i < 13 else changed
+            blocked = [dict(classId=0, box=(25, 30, 40, 90))] if 13 <= i < 23 else []
+            counter.observe(blocked, 100*i, 100, 100, 1, frame)
+            self.assertEqual(i == 33, bool(counter.zone_alerts))
+        for i in range(15):
+            counter.observe([], 3400+100*i, 100, 100, 2, changed)
+            self.assertFalse(counter.zone_alerts)
+
+
 class PassageOutboxTest(unittest.TestCase):
     def test_eight_zones_with_300_targets_drain_in_bounded_replayable_batches(self):
         zones = [dict(ZONE, id=f'b5e93d7a-826a-480d-9b06-ee34381f110{i}', inertia=1) for i in range(8)]

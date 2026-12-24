@@ -122,6 +122,43 @@ class CloudDevicePassagesTest {
         return zone;
     }
 
+    @Test void campusRulesRequireMatchingClassesAndValidateTheirOwnParameters() {
+        ObjectNode zone = addZone(FRONT, "门口", 0).put("campus", "CROWD").put("minPeople", 3).put("campusMode", "absence");
+        JsonNode line = binding.get("lineCrossing"), labels = binding.get("labels");
+        ObjectNode saved = CloudPassageRules.validate(line, labels);
+        assertEquals("crowd", saved.path("zones").get(0).path("campusMode").asText());
+        assertEquals(saved, CloudPassageRules.validate(saved, labels));
+        zone.put("minPeople", 1);
+        assertThrows(ServiceException.class, () -> CloudPassageRules.validate(line, labels));
+        zone.put("campus", "PARKING");
+        assertThrows(ServiceException.class, () -> CloudPassageRules.validate(line, labels));
+        zone.put("campus", "HOURS").put("startTime", "23:00").put("endTime", "06:00");
+        assertDoesNotThrow(() -> CloudPassageRules.validate(line, labels));
+        zone.put("endTime", "25:00");
+        assertThrows(ServiceException.class, () -> CloudPassageRules.validate(line, labels));
+        zone.put("campus", "UNKNOWN");
+        assertThrows(ServiceException.class, () -> CloudPassageRules.validate(line, labels));
+        assertTrue(CloudCampusRules.choices(json.createObjectNode().put("0", "mouse")).isEmpty());
+        assertTrue(CloudCampusRules.choices(json.createObjectNode().put("0", "non-violence")).isEmpty());
+        assertEquals("RODENT", CloudCampusRules.choices(json.createObjectNode().put("0", "Mouse")).get(0).get("code").asText());
+    }
+
+    @Test void absenceUsesObservedTimeWithNoPersonBoxAndOnlyWithinFrozenRule() {
+        addZone(FRONT, "值班室", 0).put("campus", "ABSENCE");
+        ObjectNode saved = CloudPassageRules.validate(binding.get("lineCrossing"), binding.get("labels"));
+        ObjectNode report = json.createObjectNode();
+        report.putArray("detections");
+        ObjectNode fact = report.putObject("observation").put("mode", "absence").put("durationMs", 5000)
+            .put("zoneId", FRONT).put("zoneName", "值班室").put("classId", 0);
+        assertEquals("ABSENCE", CloudDeviceEvents.validateEvidence(saved, report).get("campus").asText());
+        fact.put("durationMs", 4999);
+        assertThrows(ServiceException.class, () -> CloudDeviceEvents.validateEvidence(saved, report));
+        fact.put("durationMs", 5000).put("zoneId", REAR);
+        assertThrows(ServiceException.class, () -> CloudDeviceEvents.validateEvidence(saved, report));
+        report.remove("observation");
+        assertThrows(ServiceException.class, () -> CloudDeviceEvents.validateEvidence(saved, report));
+    }
+
     @Test void retainsZonesWithTheirOwnClassesAndRejectsModelDrift() {
         addZone(FRONT, " 入口 ", 0);
         addZone(REAR, "停车场", 1);
