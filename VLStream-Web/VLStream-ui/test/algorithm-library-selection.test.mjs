@@ -6,6 +6,40 @@ import * as Vue from 'vue'
 import { parse, compileTemplate } from 'vue/compiler-sfc'
 import { renderToString } from '@vue/server-renderer'
 import { algorithmRepositoryOptions } from '../src/utils/algorithmRepositoryOptions.mjs'
+import { campusGuide, campusPhoto } from '../src/utils/campusAlgorithm.mjs'
+
+test('campus guidance covers every initialized detection and only links known evaluation packages', () => {
+ const base = new URL('../../../', import.meta.url)
+ const sql = readFileSync(new URL('VLStream-Cloud-Backend-Server/vls-stream/ruoyi-admin/src/main/resources/db/migration/V1_2_0_094__smart_campus_safety_algorithms.sql', base), 'utf8')
+ const models = JSON.parse(readFileSync(new URL('tools/campus/models.json', base), 'utf8'))
+ const names = [...sql.matchAll(/SELECT '([^']+)'(?: AS name)?, 'detect'/g)].map(match => match[1])
+ assert.equal(names.length, 27)
+ const missing = [...sql.matchAll(/SELECT '([^']+)', 'detect', '[^']+', NULL/g)].map(match => match[1])
+ assert.equal(missing.length, 13)
+ const images = new Set()
+ const official = { category: 'detect', catalogSeed: true, catalogName: '智慧校园' }
+ for (const name of [...names, '异常聚集', '烟火检测', '人员徘徊']) {
+  const item = { ...official, name }
+  const guide = campusGuide(item)
+  assert.ok(guide, name)
+  const photo = campusPhoto(item)
+  if (missing.includes(name)) {
+   assert.ok(photo?.subtitle, name)
+   assert.equal(campusPhoto({ ...item, catalogName: undefined }, '智慧校园'), photo)
+   images.add(readFileSync(new URL(photo.src)).toString('base64'))
+  } else assert.equal(photo, undefined)
+  for (const override of [{ imageUrl: '/custom.png' }, { imagePreviewUrl: '/preview.png' },
+   { catalogSeed: false }, { catalogName: '智慧工地' }, { category: 'speechWakeup' }]) {
+   assert.equal(campusPhoto({ ...item, ...override }), undefined)
+  }
+  if (name === '未穿厨师服') assert.equal(guide.model, '')
+  else for (const label of guide.labels.split(' / ')) assert.ok(Object.values(models[guide.model].targets).includes(label), name)
+  assert.equal(campusGuide({ ...item, catalogName: '智慧工地' }), undefined)
+  assert.equal(campusGuide({ ...item, catalogSeed: false }), undefined)
+ }
+ assert.equal(images.size, 13)
+})
+
 test('repository selector preserves long IDs and nested category membership', () => {
  const id = '2122225251566968834'
  const result = algorithmRepositoryOptions([{id,name:'库',parentId:'0',status:1},{id:'2122225251566968835',parentId:id,name:'下级',status:1}])
@@ -216,7 +250,7 @@ test('hybrid flat navigation SSR renders compact-only, mixed, and all-expanded l
    setup: () => ({
     section: 'library', viewMode: 'flat', ROOT_ID: 'root', activeCategoryId: activeId,
     flatGroups, flatChildren, compactFlatGroups, expandedFlatGroups, activeFlatGroup, activeCompactFlatChildren,
-    catalogLoadFailed: false, algorithmLoadFailed: false, algorithmsLoading: false, algorithms: [],
+    catalogLoadFailed: false, algorithmLoadFailed: false, algorithmsLoading: false, algorithms: [], cards: [],
     algorithmTotal: 0, algorithmPageSize: 24, algorithmCurrent: 1, keyword: '', treeKeyword: '',
     treeData: [], visibleRows: [], catalogLoading: false, selectedRows: [], selectedCatalogReadOnly: false,
     editorOpen: false, editor: {}, rules: {}, parentOptions: [], saving: false,

@@ -76,22 +76,40 @@
           <el-form-item v-if="isZone" :label="$tp('区域名称')">
             <el-input v-model="selected.name" maxlength="32" />
           </el-form-item>
+          <el-form-item v-if="isZone && binding.campusRules?.length" :label="$tp('告警规则')">
+            <el-select :model-value="selected.campus || ''" :placeholder="$tp('普通入区')" filterable @change="selectCampus">
+              <el-option value="" :label="$tp('普通入区')" />
+              <el-option-group :label="$tp('智慧校园')">
+                <el-option v-for="item in binding.campusRules" :key="item.code" :value="item.code" :label="$tp(item.name)" />
+              </el-option-group>
+            </el-select>
+          </el-form-item>
           <el-form-item :label="$tp('统计对象')">
             <el-select v-model="selected.classId" filterable :placeholder="$tp('请选择统计对象')">
-              <el-option v-for="(label, key) in binding.rule.labels" :key="key" :value="Number(key)" :label="detectionClassLabel(label, currentLocale)" />
+              <el-option v-for="[key, label] in availableLabels" :key="key" :value="Number(key)" :label="detectionClassLabel(label, currentLocale)" />
             </el-select>
           </el-form-item>
           <template v-if="isZone">
+            <el-form-item v-if="selected.campus === 'CROWD'" :label="$tp('最少人数')">
+              <el-input-number v-model="selected.minPeople" :min="2" :max="300" :precision="0" controls-position="right" />
+            </el-form-item>
+            <el-form-item v-if="selected.campus === 'HOURS'" :label="$tp('禁入时段（北京时间，可跨夜）')">
+              <div class="pair">
+                <el-input v-model="selected.startTime" type="time" :aria-label="$tp('开始时间')" />
+                <el-input v-model="selected.endTime" type="time" :aria-label="$tp('结束时间')" />
+              </div>
+            </el-form-item>
             <div class="pair">
               <el-form-item :label="$tp('确认帧数')">
                 <el-input-number v-model="selected.inertia" :min="1" :max="10" :precision="0" controls-position="right" />
               </el-form-item>
-              <el-form-item :label="$tp('停留时间（秒）')">
-                <el-input-number v-model="selected.loiteringTime" :min="0" :max="600" :precision="0" controls-position="right" />
+              <el-form-item :label="$tp(selected.campus ? '持续时间（秒）' : '停留时间（秒）')">
+                <el-input-number v-model="selected.loiteringTime" :min="campusRule && campusRule.mode !== 'entry' ? 1 : 0" :max="600" :precision="0" controls-position="right" />
               </el-form-item>
             </div>
-            <p>{{ $tp('连续帧数和停留时间均达标才计入。') }}</p>
-            <label class="toggle">{{ $tp('入区告警') }}<el-switch v-model="selected.alerts" :aria-label="$tp('入区告警')" /></label>
+            <p v-if="campusRule">{{ $tp(campusRule.event) }} · {{ $tp(campusHints[campusRule.mode] || '连续帧数和停留时间均达标才计入。') }}</p>
+            <p v-else>{{ $tp('连续帧数和停留时间均达标才计入。') }}</p>
+            <label class="toggle">{{ $tp(selected.campus ? '区域告警' : '入区告警') }}<el-switch v-model="selected.alerts" :aria-label="$tp(selected.campus ? '区域告警' : '入区告警')" /></label>
           </template>
           <template v-else>
             <el-button :icon="Switch" :disabled="!selected.closed" @click="selected.positiveIn = !selected.positiveIn">{{ $tp('翻转方向') }}</el-button>
@@ -110,7 +128,7 @@
         </el-form>
         <div class="general">
           <label class="toggle">{{ $tp('保留全画面告警') }}<el-switch v-model="keepAlerts" :aria-label="$tp('保留全画面告警')" /></label>
-          <p>{{ $tp('开启后，区域外也按原检测规则告警。') }}</p>
+          <p>{{ $tp(campusRule ? '仅需校园区域告警时，请关闭全画面告警。' : '开启后，区域外也按原检测规则告警。') }}</p>
         </div>
       </aside>
     </section>
@@ -140,7 +158,7 @@ import { detectionClassLabel } from '@/i18n/detectionClasses'
 
 import { Camera, Delete, EditPen, InfoFilled, Picture, Plus, RefreshLeft, Switch, VideoCamera } from '@element-plus/icons-vue'
 import PassageOverlay from './PassageOverlay.vue'
-import { polygonError, readShapes, serializeShapes, shapeError } from './passageRules.mjs'
+import { applyCampusRule, polygonError, readShapes, serializeShapes, shapeError } from './passageRules.mjs'
 
 const VlsDevicePlayer = defineAsyncComponent(() => import('@/components/VlsDevicePlayer.vue'))
 const RtspDevicePlayer = defineAsyncComponent(() => import('@/components/RtspDevicePlayer.vue'))
@@ -162,6 +180,21 @@ watch(selection, () => {
 }, { flush: 'post' })
 const selected = computed(() => shapes.value.find(item => item.id === selection.value))
 const isZone = computed(() => !!selected.value && selected.value.id !== 'line')
+const campusRule = computed(() => props.binding.campusRules?.find(item => item.code === selected.value?.campus))
+const availableLabels = computed(() => labels.filter(([key]) => !campusRule.value || campusRule.value.classIds.includes(Number(key))))
+const campusHints = {
+  crowd: '区域内人数持续达到阈值后告警。',
+  absence: '仅累计连续收到画面且区域内无人的时间。',
+  stationary: '同一目标在区域内持续静止后告警。',
+  track: '标框图显示单镜头内最近的车辆轨迹。',
+  climb: '检测区域内向上移动的人体，需回看核实攀爬行为。',
+  change: '用连接后的首个无遮挡画面作参照，持续变化需人工核实。',
+  hours: '只在指定时段内检测人员停留。'
+}
+function selectCampus(code) {
+  checkpoint()
+  applyCampusRule(selected.value, props.binding.campusRules.find(item => item.code === code))
+}
 const zones = computed(() => shapes.value.filter(item => item.id !== 'line'))
 const palette = ['#20d6a3', '#459fff', '#ff7474', '#c492ff', '#ff994f', '#28d2ed', '#f186bf', '#bbdd39']
 const colors = computed(() => {

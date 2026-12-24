@@ -214,8 +214,11 @@ const hint = tts
   : classification
     ? 'gpt-4o-audio-preview / qwen-omni'
     : 'whisper-1 / gpt-4o-mini-transcribe'
+const campusWake = wake && props.algorithm.catalogSeed && props.algorithm.name === '防欺凌关键词告警'
+const asrModel = /sensevoice|whisper|funasr|paraformer|transcribe|asr/i
 const form = reactive({
   modelName: '',
+  ...(campusWake && { wakeWord: '救命,别打我,帮帮我' }),
   ...(tts && { text: '', voice: 'alloy', responseFormat: 'mp3' }),
   ...(translation && { targetLanguage: 'zh-CN' })
 })
@@ -270,6 +273,7 @@ async function changeProvider() {
   resetResult()
   models.value = []
   form.modelName = provider.value?.modelName || ''
+  if (campusWake && !asrModel.test(form.modelName)) form.modelName = ''
   const initialModel = form.modelName
   if (!usable(provider.value)) return
   try {
@@ -281,7 +285,7 @@ async function changeProvider() {
           ? /tts|speech|cosyvoice/i
           : classification
             ? /audio|omni/i
-            : /sensevoice|whisper|funasr|paraformer|transcribe|asr/i
+            : asrModel
         const match = models.value.find(name => pattern.test(name))
         if (match) form.modelName = match
       }

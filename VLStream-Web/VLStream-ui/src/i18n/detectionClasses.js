@@ -88,6 +88,8 @@ const names = [
 const classesByName = new Map(names.map(row => [row[0], row]))
 
 export function detectionClassLabel(label, locale) {
+    // Open Images has two separate labels for the animal and the computer accessory.
+    if (label === 'Mouse') return locale === 'zh-CN' || locale === 'zh-TW' ? '老鼠' : label
     const row = classesByName.get(String(label).trim().toLowerCase())
     if (!row) return label
     const directIndex = locales.indexOf(locale)

@@ -137,7 +137,7 @@ async function searchImportAlgorithms(query = '', preselect = false) {
     importAlgorithmsLoading.value = true
     try {
         const categories = type ? type.categories : [undefined]
-        const pages = await Promise.all(categories.map(category => getAlgorithmPage({ current: 1, size: 100, name, category })))
+        const pages = await Promise.all(categories.map(category => getAlgorithmPage({ current: 1, size: 100, name, category, forModelBinding: true })))
         if (!canUse(opened) || revision !== searchRevision) return
         const rows = pages.flatMap(page => page?.data?.records || []).filter(row => matchesImportAlgorithm(row, { annotationType }))
         importAlgorithmOptions.value = rows
@@ -185,10 +185,11 @@ async function openDialog(initial) {
     }
 }
 
+// Vue patches modelValue and initialValues in the same render. Read them once both are current.
 watch(() => props.modelValue, open => {
     if (open) openDialog(props.initialValues || {})
     else endSession()
-}, { immediate: true, flush: 'sync' })
+}, { immediate: true, flush: 'pre' })
 onBeforeUnmount(() => { session = null })
 
 function handleImportTypeChange() {

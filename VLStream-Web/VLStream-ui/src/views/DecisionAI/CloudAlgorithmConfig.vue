@@ -67,8 +67,9 @@
     <PassageReport v-else-if="tab === 'passages'" />
     <template v-else>
       <div class="config-toolbar config-toolbar--split">
-        <span class="toolbar-note">{{ $tp('与主动安全共用事件及处置状态') }}</span>
+        <el-input v-model="eventSearch" class="keyword-input" clearable :placeholder="$tp('事件、摄像机、区域或车辆类别')" @keyup.enter="searchEvents" @clear="searchEvents" />
         <div class="config-toolbar-actions">
+          <el-button type="primary" @click="searchEvents">{{ $tp('搜索') }}</el-button>
           <el-button @click="loadEvents">{{ $tp('刷新事件') }}</el-button>
         </div>
       </div>
@@ -113,6 +114,7 @@
         </section>
         <aside><h3>{{ $tp('已选算法与告警规则') }}</h3><p v-if="!chosen.length">{{ $tp('每台摄像机运行全部所选算法') }}</p><section v-for="rule in chosen" :key="rule.modelId" class="rule"><strong>{{ rule.name }}</strong><el-button link :disabled="saving" @click="choose(rule)">{{ $tp('移除') }}</el-button><el-form label-position="top" :disabled="saving"><el-form-item :label="$tp('告警类别')"><el-select v-model="rule.classes" multiple clearable :placeholder="$tp('全部类别')"><el-option v-for="(label,key) in rule.labels" :key="key" :label="detectionClassLabel(label, currentLocale)" :value="Number(key)" /></el-select></el-form-item><el-form-item :label="$tp('置信度')"><el-input-number v-model="rule.confidence" :min="0.01" :max="1" :step="0.05" /></el-form-item><el-form-item :label="$tp('上报间隔（秒）')"><el-input-number v-model="rule.reportInterval" :min="1" :max="86400" /></el-form-item></el-form></section>
           <el-form label-position="top" :disabled="saving"><el-form-item :label="$tp('采样频率（帧/秒）')"><el-input-number v-model="sampleFps" :min="0.2" :max="30" :step="0.2" /></el-form-item><el-form-item :label="$tp('告警前 / 后录像（秒）')"><el-input-number v-model="preSeconds" :min="0" :max="60" /><el-input-number v-model="postSeconds" :min="1" :max="120" /></el-form-item></el-form>
+          <el-button text type="primary" :disabled="saving" @click="preSeconds = postSeconds = 15">{{ $tp('校园取证 · 前后各 15 秒') }}</el-button>
         </aside>
       </div>
       <template #footer><div class="drawer-footer"><span>{{ $tp('{models} 个模型 × {cameras} 台摄像机 · 启用后持续检测', { models: chosen.length, cameras: targets.length }) }}</span><el-button :disabled="saving" @click="opened=false">{{ $tp('取消') }}</el-button><el-button :loading="saving" :disabled="!canSaveBindings" @click="save(false)">{{ $tp('保存为停用') }}</el-button><el-button type="primary" :loading="saving" :disabled="!canSaveBindings" @click="save(true)">{{ $tp('保存并启用') }}</el-button></div></template>
@@ -194,16 +196,23 @@ function handleBindingPageChange(nextPage) {
   loadBindings()
 }
 let eventGeneration=0
+const eventSearch = ref('')
+let appliedSearch = ''
+function searchEvents() {
+  appliedSearch = eventSearch.value.trim()
+  handleEventPageChange(1)
+}
 function zoneNames(zones) {
   return zones.map(zone => zone.name).join(' · ')
 }
 async function loadEvents() {
   const seq = ++eventGeneration
   try {
-    const data = await cloudDevice.events({ page: eventPage.value, size: 20 })
+    const data = await cloudDevice.events({ page: eventPage.value, size: 20, search: appliedSearch || undefined })
     if (seq !== eventGeneration) return
     eventRows.value = data.records.map(row => {
       const zones = (row.detail.detections || []).map(item => item.zoneName).filter(Boolean)
+      if (row.detail.observation) zones.push(row.detail.observation.zoneName)
       return { ...row, alertZones: [...new Set(zones)].join(' · ') }
     })
     eventTotal.value = Number(data.total)

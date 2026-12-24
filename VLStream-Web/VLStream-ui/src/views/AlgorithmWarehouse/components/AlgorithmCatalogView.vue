@@ -148,12 +148,18 @@
             <el-button link type="primary" @click="loadAlgorithms">{{ $tp('重试') }}</el-button>
           </el-alert>
           <div v-loading="algorithmsLoading" class="algorithm-grid">
-            <article v-for="algorithm in algorithms" :key="algorithm.id" class="algorithm-card" @click="handleAlgorithmCommand(algorithm.catalogReadOnly && isAudioAlgorithm(algorithm) ? 'test' : 'edit', algorithm)">
+            <article v-for="{ algorithm, photo } in cards" :key="algorithm.id" class="algorithm-card" @click="openCard(algorithm)">
               <div class="algorithm-image">
-                <img :src="algorithmCoverUrl(algorithm)" :alt="algorithm.name" loading="lazy" decoding="async" />
+                <img :src="photo?.src || algorithmCoverUrl(algorithm)" :style="photo?.style" :alt="algorithm.name" loading="lazy" decoding="async" />
+                <div v-if="photo" class="campus-cover" aria-hidden="true">
+                  <strong>{{ algorithm.name }}</strong>
+                  <span lang="en">{{ photo.subtitle }}</span>
+                </div>
                 <el-dropdown v-if="isAudioAlgorithm(algorithm) || algorithm.catalogSeed || !algorithm.catalogReadOnly" class="card-actions" trigger="click" @command="command => handleAlgorithmCommand(command, algorithm)">
                   <button type="button" @click.stop><el-icon><MoreFilled /></el-icon></button>
                   <template #dropdown><el-dropdown-menu>
+                    <el-dropdown-item v-if="guideFor(algorithm)" command="guide">{{ $tp('场景与模型') }}</el-dropdown-item>
+                    <el-dropdown-item v-if="guideFor(algorithm) && canImport" command="import">{{ $tp('导入模型') }}</el-dropdown-item>
                     <el-dropdown-item v-if="!algorithm.catalogReadOnly" command="edit">{{ $tp('编辑') }}</el-dropdown-item>
                     <el-dropdown-item v-if="isAudioAlgorithm(algorithm)" command="test">{{ $tp('在线试跑') }}</el-dropdown-item>
                     <el-dropdown-item v-else command="deploy">{{ $tp('下发到摄像机') }}</el-dropdown-item>
@@ -169,7 +175,7 @@
                   <small>{{ $tp(getCategoryLabel(algorithm.category)) }}</small>
                   <small v-if="algorithm.catalogReadOnly" class="readonly">{{ $tp('只读') }}</small>
                 </div>
-                <p>{{ algorithm.description || $tp('暂无算法描述') }}</p>
+                <p :title="algorithm.description">{{ algorithm.description || $tp('暂无算法描述') }}</p>
                 <el-button v-if="isAudioAlgorithm(algorithm)" class="quick-test" type="primary" plain round size="small" @click.stop="emit('test', algorithm)">{{ $tp('在线试跑') }}</el-button>
               </div>
             </article>
@@ -199,6 +205,20 @@
       </main>
     </div>
 
+    <el-dialog v-model="guideOpen" :title="campusCard?.name" width="min(470px, 92vw)" append-to-body>
+      <div v-if="currentGuide" class="campus-detail">
+        <p>{{ campusCard.description }}</p>
+        <div><b>{{ $tp('评估模型') }}</b>{{ currentGuide.model ? currentGuide.model + '.zip' : $tp('需提供专用权重') }}</div>
+        <div><b>{{ $tp('目标类别') }}</b>{{ currentGuide.labels }}</div>
+        <p>{{ $tp('在云端算法配置中绑定相应模型，再打开通行规则，画区域并选择智慧校园告警规则。') }}</p>
+        <small>{{ $tp('预置目录不含权重。导入前请核对模型授权和现场效果。摄像机下发另需适配的 OM 文件。') }}</small>
+      </div>
+      <template #footer>
+        <el-button @click="guideOpen = false">{{ $tp('关闭') }}</el-button>
+        <el-button v-if="canImport" type="primary" @click="beginImport(campusCard)">{{ $tp('导入模型') }}</el-button>
+      </template>
+    </el-dialog>
+    <ModelImportDialog v-if="canImport" v-model="campusImport" :initial-values="importTarget" />
     <el-dialog v-model="editorOpen" :title="editor.id ? $tp('编辑分类') : $tp('添加分类')" width="480px" append-to-body>
       <el-form ref="formRef" :model="editor" :rules="rules" label-width="90px">
         <el-form-item :label="$tp('分类名称')" prop="name"><el-input v-model="editor.name" maxlength="50" show-word-limit /></el-form-item>
@@ -241,6 +261,10 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { getPlatformAccessToken } from '@/utils/request'
 import { openOortCloudModelHub } from '@/utils/modelHubAuth'
 import { algorithmCoverUrl } from '@/utils/algorithmCover'
+import { campusGuide, campusPhoto } from '@/utils/campusAlgorithm.mjs'
+import { canAccessPage } from '@/utils/menuAccess.mjs'
+import { menuPermissions } from '@/utils/menuAccessState'
+import ModelImportDialog from '@/components/BusinessAssistant/ModelImportDialog.vue'
 import {
   deleteAlgorithm, deleteAlgorithmCatalogCategories, getAlgorithmCatalogCategories, getAlgorithmCatalogPage,
   getAlgorithmCatalogSettings, saveAlgorithmCatalogCategory, saveAlgorithmCatalogSettings
@@ -507,7 +531,34 @@ async function saveSettings() {
   finally { saving.value = false }
 }
 function handleNodeCommand(command, row) { if (command === 'edit') openEdit(row); if (command === 'settings') openSettings(row); if (command === 'delete') removeCategories([row.id]) }
+const canImport = computed(() => canAccessPage('/algorithm-model', menuPermissions.value))
+const guideOpen = ref(false)
+const campusCard = ref(null)
+const campusImport = ref(false)
+const importTarget = ref({})
+const guideFor = algorithm => campusGuide(algorithm, algorithm?.catalogName || categoryName(algorithm?.repositoryId))
+const cards = computed(() => algorithms.value.map(algorithm => ({
+  algorithm,
+  photo: campusPhoto(algorithm, algorithm.catalogName || categoryName(algorithm.repositoryId))
+})))
+const currentGuide = computed(() => guideFor(campusCard.value))
+function openCard(algorithm) {
+  if (algorithm.catalogReadOnly && isAudioAlgorithm(algorithm)) return emit('test', algorithm)
+  return handleAlgorithmCommand(guideFor(algorithm) ? 'guide' : 'edit', algorithm)
+}
+function beginImport(algorithm) {
+  if (!canImport.value || !guideFor(algorithm)) return
+  guideOpen.value = false
+  importTarget.value = { algorithmId: String(algorithm.id), algorithmName: algorithm.name, annotationType: 'object_detection', name: algorithm.name }
+  campusImport.value = true
+}
 async function handleAlgorithmCommand(command, algorithm) {
+  if (command === 'guide' && guideFor(algorithm)) {
+    campusCard.value = algorithm
+    guideOpen.value = true
+    return
+  }
+  if (command === 'import') return beginImport(algorithm)
   if (isAudioAlgorithm(algorithm) && command === 'test') return emit('test', algorithm)
   if (command === 'deploy' || command === 'publish') {
     if (!isAudioAlgorithm(algorithm) && (algorithm.catalogSeed || !algorithm.catalogReadOnly)) emit(command, algorithm)
@@ -590,6 +641,14 @@ defineExpose({ refreshAll })
 .toolbar-primary .el-button { margin:0 }
 .toolbar-search { margin-left:auto; max-width:100% }
 .algorithm-card { min-width:0; cursor:pointer }
+.campus-cover { position:absolute; inset:0; display:flex; flex-direction:column; justify-content:flex-end; padding:0 5% 6px; color:#fff; pointer-events:none; text-shadow:0 1px 3px #0c173e; background:linear-gradient(180deg,rgba(14,29,73,.08) 35%,rgba(10,23,69,.18) 50%,rgba(10,23,69,.87) 100%) }
+.campus-cover strong { font-size:14px; font-weight:700; letter-spacing:.04em; line-height:1.45 }
+.campus-cover span { font:600 7px/1.4 Arial, sans-serif }
+.campus-cover::after { content:''; height:2px; width:34px; margin-top:4px; background:linear-gradient(90deg,#fff 0 66%,transparent 66% 74%,#33ded1 74%) }
+.campus-detail { display:grid; gap:14px; line-height:1.65; overflow-wrap:anywhere }
+.campus-detail p { margin:0 }
+.campus-detail b { display:inline-block; margin-inline-end:15px; color:var(--el-text-color-primary) }
+.campus-detail small { color:var(--el-text-color-secondary); font-size:13px }
 .algorithm-meta small.audio-tag { color:#00786c; background:#dbf7f1 }
 .algorithm-meta small.video-tag { color:#466293; background:#edf3fc }
 .quick-test { align-self:flex-start; margin-top:10px }

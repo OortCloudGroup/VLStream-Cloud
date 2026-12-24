@@ -42,8 +42,22 @@ async function open(t, seeds = initial, api = {}) {
     await flush()
     Object.assign(vm.importForm.value, { file: new File(['pt'], 'trained.pt'), dataYaml: new File(['nc: 1'], 'classes.yaml') })
     return { vm, events, uploads: () => uploads, expire: () => { identityChanged = true },
-        hide: () => { props.modelValue = false }, unmount }
+        hide: () => { props.modelValue = false },
+        reopen: values => { props.modelValue = true; props.initialValues = values }, unmount }
 }
+
+test('opening another campus card in the same render binds only the newly selected algorithm', async t => {
+    const next = { id: '2105220271139991554', name: '人员离岗', category: 'detect' }
+    const fixture = await open(t, initial, { algorithm: async id => ({ data: id === next.id ? next : algorithm }) })
+    fixture.hide()
+    await flush()
+    fixture.reopen({ name: next.name, algorithmId: next.id, algorithmName: next.name, annotationType: 'object_detection' })
+    await flush()
+    assert.equal(fixture.vm.importForm.value.algorithmId, next.id)
+    assert.equal(fixture.vm.importForm.value.modelName, next.name)
+    assert.equal(fixture.vm.importForm.value.annotationType, 'object_detection')
+    assert.equal(fixture.uploads(), 0)
+})
 
 test('looks up the exact algorithm and emits its verified imported model only after the detail GET', async t => {
     const fixture = await open(t)

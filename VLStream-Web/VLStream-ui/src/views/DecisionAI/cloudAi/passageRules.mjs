@@ -22,10 +22,26 @@ export function serializeShapes(shapes, keepAlerts) {
   }
   const zones = shapes.filter(shape => shape.id !== 'line')
   if (zones.length) {
-    rule.zones = zones.map(({ id, name, classId, inertia, loiteringTime, alerts, points }) =>
-      ({ id, name: name.trim(), classId, inertia, loiteringTime, alerts, points }))
+    rule.zones = zones.map(({ id, name, classId, inertia, loiteringTime, alerts, points, campus, minPeople, startTime, endTime }) => ({
+      id, name: name.trim(), classId, inertia, loiteringTime, alerts, points,
+      ...(campus && { campus }),
+      ...(campus === 'CROWD' && { minPeople }),
+      ...(campus === 'HOURS' && { startTime, endTime })
+    }))
   }
   return rule
+}
+
+export function applyCampusRule(shape, template) {
+  for (const key of ['campus', 'campusMode', 'minPeople', 'startTime', 'endTime']) delete shape[key]
+  if (!template) return
+  shape.campus = template.code
+  shape.campusMode = template.mode
+  if (!template.classIds.includes(shape.classId)) shape.classId = template.classIds[0]
+  shape.loiteringTime = template.seconds
+  shape.alerts = true
+  if (template.code === 'CROWD') shape.minPeople = 5
+  if (template.code === 'HOURS') Object.assign(shape, { startTime: '22:00', endTime: '06:00' })
 }
 
 function cross(a, b, c) {
@@ -69,5 +85,8 @@ export function shapeError(shape, shapes) {
   if (shapes.some(other => other.id !== shape.id && other.name?.trim().toLowerCase() === name)) return '区域名称重复'
   if (!Number.isInteger(shape.inertia) || shape.inertia < 1 || shape.inertia > 10) return '确认帧数应为 1–10'
   if (!Number.isInteger(shape.loiteringTime) || shape.loiteringTime < 0 || shape.loiteringTime > 600) return '停留时间应为 0–600 秒'
+  if (shape.campus && shape.campusMode !== 'entry' && !shape.loiteringTime) return '持续时间至少为 1 秒'
+  if (shape.campus === 'CROWD' && (!Number.isInteger(shape.minPeople) || shape.minPeople < 2 || shape.minPeople > 300)) return '聚集人数应为 2–300'
+  if (shape.campus === 'HOURS' && (!shape.startTime || !shape.endTime || shape.startTime === shape.endTime)) return '请检查禁入时段'
   return polygonError(shape.points) || (shape.closed ? '' : '请先完成区域')
 }

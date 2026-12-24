@@ -49,7 +49,7 @@ async function loadAlgorithms(name = '') {
   algorithmLoading.value = true
   try {
     identity?.assertCurrent()
-    const response = await getAlgorithmPage({ current: 1, size: 100, category: 'detect', name })
+    const response = await getAlgorithmPage({ current: 1, size: 100, category: 'detect', name, forModelBinding: true })
     identity?.assertCurrent()
     if (revision !== sequence) return
     if (Number(response?.code) !== 200) throw new Error(response?.msg || '算法读取失败')
