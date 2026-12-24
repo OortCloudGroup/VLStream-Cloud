@@ -1,0 +1,105 @@
+{
+  "coco": {
+    "url": "https://huggingface.co/Ultralytics/YOLOv8/resolve/27f858f2dc238503a66ce10248cf7ec71a3ded5d/yolov8n.pt",
+    "sha256": "31e20dde3def09e2cf938c7be6fe23d9150bbbe503982af13345706515f2ef95",
+    "size": 6534387,
+    "architecture": "yolov8n",
+    "targets": {
+      "0": "person",
+      "2": "car",
+      "5": "bus",
+      "7": "truck",
+      "67": "cell phone"
+    },
+    "license": "AGPL-3.0"
+  },
+  "fire": {
+    "url": "https://huggingface.co/rabahdev/fire-smoke-yolov8n/resolve/13017fe8af477c25f5298d168e2dfede4b000753/best.pt",
+    "sha256": "b91633799ceb052c814b4f8b77a37efc9a40f002d528df97d74463585fa4f28f",
+    "size": 6229802,
+    "architecture": "yolov8n",
+    "targets": {
+      "0": "smoke",
+      "1": "fire"
+    },
+    "license": "AGPL-3.0"
+  },
+  "mouse": {
+    "url": "https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8n-oiv7.pt",
+    "sha256": "3851dfbf39ed2a076b1f39215cc22dba64eb5646f282bf964703785b0bed6a41",
+    "size": 7226939,
+    "architecture": "yolov8n",
+    "targets": {
+      "343": "Mouse"
+    },
+    "license": "AGPL-3.0"
+  },
+  "fight": {
+    "url": "https://huggingface.co/Notacodinggeek/yolov8n-violence-zktak/resolve/d782d7ef16e42f106ca14efacc317dccde554f71/best.pt",
+    "sha256": "0e7489608c3dfe105b0ae32e0582433ab7fe1cee7a41f7c8b95213d718ed1c31",
+    "size": 6249322,
+    "architecture": "yolov8n",
+    "targets": {
+      "1": "Violence"
+    },
+    "license": "review-required"
+  },
+  "fall8": {
+    "url": "https://huggingface.co/gahyunlee/yolov8-fallen-detect-model/resolve/f839ed3884971be8716bcc57c52d224a08e5e5ae/best.pt",
+    "sha256": "d2242685f013a8f34de940b233a8cdb8ba1305d7fa6ec964be109fc14861667e",
+    "size": 6224931,
+    "architecture": "yolov8n",
+    "targets": {
+      "0": "Fallen"
+    },
+    "license": "review-required"
+  },
+  "smoking": {
+    "url": "https://huggingface.co/cadilak/smoking-detection-yolov8/resolve/492ec46e35f4af2035c2b2a7b76c90e5ab36af97/best_smoking_detect_2class.pt",
+    "sha256": "1baf63bd8a88cbb9e45c2f74e8264810c83b3c496a889ce397a83bbca2c4c2ce",
+    "size": 6235754,
+    "architecture": "yolov8n",
+    "targets": {
+      "2": "Cigarette",
+      "3": "Vape"
+    },
+    "license": "review-required"
+  },
+  "kitchen": {
+    "url": "https://huggingface.co/KhawlaQuraan/hairnet-gloves-yolov8-v6/resolve/77f0ebd65d4a4f7cbf185c950a9a1537caa4725c/best.pt",
+    "sha256": "bfda7467f02a89a392182e31714226d26ce4fa877d1baface6949450bcd35a70",
+    "size": 87720373,
+    "architecture": "yolov8l",
+    "targets": {
+      "0": "Bare Hand",
+      "3": "Bare Hair"
+    },
+    "license": "review-required"
+  },
+  "ebike": {
+    "url": "https://raw.githubusercontent.com/dxeledx/SleepMonitor-EVParking/e4fe19bd9b829e5df044c1311a8634f4dcbe2463/models/vehicle.pt",
+    "sha256": "b3eb3409c4e7e5ef2c8b9b88693d9e58a8f3358eea27fd472ffbab35d888b7ff",
+    "size": 6258585,
+    "architecture": "yolov8n",
+    "targets": {
+      "0": "vehicle"
+    },
+    "license": "review-required"
+  },
+  "duty": {
+    "url": "https://raw.githubusercontent.com/dxeledx/SleepMonitor-EVParking/e4fe19bd9b829e5df044c1311a8634f4dcbe2463/models/sleeping.pt",
+    "sha256": "d9ae6592a2e4532b7cf9cdf119f7ca3cab566eaee07ab9159a58523ef0c7ff52",
+    "size": 6269657,
+    "architecture": "yolov8n",
+    "targets": {
+      "0": "sleeping"
+    },
+    "license": "review-required"
+  },
+  "kws": {
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2",
+    "sha256": "68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6",
+    "size": 32885699,
+    "license": "review-required"
+  }
+}
