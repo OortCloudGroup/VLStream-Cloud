@@ -53,7 +53,8 @@ const photos = {
   攀爬围栏检测: photo('攀爬围栏检测.png', 'Fence Climbing Detection', '50% 40%', 1.08),
   天台闯入: photo('天台闯入.png', 'Rooftop Intrusion', '50% 24%', 1.1),
   车辆检索: photo('车辆检索.webp', 'Vehicle Search', '65% 50%'),
-  车辆轨迹: photo('车辆轨迹.webp', 'Vehicle Tracking', '80% 32%'),
+  // Mirror the road so the actions menu clears the tracked car on narrow cards.
+  车辆轨迹: photo('车辆轨迹.webp', 'Vehicle Tracking', '80% 12%', '-1 1'),
   两轮电动车监测: photo('两轮电动车监测.webp', 'E-Bike Detection', '65% 50%'),
   电动车违停: photo('电动车违停.png', 'E-Bike Parking Violation', '50% 50%', 1.32),
   学生进入车库: photo('学生进入车库.webp', 'Garage Entry Alert', '65% 43%'),
