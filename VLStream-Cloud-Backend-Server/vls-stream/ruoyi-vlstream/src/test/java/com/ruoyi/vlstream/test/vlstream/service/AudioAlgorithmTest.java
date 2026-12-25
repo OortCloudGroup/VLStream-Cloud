@@ -23,7 +23,7 @@ class AudioAlgorithmTest {
     private final LlmReviewManagementService management = mock(LlmReviewManagementService.class);
     private final LlmSystemProviderService system = mock(LlmSystemProviderService.class);
     private final OpenAiAudioClient client = mock(OpenAiAudioClient.class);
-    private final AudioAlgorithmTestService service = new AudioAlgorithmTestService(algorithms, shared, management, system, null, client, new SampleMediaInspector());
+    private final AudioAlgorithmTestService service = new AudioAlgorithmTestService(algorithms, shared, management, system, null, client, new SampleMediaInspector(), null);
     private final AudioAlgorithmTestService.TestRequest request = new AudioAlgorithmTestService.TestRequest();
     private final Algorithm algorithm = new Algorithm();
     private final LlmProvider provider = new LlmProvider();

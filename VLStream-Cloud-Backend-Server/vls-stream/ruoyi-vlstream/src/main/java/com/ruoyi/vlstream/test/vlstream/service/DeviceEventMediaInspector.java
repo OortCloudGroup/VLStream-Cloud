@@ -56,6 +56,9 @@ final class DeviceEventMediaInspector {
                 matches = count >= 16 && "ftyp".equals(ascii(header, 4, 4))
                     && Arrays.asList("isom", "iso2", "iso3", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1", "M4V ", "MSNV").contains(brand);
                 if (matches) new SampleMediaInspector().inspectFile("event.mp4", temporary);
+            } else if (DeviceMediaUploadService.isAudioType(type)) {
+                matches = count >= 12 && "RIFF".equals(ascii(header, 0, 4)) && "WAVE".equals(ascii(header, 8, 4))
+                    && "audio".equals(new SampleMediaInspector().inspectFile("event.wav", temporary).getMediaType());
             } else if ("image/jpeg".equalsIgnoreCase(type)) {
                 matches = count >= 3 && header[0] == (byte) 0xff && header[1] == (byte) 0xd8 && header[2] == (byte) 0xff;
             } else if ("image/png".equalsIgnoreCase(type)) {

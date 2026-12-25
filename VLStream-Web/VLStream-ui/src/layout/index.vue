@@ -83,7 +83,8 @@
     <AssistantOrb ref="assistantOrb" :model-value="assistantDraft" @update:model-value="editCapsuleDraft" v-model:anchor="assistantAnchor"
       :visible="assistantCompactVisible && !scenePanelOpen" :expanded="businessAssistantOpen"
       :compact-mode="assistantCompactMode" :orb-state="assistantOrbVisualState"
-      :pending="assistantPending || !!capsuleSubmission" :placeholder="assistantPlaceholder"
+      :pending="assistantPending || !!capsuleSubmission || !!hosting.active.value?.state.asking" :placeholder="assistantPlaceholder"
+      :video-label="hosting.active.value ? uiText('窗口') + ' ' + hosting.active.value.number : ''"
       @activate-orb="activateAssistantOrb" @open-panel="openBusinessAssistant"
       @minimize-orb="minimizeBusinessAssistantToOrb" @submit="submitFromCapsule"
       @prefetch="prefetchBusinessAssistant" />
@@ -177,6 +178,7 @@ import { annotationTools, iterationTools } from '@/utils/sampleTools.mjs'
 import { menuIsSystemAdmin, menuPermissions, navigationUser } from '@/utils/menuAccessState'
 import { sidebarDeviceStats } from '@/utils/sidebarDeviceStats.mjs'
 import { assistantKey } from '@/utils/assistantConversation.mjs'
+import { createAssistantHosting } from '@/utils/assistantHosting.mjs'
 import { assistantPromptExample } from '@/utils/assistantNavigation.mjs'
 import {
   computeAnchoredPosition,
@@ -248,8 +250,17 @@ const panelTransformOrigin = ref('50% 100%')
 const assistantVisited = ref(false)
 const assistantOrb = ref(null)
 const assistantPanel = ref(null)
-const assistantDraft = ref('')
+const hosting = createAssistantHosting(() => openBusinessAssistant())
+const businessDraft = ref('')
+const assistantDraft = computed({
+  get: () => hosting.active.value ? hosting.active.value.state.draft : businessDraft.value,
+  set: value => {
+    if (hosting.active.value) hosting.active.value.state.draft = value
+    else businessDraft.value = value
+  },
+})
 const capsuleSubmission = ref('')
+watch(hosting.active, () => { capsuleSubmission.value = '' }, { flush:'sync' })
 const assistantShell = createAssistantShellState({
   storage: typeof window === 'undefined' ? null : window.localStorage,
 })
@@ -282,7 +293,7 @@ function updatePanelOriginFromTrigger(triggerEl) {
   panelTransformOrigin.value = computeTransformOrigin(sourceRect, { left: pos.left, top: pos.top, width, height })
 }
 
-const assistantPlaceholder = computed(() => translatePhrase(assistantPromptExample(
+const assistantPlaceholder = computed(() => hosting.active.value ? translatePhrase('询问当前画面或设置值守') : translatePhrase(assistantPromptExample(
   path => menuContainsPath(assistantMenuGroups.value, path), narrowViewport.value)))
 const sceneMode = shallowRef(null)
 const sceneEditor = shallowRef(null)
@@ -390,7 +401,7 @@ async function startSceneDraft(draft) {
   syncAssistantShellState()
 }
 watch(() => route.path, path => { if (path !== '/video-square') sceneDraft.value = null })
-provide(assistantKey, { visible: businessAssistantOpen, restoreFocus: restoreAssistantTriggerFocus, sceneMode, sceneEditor, sceneDraft, sceneScope, sceneAllowed, scenePanelOpen, closeSquarePreview })
+provide(assistantKey, { hosting, visible: businessAssistantOpen, restoreFocus: restoreAssistantTriggerFocus, sceneMode, sceneEditor, sceneDraft, sceneScope, sceneAllowed, scenePanelOpen, closeSquarePreview })
 const localEventRoute = computed(() => isLocalEventRoute(route.meta))
 
 //
@@ -398,6 +409,7 @@ const authManager = new AuthManager()
 let draftIdentity = authManager.getIdentitySnapshot()
 const draftEvents = ['vls-identity-changed', 'storage', 'focus', 'tokenUpdated', 'userTokenUpdated', 'crossSystemTokenUpdated', 'autoCrossSystemTokenUpdated']
 function clearAssistantDraft() {
+  hosting.clear()
   sceneDraft.value = null
   sceneScope.value++
   assistantDraft.value = ''

@@ -85,6 +85,11 @@ public class SharedAlgorithmCatalog {
         return algorithms.selectCampusSeed(id);
     }
 
+    public Algorithm audioPresetSeed(Long id, String tenant) {
+        if (!available() || id == null || !Objects.equals(tenant, TenantContextHolder.getTenantId())) return null;
+        return algorithms.selectAudioPresetSeed(id);
+    }
+
     public IPage<Algorithm> modelTargets(Page<Algorithm> page, String name, String category) {
         if (!available()) throw new ServiceException("缺少可信算法库访问上下文");
         return algorithms.selectModelTargets(page, TenantContextHolder.getTenantId(), name, category);

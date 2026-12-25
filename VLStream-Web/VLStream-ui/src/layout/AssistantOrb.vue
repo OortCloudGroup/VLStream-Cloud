@@ -19,8 +19,9 @@
                     <span v-if="orbState === 'ready'" class="pearl-unread-dot" aria-hidden="true" />
                 </button>
                 <div class="capsule-body" :inert="isOrb ? '' : null">
+                    <button v-if="videoLabel" type="button" class="capsule-video" @click="emit('open-panel', $event)">{{ videoLabel }}</button>
                     <input ref="inputRef" type="text" class="capsule-input" :value="modelValue" :placeholder="placeholder"
-                        :aria-label="tp('输入业务问题')" :tabindex="isOrb ? -1 : 0" maxlength="1000" autocomplete="off"
+                        :aria-label="tp(videoLabel ? '询问当前画面' : '输入业务问题')" :tabindex="isOrb ? -1 : 0" :maxlength="videoLabel ? 500 : 1000" autocomplete="off"
                         enterkeyhint="send" @input="emit('update:modelValue', $event.target.value)"
                         @keydown.enter="enter" @keydown.esc.stop.prevent="emit('minimize-orb')" />
                     <button type="button" class="capsule-minimize" :tabindex="isOrb ? -1 : 0"
@@ -65,6 +66,7 @@ const props = defineProps({
     orbState: { type: String, default: 'idle' },
     anchor: { type: Object, default: null },
     modelValue: { type: String, default: '' },
+    videoLabel: { type: String, default: '' },
     placeholder: { type: String, default: '' },
     pending: Boolean,
 })
@@ -279,6 +281,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.capsule-video { flex: none; margin-right: 5px; padding: 3px 7px; border: 0; border-radius: 7px; color: #3154ba; background: #edf3ff; font-size: 12px; cursor: pointer; }
 .assistant-capsule {
     position: fixed;
     z-index: 2099;

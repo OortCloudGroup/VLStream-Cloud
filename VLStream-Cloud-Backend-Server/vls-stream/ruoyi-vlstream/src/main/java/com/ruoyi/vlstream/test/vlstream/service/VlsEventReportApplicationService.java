@@ -71,6 +71,9 @@ public class VlsEventReportApplicationService {
         String count = failures == null ? "" : "，已记录 " + failures + " 次投递失败";
         String reason = Integer.valueOf(1).equals(row.getMissingPoint())
             ? "外部平台上次返回 4101，提示位置字段 point 不能为空。请核对设备登记位置和该次事件所带的位置信息。" : "";
+        if (Integer.valueOf(1).equals(row.getStorageUnavailable())) {
+            reason = "上次投递无法连接事件媒体存储，请核对投递服务与存储之间的连接。";
+        }
         switch (status) {
             case "PENDING": return prefix + "等待上报，尚无成功回执。";
             case "PROCESSING": return prefix + "正在投递，尚无成功回执。";
@@ -89,6 +92,9 @@ public class VlsEventReportApplicationService {
 		EventManagement event = eventManagementMapper.selectOne(new LambdaQueryWrapper<EventManagement>()
 			.eq(EventManagement::getId, eventId).eq(EventManagement::getTenantId, tenantId));
 		if (event == null) throw new ServiceException("事件不存在或已删除");
+        if (StringUtils.startsWith(event.getMqttMessageId(), "audio-monitor:")) {
+            throw new ServiceException("音频事件不支持视觉大模型复核");
+        }
 		return new JSONObject().set("tenantId", tenantId)
 			.set("sourceMessageId", event.getMqttMessageId())
 			.set("deviceEventId", event.getDeviceEventId())
@@ -123,6 +129,20 @@ public class VlsEventReportApplicationService {
 		if (!eventManagementService.createEvent(event) || event.getId() == null) throw new ServiceException("云端事件保存失败");
 		return event;
 	}
+
+    @Transactional(rollbackFor = Exception.class)
+    public EventManagement persistAudioMonitorEvent(EventManagement event, DeviceInfo device, List<String> audioMediaIds) {
+        if (!isMultiTenant() || event == null || device == null || StringUtils.isBlank(device.getTenantId())
+                || !device.getTenantId().equals(TenantContextHolder.getTenantId()) || audioMediaIds == null
+                || audioMediaIds.isEmpty() || StringUtils.isBlank(audioMediaIds.get(0))) {
+            throw new ServiceException("音频事件缺少有效的多租户归属或证据");
+        }
+        event.setReportImg(null);
+        event.setMediaId(audioMediaIds.get(0));
+        JSONObject payload = buildPayload(event, device, null);
+        payload.set("audio", mediaReferences(audioMediaIds));
+        return persistDeviceEvent(event, device, null, payload);
+    }
 
 	/** Caller holds the cloud event row lock and marks final evidence in the same transaction. */
 	@Transactional(rollbackFor = Exception.class)

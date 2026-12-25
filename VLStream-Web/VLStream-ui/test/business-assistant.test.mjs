@@ -117,7 +117,48 @@ test('old requests and history cannot cross an identity switch', async () => {
     assert.deepEqual(chat.turns.value.map(turn => turn.result.tools), [['device_stats']])
 })
 
-test('refresh restores questions, never old answers or executable actions; new chat forgets the previous handle', async () => {
+test('saved business chats reopen across refresh with answers but never replay actions, previews, credentials or confirmation handles', async () => {
+    let handle
+    const saved = []
+    const options = {
+        storage: { getItem: () => handle, setItem: (_, v) => { handle = v } },
+        saveTurn: (id, message) => saved.push({id, message}),
+        loadTranscript: async id => ({ messages: saved.filter(row => row.id === id)
+            .map(row => ({ ...row.message, tools:['device_list'], preview:{id:'not-live'}, action:'old', clarificationId:'old' })) }),
+    }
+    const query = () => ({ data: { answer: '当前有 5 台', tools: ['device_list'], action:'open', preview:{id:'live'} } })
+    const first = fixture(query, options)
+    await first.send('多少设备？')
+    await first.send('再查一次')
+    assert.deepEqual(Object.keys(saved[0].message).sort(), ['answer', 'question', 'requestId'])
+    const fresh = fixture(query, options)
+    await fresh.restore()
+    assert.equal(fresh.turns.value.length, 2)
+    assert.deepEqual(fresh.turns.value[0].result, { answer: '当前有 5 台', tools: [], sources: [] })
+    assert.equal(fresh.turns.value[0].historical, true)
+    await fresh.newConversation()
+    assert.notEqual(handle, saved[0].id)
+    assert.equal(fresh.resume(saved[0].id, saved.map(row => row.message)), true)
+    await fresh.send('继续')
+    assert.equal(saved[2].id, saved[0].id)
+    fresh.switchTenant()
+    assert.equal(fresh.syncIdentity(), true)
+    assert.equal(fresh.turns.value.length, 0)
+    assert.notEqual(handle, saved[0].id)
+})
+
+test('a deleted chat handle cannot prevent the next conversation from being saved', async () => {
+    const previous = fixture(() => result([])).currentId()
+    const chat = fixture(() => result([]), {
+        storage: { getItem: () => previous }, loadMemory: async () => ({data:[]}),
+        loadTranscript: async () => { throw {response: {data:{code:404}}} },
+    })
+    await chat.restore()
+    assert.notEqual(chat.currentId(), previous)
+    assert.equal(chat.turns.value.length, 0)
+})
+
+test('legacy memory restores questions without actions and a new chat forgets the previous handle', async () => {
     const values = new Map()
     const storage = {getItem: k => values.get(k), setItem: (k,v) => values.set(k,v)}
     const sent = [], loaded = [], erased = []

@@ -167,6 +167,14 @@ public class OpenAiVisionClient {
 		return complete(provider, requestBody(model, prompt, Collections.singletonList(image), mimeType), "智能标注", null);
 	}
 
+	String analyzeVideoWindow(LlmProvider provider, String model, String instructions, String input, List<byte[]> frames) {
+		JSONObject body = JSONUtil.parseObj(requestBody(model, input, frames, "image/jpeg"));
+		body.getJSONArray("messages").add(0, new JSONObject().set("role", "system").set("content", instructions));
+		body.set("max_tokens", 2048);
+		if (StringUtils.startsWithIgnoreCase(model, "glm-5.")) body.set("reasoning_effort", "low");
+		return complete(provider, body.toString(), "视频广场看图", null);
+	}
+
 	void generateScene(LlmProvider provider, String model, String instructions, String input, Consumer<String> delta) {
 		JSONArray messages = new JSONArray();
 		messages.add(new JSONObject().set("role", "system").set("content", instructions));

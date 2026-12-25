@@ -77,6 +77,7 @@ public class EventReportOutboxWorker {
 			}
 			resolveMediaReferences(payload.getJSONArray("pics"));
 			resolveMediaReferences(payload.getJSONArray("video"));
+            resolveMediaReferences(payload.getJSONArray("audio"));
 			reportClient.report(payload, task.getIdempotencyKey());
 			stateService.markSuccess(task, workerId, new Date());
 			log.info("第三方事件上报成功: eventId={}, tenantId={}", task.getEventId(), task.getTenantId());

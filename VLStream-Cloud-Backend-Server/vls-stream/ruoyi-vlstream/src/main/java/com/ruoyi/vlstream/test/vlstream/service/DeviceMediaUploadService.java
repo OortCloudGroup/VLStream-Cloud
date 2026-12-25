@@ -323,7 +323,12 @@ public class DeviceMediaUploadService {
 		return "video/mp4".equalsIgnoreCase(contentType);
 	}
 
-	private long maxBytes(String contentType) {
+    public static boolean isAudioType(String contentType) {
+        return "audio/wav".equalsIgnoreCase(contentType) || "audio/x-wav".equalsIgnoreCase(contentType);
+    }
+
+    private long maxBytes(String contentType) {
+        if (isAudioType(contentType)) return 16L * 1024 * 1024;
 		Long configured = isVideoType(contentType) ? properties.getMaxVideoBytes() : properties.getMaxImageBytes();
 		long fallback = (isVideoType(contentType) ? 100L : 10L) * 1024L * 1024L;
 		return configured == null || configured <= 0 ? fallback : configured;

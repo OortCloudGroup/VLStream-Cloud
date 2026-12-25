@@ -217,3 +217,141 @@ test('thumbnail strip only starts visible, supported previews and releases them 
   strip.close()
   assert.equal(observed.size, 0, 'unmount disconnects the observer')
 })
+
+test('thumbnail strip mirrors the active main MediaStream safely across gating and switches', async () => {
+  const listeners = {}
+  const documentStub = { hidden: false, addEventListener: (name, handler) => { listeners[name] = handler }, removeEventListener() {} }
+  let notifyIntersection
+  class IntersectionObserver {
+    constructor(callback) { notifyIntersection = callback }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  const makeTrack = () => {
+    const target = new EventTarget()
+    let stopCalls = 0
+    return Object.assign(target, {
+      readyState: 'live',
+      stop() { stopCalls++; this.readyState = 'ended' },
+      get stopCalls() { return stopCalls },
+    })
+  }
+  const makeStream = track => {
+    const target = new EventTarget()
+    return Object.assign(target, {
+      getVideoTracks: () => track ? [track] : [],
+    })
+  }
+  const makeVideo = () => {
+    let playCalls = 0
+    let frameCallback = null
+    let frameHandle = 0
+    return {
+      srcObject: null,
+      muted: false,
+      readyState: 2,
+      videoWidth: 640,
+      videoHeight: 360,
+      play() { playCalls++; return Promise.resolve() },
+      requestVideoFrameCallback(callback) { frameCallback = callback; return ++frameHandle },
+      cancelVideoFrameCallback() { frameCallback = null },
+      emitFrame() { const cb = frameCallback; frameCallback = null; cb?.() },
+      get playCalls() { return playCalls },
+    }
+  }
+  const lowPerf = ref(false)
+  const camera = (id, status = 'ONLINE') => ({ id, status, sources: [{ protocol: 'RTSP' }] })
+  const trackA = makeTrack()
+  const streamA = makeStream(trackA)
+  const strip = load('views/VideoAggregation/components/VideoSquareThumbnailStrip.vue',
+    { devices: [camera('a'), camera('b'), camera('c')], selectedId: 'c', selectedStream: streamA, autoPreview: true },
+    {
+      useHoverScroll: () => ({ start() {}, stop() {} }),
+      useVideoMarquee: () => ({ syncOffset() {} }),
+      lowPerformanceMode: lowPerf,
+      canPreviewVideoSource: () => true,
+      ResizeObserver: class { observe() {} disconnect() {} },
+      IntersectionObserver,
+      document: documentStub,
+    })
+  const tiles = { a: {}, b: {}, c: {} }
+  for (const [id, tile] of Object.entries(tiles)) strip.instance.observeThumbnail(id, tile)
+  strip.mounts.forEach(action => action())
+  notifyIntersection(['a', 'b', 'c'].map(id => ({ target: tiles[id], isIntersecting: true, intersectionRatio: 1 })))
+  await flush()
+
+  const videoC = makeVideo()
+  strip.instance.bindMirrorVideo('c', videoC)
+  assert.equal(strip.instance.canMirrorSelected.value, true)
+  assert.equal(videoC.srcObject, streamA)
+  assert.equal(videoC.muted, true)
+  assert.equal(videoC.playCalls, 1)
+  assert.equal(strip.instance.mirrorReady.value, false)
+  videoC.emitFrame()
+  assert.equal(strip.instance.mirrorReady.value, true)
+
+  // Low-performance mode disables mirroring and detaches without stopping source track.
+  lowPerf.value = true
+  await flush()
+  assert.equal(strip.instance.canMirrorSelected.value, false)
+  assert.equal(videoC.srcObject, null)
+  assert.equal(strip.instance.mirrorReady.value, false)
+  assert.equal(trackA.stopCalls, 0)
+  lowPerf.value = false
+  await flush()
+  assert.equal(videoC.srcObject, streamA)
+
+  // Hidden page detaches mirror.
+  documentStub.hidden = true
+  listeners.visibilitychange()
+  await flush()
+  assert.equal(videoC.srcObject, null)
+  documentStub.hidden = false
+  listeners.visibilitychange()
+  await flush()
+  assert.equal(videoC.srcObject, streamA)
+
+  // Off-screen active card disables mirroring.
+  notifyIntersection([{ target: tiles.c, isIntersecting: false, intersectionRatio: 0 }])
+  await flush()
+  assert.equal(strip.instance.canMirrorSelected.value, false)
+  assert.equal(videoC.srcObject, null)
+  notifyIntersection([{ target: tiles.c, isIntersecting: true, intersectionRatio: 1 }])
+  await flush()
+  assert.equal(videoC.srcObject, streamA)
+
+  // Offline selected device disables mirroring.
+  strip.props.devices = [camera('a'), camera('b'), camera('c', 'OFFLINE')]
+  await flush()
+  assert.equal(strip.instance.canMirrorSelected.value, false)
+  assert.equal(videoC.srcObject, null)
+  strip.props.devices = [camera('a'), camera('b'), camera('c', 'ONLINE')]
+  await flush()
+  assert.equal(videoC.srcObject, streamA)
+
+  // Switching from later card ('c') to earlier card ('a') does not clobber 'a'.
+  const trackB = makeTrack()
+  const streamB = makeStream(trackB)
+  const videoA = makeVideo()
+  strip.props.selectedId = 'a'
+  strip.props.selectedStream = streamB
+  strip.instance.bindMirrorVideo('a', videoA)
+  strip.instance.bindMirrorVideo('c', null)
+  await flush()
+  assert.equal(videoC.srcObject, null)
+  assert.equal(videoA.srcObject, streamB)
+  assert.equal(trackA.stopCalls, 0)
+  assert.equal(trackB.stopCalls, 0)
+  videoA.emitFrame()
+  assert.equal(strip.instance.mirrorReady.value, true)
+
+  // Ending the video track clears mirrorReady and detaches srcObject.
+  trackB.readyState = 'ended'
+  trackB.dispatchEvent(new Event('ended'))
+  await flush()
+  assert.equal(strip.instance.mirrorReady.value, false)
+  assert.equal(videoA.srcObject, null)
+
+  strip.close()
+})

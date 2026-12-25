@@ -14,6 +14,11 @@ import org.springframework.web.multipart.MultipartFile;
 public class VlsAudioAlgorithmTestController {
     private final AudioAlgorithmTestService testService;
 
+    @GetMapping("/audio/local-models")
+    public R<?> localModels(@RequestParam(required = false) String category) {
+        return R.data(testService.localModels(category));
+    }
+
     @GetMapping("/audio/providers")
     public R<?> providers() {
         return R.data(testService.listProviders());
@@ -26,7 +31,10 @@ public class VlsAudioAlgorithmTestController {
 
     @PostMapping(value = "/{algorithmId}/audio-test", consumes = "multipart/form-data")
     public R<?> test(@PathVariable Long algorithmId,
-            @RequestParam Long providerId,
+            @RequestParam(required = false) Long providerId,
+            @RequestParam(defaultValue = "relay") String engine,
+            @RequestParam(required = false) Long modelId,
+            @RequestParam(required = false) Double confidence,
             @RequestParam(required = false) String modelName,
             @RequestParam(required = false) String text,
             @RequestParam(required = false) String voice,
@@ -39,6 +47,9 @@ public class VlsAudioAlgorithmTestController {
             @RequestPart(value = "file", required = false) MultipartFile file) {
         AudioAlgorithmTestService.TestRequest request = new AudioAlgorithmTestService.TestRequest();
         request.setProviderId(providerId);
+        request.setEngine(engine);
+        request.setModelId(modelId);
+        request.setConfidence(confidence);
         request.setModelName(modelName);
         request.setText(text);
         request.setVoice(voice);

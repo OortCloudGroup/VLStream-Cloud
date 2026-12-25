@@ -39,7 +39,7 @@ export function assistantAnswerParagraphs(result, translate = text => text) {
 const memoryKey = 'vls.assistant.conversation.v1'
 const uuidPattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
 
-function uuid() {
+export function uuid() {
     if (globalThis.crypto.randomUUID) return globalThis.crypto.randomUUID()
     const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
     bytes[6] = (bytes[6] & 15) | 64
@@ -50,7 +50,7 @@ function uuid() {
 
 // The browser retains only an opaque per-tab conversation handle. The server owns
 // historical context, permissions and the ordered object IDs behind list replies.
-export function createAssistantConversation({ auth, query, loadMemory, eraseMemory, storage }) {
+export function createAssistantConversation({ auth, query, loadMemory, eraseMemory, storage, saveTurn, loadTranscript, onSaveError }) {
     const turns = ref([])
     const pending = ref(false)
     let identity = auth.getIdentitySnapshot()
@@ -67,6 +67,8 @@ export function createAssistantConversation({ auth, query, loadMemory, eraseMemo
 
     function rotateId() {
         conversationId = uuid()
+        // A newly generated handle has no transcript and cannot have legacy questions.
+        if (loadTranscript) restored = true
         try { storage?.setItem(memoryKey, conversationId) } catch { /* Current page still works. */ }
     }
 
@@ -102,20 +104,51 @@ export function createAssistantConversation({ auth, query, loadMemory, eraseMemo
 
     async function restore() {
         syncIdentity()
-        if (!loadMemory || restored || reading || turns.value.length) return
+        if ((!loadMemory && !loadTranscript) || restored || reading || turns.value.length) return
         const controller = new AbortController()
         reading = controller
         try {
+            if (loadTranscript) {
+                let saved
+                try { saved = await loadTranscript(conversationId, 0, controller.signal) }
+                catch (error) {
+                    if (controller.signal.aborted || Number(error?.response?.data?.code || error?.response?.status) !== 404) return
+                }
+                if (reading !== controller || syncIdentity() || turns.value.length) return
+                if (saved?.messages?.length && !saved.source) {
+                    turns.value = transcriptTurns(saved.messages)
+                    restored = true
+                    return
+                }
+                if (saved?.source || !loadMemory) { rotateId(); return }
+            }
             const response = await loadMemory(conversationId, controller.signal)
             if (reading !== controller || syncIdentity() || turns.value.length) return
             const questions = response?.data
             if (!Array.isArray(questions)) return
+            if (loadTranscript && !questions.length) { rotateId(); return }
             turns.value = questions.filter(q => typeof q === 'string').slice(-64).map(question => ({
                 question, result: { answer: '历史提问，可重新查询最新结果。', tools: [], sources: [] },
             }))
             restored = true
         } catch { /* Temporary backend errors must not block fresh queries. */ }
         finally { if (reading === controller) reading = null }
+    }
+
+    function transcriptTurns(messages) {
+        return messages.filter(item => item.question && item.answer).map(item => ({
+            question: item.question, historical: true, result: { answer: item.answer, tools: [], sources: [] },
+        }))
+    }
+
+    function resume(id, messages) {
+        if (pending.value || syncIdentity() || !uuidPattern.test(id)) return false
+        clear()
+        conversationId = id
+        try { storage?.setItem(memoryKey, id) } catch { /* current page only */ }
+        turns.value = transcriptTurns(messages)
+        restored = true
+        return true
     }
 
     async function send(question) {
@@ -138,6 +171,15 @@ export function createAssistantConversation({ auth, query, loadMemory, eraseMemo
                 throw new Error('助手服务未返回有效答复')
             }
             turns.value[turns.value.length - 1].result = response.data
+            if (saveTurn) {
+                const id = conversationId
+                try {
+                    await saveTurn(id, { requestId, question: turns.value.at(-1).displayQuestion || text, answer: response.data.answer })
+                } catch {
+                    if (active === controller && !syncIdentity()) onSaveError?.()
+                }
+                if (active !== controller || syncIdentity()) return
+            }
             for (const tool of response.data.tools || []) {
                 if (!['device_list', 'dataset_list', 'category_list', 'event_list', 'review_task_list', 'work_order_claimable_list'].includes(tool)) continue
                 if (response.data.listSnapshotId === requestId) referenceSnapshots[tool] = requestId
@@ -158,5 +200,5 @@ export function createAssistantConversation({ auth, query, loadMemory, eraseMemo
         }
     }
 
-    return { turns, pending, send, clear, restore, newConversation, syncScope, syncIdentity }
+    return { turns, pending, send, clear, restore, resume, currentId: () => conversationId, newConversation, syncScope, syncIdentity }
 }

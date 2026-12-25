@@ -200,7 +200,7 @@ public class CloudDeviceEvents {
         for (JsonNode item : array) if (value.equals(item.path(key).asText())) return item;
         throw new ServiceException("检测事件不属于本次冻结的摄像机和模型");
     }
-    static String eventDeviceId(JsonNode camera) {
+    public static String eventDeviceId(JsonNode camera) {
         // Native channel identities can exceed the legacy event table's 40-character key.
         // Keep the stable device reference here; retain the full channel identity in evidence metadata.
         String protocol=camera.path("protocol").asText(), row=camera.path("deviceRowId").asText();

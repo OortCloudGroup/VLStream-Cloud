@@ -102,15 +102,18 @@ public class LlmReviewTaskService {
 	ReviewInput inspectExistingEvent(String eventId) {
 		String tenantId = TenantContextHolder.getTenantId();
 		if (StringUtils.isAnyBlank(eventId, tenantId)) throw new ServiceException("事件编号或可信租户不能为空");
-		if (!Boolean.TRUE.equals(properties.getEnabled())) throw new ServiceException("当前环境的大模型复核服务未启用");
 		JSONObject event = activeSafetyEventReportService.loadReviewSource(eventId, tenantId);
 		if (event == null || !tenantId.equals(event.getStr("tenantId"))) throw new ServiceException("事件不存在或无权访问");
+        JSONObject payload = event.getJSONObject("mqttPayload");
+        if (payload != null && "AUDIO_MONITOR".equals(payload.getStr("source"))) {
+            throw new ServiceException("音频事件不支持视觉大模型复核");
+        }
+        if (!Boolean.TRUE.equals(properties.getEnabled())) throw new ServiceException("当前环境的大模型复核服务未启用");
 		if (StringUtils.isAnyBlank(event.getStr("sourceMessageId"), event.getStr("deviceEventId"), event.getStr("deviceId"))) {
 			throw new ServiceException("当前事件缺少设备上报信息，无法发起大模型复核");
 		}
 		LlmReviewTask existing = existingTask(event);
 		if (existing != null) return new ReviewInput(event, null, null, existing);
-		JSONObject payload = event.getJSONObject("mqttPayload");
 		if (StringUtils.isBlank(reviewType(event))) throw new ServiceException("当前事件缺少上报的事件类型，无法进行视觉复核");
 		AlgorithmLlmReviewConfig config = managementService.getEventReviewConfig();
 		LlmProvider provider = providerForUse(config.getProviderId(), true);

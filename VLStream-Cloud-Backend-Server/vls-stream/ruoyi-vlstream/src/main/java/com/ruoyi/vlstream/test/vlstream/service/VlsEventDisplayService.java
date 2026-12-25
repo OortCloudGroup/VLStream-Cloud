@@ -53,7 +53,9 @@ public class VlsEventDisplayService {
             return;
         }
         addImages(owned, tenantId);
-        externalImages.enrich(owned, tenantId);
+        List<EventManagementVO> visual = owned.stream().filter(event -> event.getAudioMediaId() == null)
+            .collect(Collectors.toList());
+        if (!visual.isEmpty()) externalImages.enrich(visual, tenantId);
         addLocations(owned, tenantId, verifiedToken);
     }
 
@@ -118,14 +120,16 @@ public class VlsEventDisplayService {
         Map<String, DeviceMediaUpload> uploads = media.findBoundUploads(tenantId, new LinkedHashSet<>(mediaIds.values()));
         for (EventManagementVO event : events) {
             DeviceMediaUpload upload = uploads.get(mediaIds.get(event.getId()));
-            if (upload == null || !DeviceMediaUploadService.isSupportedImageType(upload.getContentType())
-                || !isBoundToEvent(event, upload)) {
-                continue;
-            }
+            if (upload == null || !isBoundToEvent(event, upload)) continue;
             try {
-                event.setReportImageUrl(media.signViewUrl(upload, IMAGE_PREVIEW_SECONDS));
+                if (DeviceMediaUploadService.isAudioType(upload.getContentType())) {
+                    event.setAudioMediaId(upload.getMediaId());
+                    event.setAudioUrl(media.signViewUrl(upload, IMAGE_PREVIEW_SECONDS));
+                } else if (DeviceMediaUploadService.isSupportedImageType(upload.getContentType())) {
+                    event.setReportImageUrl(media.signViewUrl(upload, IMAGE_PREVIEW_SECONDS));
+                }
             } catch (RuntimeException exception) {
-                log.warn("Could not sign preview for event {} image {}", event.getId(), upload.getMediaId());
+                log.warn("Could not sign preview for event {} media {}", event.getId(), upload.getMediaId());
             }
         }
     }

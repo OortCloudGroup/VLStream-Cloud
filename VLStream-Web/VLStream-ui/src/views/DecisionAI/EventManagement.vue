@@ -95,6 +95,16 @@
             </div>
           </div>
 
+          <div v-if="selectedEvent?.audioUrl" class="detail-item">
+            <div class="detail-icon"><el-icon><Headset /></el-icon></div>
+            <div class="detail-content-wrapper">
+              <span class="detail-label">{{ $tp('录音证据') }}</span>
+              <div class="detail-value audio-row">
+                <audio controls preload="metadata" :src="selectedEvent.audioUrl" style="width:100%;max-width:460px" />
+                <a :href="selectedEvent.audioUrl" download>{{ $tp('下载音频') }}</a>
+              </div>
+            </div>
+          </div>
           <!--  -->
           <div class="detail-item">
             <div class="detail-icon">
@@ -129,7 +139,8 @@
             <div class="detail-content-wrapper">
               <span class="detail-label">{{ $tp('事件数据') }}</span>
               <div class="detail-value event-data-block">
-                <CloudDeviceEvidence v-if="isCloudDeviceEvent" :event-id="String(selectedEvent.id)" />
+                <AudioMonitorEvidence v-if="isAudioMonitorEvent" :event-id="String(selectedEvent.id)" />
+                <CloudDeviceEvidence v-else-if="isCloudDeviceEvent" :event-id="String(selectedEvent.id)" />
                 <CloudEventEvidence v-else-if="isCloudEvent" :event-id="String(selectedEvent.id)" />
                 <pre v-else-if="selectedEvent?.eventData" class="event-data">{{ selectedEvent.eventData }}</pre>
                 <span v-else>--</span>
@@ -277,6 +288,9 @@
                   >
                     <template #error><span class="no-image">{{ $tp('图片加载失败') }}</span></template>
                   </el-image>
+                  <el-tag v-else-if="scope.row.audioUrl" type="success" role="button" tabindex="0" style="cursor:pointer"
+                    @click.stop="handleDetail(scope.row)" @keydown.enter.stop="handleDetail(scope.row)"
+                    @keydown.space.prevent.stop="handleDetail(scope.row)">♫ {{ $tp('录音证据') }}</el-tag>
                   <span v-else class="no-image">{{ $tp('暂无图片') }}</span>
                 </template>
               </el-table-column>
@@ -310,7 +324,7 @@
               <el-table-column fixed="right" align="right" :label="$tp('操作')" width="320">
                 <template #default="scope">
                   <div class="operateAppBox flexRowAC" @click.stop>
-                      <EventLlmReviewButton :event-id="scope.row.id" />
+                      <EventLlmReviewButton v-if="!isAudioEvent(scope.row)" :event-id="scope.row.id" />
                     <div class="new_table_svg_group" @click="handleAssignExecutor(scope.row)">
                       <oort-svg-icon width="14" height="14" name="allocation" class="new_table_svg_group_svg" />
                       <span>{{ $tp('选择执行人') }}</span>
@@ -351,10 +365,12 @@ import {authManager} from '@/utils/auth'
 import {computed, onMounted, onBeforeUnmount, reactive, ref, watch} from 'vue'
 import {useRouter, useRoute} from 'vue-router'
 import CloudEventEvidence from './cloudAi/CloudEventEvidence.vue'
+import AudioMonitorEvidence from './cloudAi/AudioMonitorEvidence.vue'
+import { isAudioEvent, isMonitorSource } from '@/utils/audioMonitor.mjs'
 import CloudDeviceEvidence from './cloudAi/CloudDeviceEvidence.vue'
 import EventLlmReviewButton from './EventLlmReviewButton.vue'
 import {ElMessage, ElMessageBox} from 'element-plus'
-import {Document, Monitor, Location, Clock, User, Picture, Plus, CircleCheck} from '@element-plus/icons-vue'
+import {Document, Monitor, Location, Clock, User, Picture, Plus, CircleCheck, Headset} from '@element-plus/icons-vue'
 import {
   batchDeleteEvents,
   deleteEvent,
@@ -380,6 +396,7 @@ const selectedRows = ref([])
 // control
 const showDetailView = ref(false)
 const selectedEvent = ref(null)
+const isAudioMonitorEvent = computed(() => isMonitorSource(selectedEvent.value?.eventData))
 const isCloudEvent = computed(() => {
   try {
     const value = selectedEvent.value?.eventData
@@ -478,6 +495,7 @@ const normalizeEvent = (item) => ({
   reportDevice: item.reportDevice,
   reportTime: formatDateTime(item.reportTime),
   imageUrl: reportImageUrl(item),
+  audioUrl: item.audioUrl,
   eventData: item.eventData,
   status: statusLabelMap[item.eventStatus] || item.eventStatus || '待处理',
   eventStatus: item.eventStatus,
@@ -937,6 +955,9 @@ watch(() => route.query.eventId, id => { if (id) handleDetail({ id: String(id) }
   margin-left: 0;
   align-self: flex-start;
 }
+
+.audio-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.audio-row a { color: var(--el-color-primary); }
 
 /* 上报图片 */
 .report-images {

@@ -58,6 +58,7 @@ public class AssistantPlatformAccess implements HandlerInterceptor {
         if (!identity.getUserId().equals(providers.requireAuthorized().getPlatformUserId())) {
             throw new ServiceException("当前平台账号与本租户的大模型授权不匹配，请检查 OortCloud 授权。", 403);
         }
+        req.setAttribute("vls.assistant.verifiedPlatformId", identity.getUserId());
         if (multi) {
             req.setAttribute("vls.assistant.verifiedPlatformName", identity.getUserName());
         }

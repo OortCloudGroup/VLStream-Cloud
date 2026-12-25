@@ -3,6 +3,9 @@ package com.ruoyi.vlstream.test.vlstream.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.vlstream.test.vlstream.audio.AudioLocalModelRuntime;
+import com.ruoyi.vlstream.test.vlstream.cloudai.CloudAiService;
+import com.ruoyi.vlstream.test.vlstream.pojo.entity.AlgorithmModel;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.LlmProvider;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
@@ -12,6 +15,8 @@ import com.ruoyi.vlstream.test.vlstream.enums.AlgorithmCategoryEnum;
 import com.ruoyi.vlstream.test.vlstream.data.SampleMediaInspector;
 import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -26,9 +31,13 @@ public class AudioAlgorithmTestService {
     private final OpenAiVisionClient vision;
     private final OpenAiAudioClient audio;
     private final SampleMediaInspector inspector;
+    private final AudioLocalModelRuntime runtime;
 
     @lombok.Data
     public static class TestRequest {
+        private String engine = "relay";
+        private Long modelId;
+        private Double confidence;
         private Long providerId;
         private String modelName;
         private String text;
@@ -44,6 +53,13 @@ public class AudioAlgorithmTestService {
 
     public List<LlmProvider> listProviders() {
         return management.listProviders();
+    }
+
+    public Map<String, Object> localModels(String category) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("runtime", runtime.probe());
+        result.put("models", runtime.listLocalModels(category));
+        return result;
     }
 
     public List<String> listModels(Long providerId) {
@@ -67,6 +83,8 @@ public class AudioAlgorithmTestService {
         if (algorithm == null) algorithm = shared.visible(algorithmId);
         if (algorithm == null || algorithm.getCategory() == null || !algorithm.getCategory().isAudio())
             throw new ServiceException("请选择有权访问的音频算法");
+        if ("local".equals(request.engine)) return local(algorithm, request);
+        if (!"relay".equals(StringUtils.defaultIfBlank(request.engine, "relay"))) throw new ServiceException("音频测试引擎无效");
         LlmProvider provider = provider(request.providerId);
         String model = StringUtils.trimToEmpty(StringUtils.defaultIfBlank(request.modelName, provider.getModelName()));
         if (model.isEmpty() || model.length() > 200) throw new ServiceException("模型名称须为 1 至 200 个字符");
@@ -90,6 +108,48 @@ public class AudioAlgorithmTestService {
         }
         result.put("durationMs", (System.nanoTime() - start) / 1000000);
         return result;
+    }
+
+    private Map<String, Object> local(Algorithm algorithm, TestRequest request) {
+        String category = algorithm.getCategory().getCode();
+        String task = AudioLocalModelRuntime.task(category);
+        String tenant = CloudAiService.tenant();
+        if (algorithm.getTenantId() != null && !tenant.equals(algorithm.getTenantId())) throw new ServiceException("算法不属于当前租户", 403);
+        AlgorithmModel model = runtime.requireModel(request.modelId, task);
+        double confidence = request.confidence == null ? 0.5 : request.confidence;
+        if (!(confidence > 0 && confidence <= 1)) throw new ServiceException("置信度须大于 0 且不超过 1");
+        if (StringUtils.length(request.wakeWord) > 500 || StringUtils.length(request.candidateLabels) > 4000) {
+            throw new ServiceException("关键词或候选标签过长");
+        }
+        List<String> labels = Arrays.stream(StringUtils.defaultString(request.candidateLabels).split("[,，\\r\\n]"))
+            .map(String::trim).filter(StringUtils::isNotBlank).distinct().collect(Collectors.toList());
+        try {
+            Path input = Files.createTempFile(runtime.workDir(), "test-", ".audio");
+            try {
+                SampleMediaInspector.Inspection meta = AudioLocalModelRuntime.inspect(request.file, input, inspector);
+                JsonNode output = runtime.runFileInference(model, task, input, request.wakeWord, labels, confidence, null, 5, 5);
+                Map<String, Object> result = new LinkedHashMap<>();
+                result.put("engine", "local");
+                result.put("task", category);
+                result.put("modelName", model.getModelName());
+                result.put("durationMs", output.path("durationMs").asLong());
+                result.put("triggered", output.path("triggered").asBoolean());
+                result.put("matches", output.path("matches"));
+                result.put("audioMeta", meta);
+                if (AudioLocalModelRuntime.WAKEUP.equals(task)) {
+                    Set<String> words = new LinkedHashSet<>();
+                    output.path("matches").forEach(match -> words.add(match.path("label").asText()));
+                    result.put("matchedWords", new ArrayList<>(words));
+                } else {
+                    result.put("predictions", output.path("matches"));
+                }
+                return result;
+            } finally {
+                Files.deleteIfExists(input);
+            }
+        } catch (IOException failure) {
+            throw new ServiceException("无法读取音频或本地模型归档");
+        }
     }
 
     private void analyze(AlgorithmCategoryEnum task, TestRequest request, LlmProvider provider, String model, Map<String, Object> result) {

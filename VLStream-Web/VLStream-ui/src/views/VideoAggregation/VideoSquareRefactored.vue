@@ -1573,6 +1573,13 @@ const handleVideoWindowSwap = (sourceDialogId, sourceIndex, targetDialogId, targ
   // Execute
   sourceDialog.cameras[sourceIndex] = targetCamera
   targetDialog.cameras[targetIndex] = sourceCamera
+  // In-dialog reordering keeps the keyed player, source selection and AI session together.
+  if (sourceDialog === targetDialog && sourceDialog.windowIds) {
+    const ids = sourceDialog.windowIds
+    const from = ids[sourceIndex]
+    ids[sourceIndex] = ids[targetIndex]
+    ids[targetIndex] = from
+  }
 
   console.log('视频窗口交换完成:', {
     source: { dialogId: sourceDialogId, windowIndex: sourceIndex, camera: sourceCamera?.name },

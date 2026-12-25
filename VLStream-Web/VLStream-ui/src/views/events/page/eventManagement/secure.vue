@@ -109,6 +109,9 @@
                   @click.stop="openVideoDialog(scope.row)" @keydown.enter="openVideoDialog(scope.row)" @keydown.space.prevent="openVideoDialog(scope.row)">
                   <span aria-hidden="true">▶</span>
                 </div>
+                <el-tag v-else-if="hasEventAudio(scope.row)" type="success" role="button" tabindex="0" style="cursor:pointer"
+                  @click.stop="confirmAlert(scope.row, 'ignore')" @keydown.enter.stop="confirmAlert(scope.row, 'ignore')"
+                  @keydown.space.prevent.stop="confirmAlert(scope.row, 'ignore')">♫ {{ $tp('录音') }}</el-tag>
                 <div v-else class="no-video">
                   <span>{{ $tp('暂无视频') }}</span>
                 </div>
@@ -120,7 +123,7 @@
             <el-table-column fixed="right" align="right" :label="$tp('操作')" width="240">
               <template #default="scope">
                 <div class="operateAppBox flexRowAC">
-                  <EventLlmReviewButton :event-id="scope.row.id" />
+                  <EventLlmReviewButton v-if="!isAudioEvent(scope.row)" :event-id="scope.row.id" />
                   <div v-if="scope.row.status !== 1 && scope.row.mod_status === 0&&false" class="new_table_svg_group" @click="confirmAlert(scope.row, 'confirm')">
                     <oort-svg-icon
                       width="14"
@@ -212,6 +215,7 @@ import EventLlmReviewButton from '@/views/DecisionAI/EventLlmReviewButton.vue'
 import EventExportDialog from './components/EventExportDialog.vue'
 import { translatePhrase as uiText } from '@/i18n'
 import EventRecordedVideos from './components/EventRecordedVideos.vue'
+import { hasEventAudio, isAudioEvent } from '@/utils/audioMonitor.mjs'
 import { hasEventVideoReferences } from './components/eventVideos.mjs'
 
 import { ref, onMounted, onUnmounted, reactive, computed, watch } from 'vue'

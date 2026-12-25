@@ -48,6 +48,13 @@
             <span v-else>{{ $tp('暂无图片') }}</span>
           </div>
         </div>
+        <div v-if="eventDetailData.audioUrl || eventDetailData.audio?.length" class="detailsBox">
+          <div class="details_row_box">{{ $tp('录音证据') }}</div>
+          <div class="d_r_content audio-row">
+            <audio controls preload="metadata" :src="eventDetailData.audioUrl || eventDetailData.audio[0]" style="width:100%;max-width:460px" />
+            <a :href="eventDetailData.audioUrl || eventDetailData.audio[0]" download>{{ $tp('下载音频') }}</a>
+          </div>
+        </div>
         <div class="detailsBox">
           <div class="details_row_box">
             <img src="@/assets/img/maintenance/vidio.png" :alt="$tp('养护详情')" />
@@ -107,9 +114,10 @@
         </div>
       </template>
     </div>
-    <el-collapse v-if="eventDetailData.cloudAiEventId || eventDetailData.cloudDeviceEventId" v-model="cloudEvidenceOpen" class="cloud-evidence-fold">
-      <el-collapse-item title="云端检测证据与算法结果" name="evidence">
-        <CloudDeviceEvidence v-if="cloudEvidenceOpen.includes('evidence') && eventDetailData.cloudDeviceEventId" :event-id="eventDetailData.cloudDeviceEventId" />
+    <el-collapse v-if="eventDetailData.cloudAiEventId || eventDetailData.cloudDeviceEventId || eventDetailData.audioMonitorEventId" v-model="cloudEvidenceOpen" class="cloud-evidence-fold">
+      <el-collapse-item :title="$tp('云端检测证据与算法结果')" name="evidence">
+        <AudioMonitorEvidence v-if="cloudEvidenceOpen.includes('evidence') && eventDetailData.audioMonitorEventId" :event-id="eventDetailData.audioMonitorEventId" />
+        <CloudDeviceEvidence v-else-if="cloudEvidenceOpen.includes('evidence') && eventDetailData.cloudDeviceEventId" :event-id="eventDetailData.cloudDeviceEventId" />
         <CloudEventEvidence v-else-if="cloudEvidenceOpen.includes('evidence') && eventDetailData.cloudAiEventId" :event-id="eventDetailData.cloudAiEventId" />
       </el-collapse-item>
     </el-collapse>
@@ -231,6 +239,7 @@
 </template>
 <script setup lang="ts">
 import CloudEventEvidence from '@/views/DecisionAI/cloudAi/CloudEventEvidence.vue'
+import AudioMonitorEvidence from '@/views/DecisionAI/cloudAi/AudioMonitorEvidence.vue'
 import CloudDeviceEvidence from '@/views/DecisionAI/cloudAi/CloudDeviceEvidence.vue'
 import { translatePhrase as uiText } from '@/i18n'
 
@@ -256,6 +265,9 @@ interface Props {
 interface EventDetailData {
   cloudAiEventId?: string
   cloudDeviceEventId?: string
+  audioMonitorEventId?: string
+  audioUrl?: string
+  audio?: string[]
   client?: string
   created_at?: string
   describe?: string
@@ -421,6 +433,8 @@ watch([() => props.visible, () => props.data?.id, currentDetailIdentity], ([visi
 </script>
 
 <style scoped lang="scss">
+.audio-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.audio-row a { color: var(--el-color-primary); }
 .detailsBox {
   display: flex;
   align-items: flex-start;

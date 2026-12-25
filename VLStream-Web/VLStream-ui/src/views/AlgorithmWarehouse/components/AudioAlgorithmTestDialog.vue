@@ -16,7 +16,23 @@
     >
     <div class="playground">
       <el-form label-position="top" :disabled="running" @submit.prevent>
-        <div class="pair">
+        <div v-if="wake || task === 'soundClassification'" class="line engine">
+          <span>{{ $tp('运行方式') }}</span>
+          <el-radio-group v-model="engine" size="small" :aria-label="$tp('运行方式')" @change="changeEngine">
+            <el-radio-button value="relay">{{ $tp('大模型中转') }}</el-radio-button>
+            <el-radio-button value="local">{{ $tp('本地音频模型（CPU）') }}</el-radio-button>
+          </el-radio-group>
+          <el-tag v-if="local && runtime" :type="runtime.ready ? 'success' : 'warning'">
+            {{ $tp(runtime.ready ? 'CPU 引擎就绪' : 'CPU 引擎未就绪') }}
+          </el-tag>
+          <small v-if="local && runtime?.missing?.length">{{ runtime.missing.join(', ') }}</small>
+        </div>
+        <template v-if="local">
+          <AudioModelSelect v-if="localLoading || runtime" v-model="localModelId" :models="localModels"
+            :loading="localLoading" @update:model-value="resetResult" />
+          <el-button v-else link type="primary" @click="changeEngine">{{ $tp('重新加载') }}</el-button>
+        </template>
+        <div v-else class="pair">
           <el-form-item :label="$tp('中转服务')" required>
             <el-select v-model="providerId" :loading="loading" @change="changeProvider">
               <el-option
@@ -45,7 +61,7 @@
           </el-form-item>
         </div>
         <el-alert
-          v-if="!loading && !error && !usable(provider)"
+          v-if="!local && !loading && !error && !usable(provider)"
           type="warning"
           :closable="false"
           :title="$tp('请在大模型管理中启用中转服务并完成授权或配置 API Key。')"
@@ -99,8 +115,11 @@
               >{{ $tp(recording ? '停止录音' : '麦克风录音') }}</el-button
             ><span v-if="recording">{{ formatDurationMs(elapsed) }}</span>
           </div>
-          <div v-if="!classification" class="pair">
-            <el-form-item :label="$tp('源语言')"
+          <el-form-item v-if="local && classification" :label="$tp('置信度阈值')" required>
+            <el-input-number v-model="confidence" :min="0.01" :max="1" :step="0.05" :precision="2" />
+          </el-form-item>
+          <div v-if="!classification" :class="{ pair: !local }">
+            <el-form-item v-if="!local" :label="$tp('源语言')"
               ><el-input v-model="form.language" clearable :placeholder="$tp('留空自动检测，如 zh、en、ja')"
             /></el-form-item>
             <el-form-item v-if="wake" :label="$tp('唤醒词')" required
@@ -125,7 +144,7 @@
             }}</small></el-form-item
           >
           <el-form-item
-            v-if="!wake"
+            v-if="!wake && !local"
             :label="$tp(classification ? '附加说明' : translation ? '提示词' : '识别提示词')"
             ><el-input v-model="form.prompt" clearable
           /></el-form-item>
@@ -137,7 +156,13 @@
           <div class="line">
             <strong>{{ $tp('试跑结果') }}</strong
             ><el-tag>{{ result.durationMs }} ms</el-tag
-            ><span>{{ result.providerName }} · {{ result.modelName }}</span>
+            >
+            <template v-if="local">
+              <el-tag>{{ $tp('本地 CPU') }}</el-tag>
+              <el-tag :type="result.triggered ? 'success' : 'info'">{{ $tp(result.triggered ? '已触发' : '未触发') }}</el-tag>
+              <span>{{ result.modelName }}</span>
+            </template>
+            <span v-else>{{ result.providerName }} · {{ result.modelName }}</span>
           </div>
           <template v-if="sound"
             ><audio controls :src="sound" /><a
@@ -146,7 +171,8 @@
               >{{ $tp('下载音频') }}</a
             ></template
           >
-          <div v-if="wake" class="line">
+          <AudioMatches v-if="local && result.matches?.length" :matches="result.matches" />
+          <div v-if="wake && !local" class="line">
             <el-tag :type="result.triggered ? 'success' : 'info'">{{
               $tp(result.triggered ? '已触发唤醒' : '未触发')
             }}</el-tag
@@ -159,7 +185,7 @@
               <p>{{ result[field] }}</p>
             </div>
           </div>
-          <template v-if="classification"
+          <template v-if="classification && !local"
             ><p>{{ result.summary }}</p>
             <div class="line">
               <span v-if="result.speaker">{{ $tp('说话人') }}：{{ result.speaker }}</span
@@ -179,7 +205,7 @@
       ><el-button
         type="primary"
         :loading="running"
-        :disabled="!usable(provider) || recording || requesting"
+        :disabled="!canRun || recording || requesting"
         @click="run"
         >{{ $tp('开始试跑') }}</el-button
       ></template
@@ -189,8 +215,12 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import AudioModelSelect from '@/components/AudioModelSelect.vue'
+import AudioMatches from '@/components/AudioMatches.vue'
+import { localAudioFields, validAudioFile } from '@/utils/audioMonitor.mjs'
 import { translatePhrase as uiText } from '@/i18n'
 import {
+  getAudioLocalModels,
   getAudioTestProviders,
   getAudioTestProviderModels,
   runAudioAlgorithmTest
@@ -198,7 +228,6 @@ import {
 import {
   getCategoryLabel,
   AUDIO_ACCEPT,
-  AUDIO_EXTENSIONS,
   formatDurationMs
 } from '@/utils/algorithmTaxonomy.mjs'
 const props = defineProps({ algorithm: { type: Object, required: true } })
@@ -241,6 +270,36 @@ const recording = ref(false),
   requesting = ref(false),
   elapsed = ref(0),
   running = ref(false)
+const engine = ref('relay')
+const local = computed(() => engine.value === 'local')
+const runtime = ref(null), localModels = ref([]), localModelId = ref(''), localLoading = ref(false)
+const confidence = ref(0.5)
+const canRun = computed(() => local.value
+  ? runtime.value?.ready && localModels.value.some(model => String(model.id) === localModelId.value && model.ready)
+    && (wake || (confidence.value >= 0.01 && confidence.value <= 1))
+  : usable(provider.value))
+let localVersion = 0
+async function changeEngine() {
+  resetResult()
+  const request = ++localVersion
+  if (!local.value) return
+  localLoading.value = true
+  runtime.value = null
+  localModels.value = []
+  localModelId.value = ''
+  try {
+    const { data } = await getAudioLocalModels({ category: task })
+    if (disposed || request !== localVersion) return
+    runtime.value = data.runtime
+    localModels.value = data.models || []
+    const first = localModels.value.find(model => model.ready)
+    if (first) localModelId.value = String(first.id)
+  } catch (reason) {
+    if (!disposed && request === localVersion) error.value = message(reason)
+  } finally {
+    if (request === localVersion) localLoading.value = false
+  }
+}
 const textFields = computed(() =>
   ['transcript', 'translatedText'].filter((field) => result.value?.[field] != null)
 )
@@ -263,14 +322,14 @@ onMounted(async () => {
       changeProvider()
     }
   } catch (reason) {
-    if (!disposed) error.value = message(reason)
+    if (!disposed && !local.value) error.value = message(reason)
   } finally {
     loading.value = false
   }
 })
 async function changeProvider() {
   const current = ++version
-  resetResult()
+  if (!local.value) resetResult()
   models.value = []
   form.modelName = provider.value?.modelName || ''
   if (campusWake && !asrModel.test(form.modelName)) form.modelName = ''
@@ -302,12 +361,8 @@ function resetResult() {
 }
 function choose(input) {
   resetResult()
-  if (
-    input &&
-    (!AUDIO_EXTENSIONS.includes(input.name.split('.').pop().toLowerCase()) ||
-      !input.size ||
-      input.size > 25 * 1024 * 1024)
-  ) {
+  if (input && !validAudioFile(input)) {
+    choose(null)
     error.value = uiText('请选择支持的非空音频文件，最大 25 MiB')
     return
   }
@@ -388,18 +443,20 @@ async function copy(text) {
   }
 }
 async function run() {
-  if (running.value || !usable(provider.value)) return
+  if (running.value || !canRun.value || recording.value || requesting.value) return
   resetResult()
   try {
-    if (!form.modelName.trim()) throw new Error(uiText('请输入模型名称'))
+    if (!local.value && !form.modelName.trim()) throw new Error(uiText('请输入模型名称'))
     if (tts ? !form.text.trim() : !file.value)
       throw new Error(uiText(tts ? '请输入合成文本' : '请上传或录制音频'))
     if (wake && !/[^,，\s]/.test(form.wakeWord || '')) throw new Error(uiText('请输入唤醒词'))
     if (translation && !form.targetLanguage?.trim()) throw new Error(uiText('请选择目标语言'))
     running.value = true
     const data = new FormData()
-    data.append('providerId', providerId.value)
-    for (const [key, value] of Object.entries(form)) if (value?.trim()) data.append(key, value.trim())
+    const fields = local.value
+      ? localAudioFields(task, localModelId.value, form, confidence.value)
+      : { providerId: providerId.value, ...form }
+    for (const [key, value] of Object.entries(fields)) if (value?.trim()) data.append(key, value.trim())
     if (file.value) data.append('file', file.value)
     const response = await runAudioAlgorithmTest(String(props.algorithm.id), data)
     if (disposed) return
@@ -456,6 +513,7 @@ onBeforeUnmount(cleanup)
   min-width: 0;
   max-width: 100%;
 }
+.engine { margin-bottom: 14px; }
 .recorder {
   justify-content: center;
   margin: 12px 0;

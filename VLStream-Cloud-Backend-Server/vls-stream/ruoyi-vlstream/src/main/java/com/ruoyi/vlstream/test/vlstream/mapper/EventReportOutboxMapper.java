@@ -30,12 +30,16 @@ public interface EventReportOutboxMapper extends BaseMapper<EventReportOutbox> {
 		private Integer retryCount;
 		private Date reportedAt;
 		private Integer missingPoint;
+		private Integer storageUnavailable;
 	}
 
 	@Select("SELECT vls_event_management.id AS eventId, vls_event_management.is_report AS reportFlag, "
 		+ "o.status, o.retry_count AS retryCount, o.reported_at AS reportedAt, "
 		+ "CASE WHEN o.last_error LIKE '%4101%' AND LOWER(o.last_error) LIKE '%point%不能为空%' "
-		+ "THEN 1 ELSE 0 END AS missingPoint FROM vls_event_management "
+		+ "THEN 1 ELSE 0 END AS missingPoint, "
+		+ "CASE WHEN LOWER(o.last_error) LIKE '%bucket%' AND (LOWER(o.last_error) LIKE '%connect%timed out%' "
+		+ "OR LOWER(o.last_error) LIKE '%connection refused%') THEN 1 ELSE 0 END AS storageUnavailable "
+		+ "FROM vls_event_management "
 		+ "LEFT JOIN vls_event_report_outbox o ON o.event_id = vls_event_management.id "
 		+ "AND BINARY o.tenant_id = BINARY vls_event_management.tenant_id WHERE vls_event_management.id = #{eventId} "
 		+ "AND BINARY vls_event_management.tenant_id = BINARY #{tenantId} AND vls_event_management.is_deleted = 0 AND "

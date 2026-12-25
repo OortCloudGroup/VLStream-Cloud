@@ -32,6 +32,8 @@ public class EventManagementVO extends EventManagement {
 
 	/** Temporary view URL for a private event image. */
 	private String reportImageUrl;
+    private String audioMediaId;
+    private String audioUrl;
 
 	/** Older event pages render reportImg directly. Keep the stored value out of the view URL generation. */
 	@JsonGetter("reportImg")

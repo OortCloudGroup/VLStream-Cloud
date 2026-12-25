@@ -92,15 +92,38 @@
         WHERE a.id = #{id} AND a.is_deleted = 0 AND r.is_deleted = 0 AND <include refid="officialCampusSeed"/>
     </select>
 
-    <!-- A model may reference its owner's entry or an official campus seed, never another tenant's upload. -->
-    <select id="selectModelTargets" resultMap="vlsAlgorithmResultMap">
+    <sql id="officialAudioSeed">
+        r.shared_catalog_id = r.id AND r.name = '智能语音' AND r.status = 1 AND r.tenant_id = '000000'
+        AND r.repository_type = 'basic' AND a.tenant_id = r.tenant_id AND a.catalog_seed = 1 AND a.is_system = 1
+        AND a.category IN ('speechRecognition','speechSynthesis','soundClassification','voiceprintRecognition','speechWakeup','speechTranslation')
+    </sql>
+
+    <select id="selectAudioPresetSeed" resultMap="vlsAlgorithmResultMap">
+        SELECT a.id, a.name, a.category, a.repository_id, a.catalog_seed, r.name AS catalog_name
+        FROM vls_algorithm a JOIN vls_algorithm_repository r ON r.id = a.repository_id
+        WHERE a.id = #{id} AND a.is_deleted = 0 AND r.is_deleted = 0 AND <include refid="officialAudioSeed"/>
+    </select>
+
+    <sql id="modelTargetRows">
         SELECT a.id, a.name, a.category, a.repository_id, a.catalog_seed, r.name AS catalog_name
         FROM vls_algorithm a JOIN vls_algorithm_repository r ON r.id = a.repository_id
         WHERE a.is_deleted = 0 AND r.is_deleted = 0 AND (
             (a.tenant_id = #{tenant} AND (a.catalog_seed = 0 OR r.shared_catalog_id IS NULL OR r.shared_catalog_id = r.id
-                OR r.name &lt;&gt; '智慧校园'))
+                OR r.name NOT IN ('智慧校园','智能语音')))
             OR (<include refid="officialCampusSeed"/>)
+            OR (<include refid="officialAudioSeed"/>)
         )
+    </sql>
+
+    <select id="selectAudioMonitorTargets" resultMap="vlsAlgorithmResultMap">
+        <include refid="modelTargetRows"/>
+        AND a.category IN ('speechWakeup','soundClassification')
+        <if test="id != null">AND a.id = #{id}</if>
+        ORDER BY a.name, a.id
+    </select>
+
+    <select id="selectModelTargets" resultMap="vlsAlgorithmResultMap">
+        <include refid="modelTargetRows"/>
         <if test="keyword != null and keyword != ''">AND a.name LIKE CONCAT('%', #{keyword}, '%')</if>
         <if test="category != null and category != ''">AND a.category = #{category}</if>
         ORDER BY a.create_time DESC, a.id DESC

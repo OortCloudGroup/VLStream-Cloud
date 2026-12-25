@@ -49,6 +49,9 @@ class VlsEventReportApplicationServiceTest {
         org.junit.jupiter.api.Assertions.assertTrue(service.deliveryProgress("tenant-a",11L).contains("不能证明外部处置已完成"));
         row.setMissingPoint(1); row.setStatus("RETRY");
         org.junit.jupiter.api.Assertions.assertTrue(service.deliveryProgress("tenant-a",11L).contains("位置字段 point 不能为空"));
+        row.setMissingPoint(0);
+        row.setStorageUnavailable(1);
+        org.junit.jupiter.api.Assertions.assertTrue(service.deliveryProgress("tenant-a",11L).contains("无法连接事件媒体存储"));
         org.junit.jupiter.api.Assertions.assertThrows(com.ruoyi.common.exception.ServiceException.class,
             () -> service.deliveryProgress("another",11L));
         when(mapper.readReceipt("tenant-a",11L)).thenReturn(java.util.Arrays.asList(row,row));

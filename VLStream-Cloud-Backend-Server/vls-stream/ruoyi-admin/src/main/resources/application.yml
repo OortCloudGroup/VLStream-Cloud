@@ -137,6 +137,12 @@ sa-token:
   jwt-secret-key: abcdefghijklmnopqrstuvwxyz
 
 vlstream:
+  audio-monitor:
+    enabled: ${VLSTREAM_AUDIO_MONITOR_ENABLED:true}
+    python: ${VLSTREAM_AUDIO_PYTHON:python}
+    work-dir: ${VLSTREAM_AUDIO_WORK_DIR:${java.io.tmpdir}/vls-audio-monitor}
+    max-concurrent-streams: ${VLSTREAM_AUDIO_MAX_STREAMS:16}
+    heartbeat-interval-seconds: 10
   # Optional CPU sidecar. Enable only with the shared work volume and matching SVP toolkit.
   om-conversion:
     enabled: ${VLSTREAM_OM_CONVERSION_ENABLED:true}

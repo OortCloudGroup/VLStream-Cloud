@@ -33,6 +33,7 @@ public class ActiveSafetyEventReport {
 	/** Validated local references, split by their registered MIME rather than device hints. */
 	private java.util.List<String> imageMediaIds;
 	private java.util.List<String> videoMediaIds;
+    private java.util.List<String> audioMediaIds;
 	private boolean externalMedia;
 	private String mqttPayloadJson;
 	private String address;

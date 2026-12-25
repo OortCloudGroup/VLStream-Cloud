@@ -12,6 +12,11 @@
             :aria-label="device.deviceName || device.name" data-i18n-ignore-attributes @click="$emit('select', device.id)">
             <img v-if="device.status !== 'OFFLINE' && frames[device.id]" :src="frames[device.id]" alt="" />
             <span v-else class="thumbnail-unavailable">{{ $tp(unavailablePreviewIds.has(device.id) ? '无信号' : '未预览') }}</span>
+            <video v-if="device.id === selectedId && canMirrorSelected"
+                :ref="element => bindMirrorVideo(device.id, element)" data-thumbnail-mirror="true"
+                class="thumbnail-mirror-video" :class="{ 'is-ready': mirrorReady }"
+                autoplay muted playsinline disablepictureinpicture
+                @loadeddata="scheduleMirrorReady" @playing="scheduleMirrorReady" @emptied="mirrorReady = false" />
             <span :ref="element => emit('preview-target', device.id, element)" :data-thumbnail-id="device.id"
                 class="thumbnail-live-player" @playing.capture="mutePreview" @loadedmetadata.capture="mutePreview"></span>
             <span class="thumbnail-name" data-i18n-ignore>{{ device.deviceName || device.name }}</span>
@@ -30,7 +35,7 @@ import { useHoverScroll } from '@/composables/useHoverScroll'
 import { useVideoMarquee, videoStripLoopWidth, videoStripWrappedCount } from '@/composables/useVideoMarquee.mjs'
 import { lowPerformanceMode } from '@/composables/useLowPerformanceMode.mjs'
 import { canPreviewVideoSource } from '@/utils/videoSquareCatalog'
-const props = defineProps({ devices: { type: Array, default: () => [] }, selectedId: { type: [String, Number], default: '' }, frames: { type: Object, default: () => ({}) }, autoPreview: Boolean })
+const props = defineProps({ devices: { type: Array, default: () => [] }, selectedId: { type: [String, Number], default: '' }, selectedStream: { type: Object, default: null }, frames: { type: Object, default: () => ({}) }, autoPreview: Boolean })
 const emit = defineEmits(['select', 'preview-target', 'live-previews'])
 const scrollElement = ref(null)
 const laneElement = ref(null)
@@ -97,6 +102,139 @@ watch([eligiblePreviewIds, () => props.selectedId], ([ids, selectedId], [previou
 }, { immediate: true })
 watch(livePreviewIds, ids => emit('live-previews', ids))
 const syncVisibility = () => { pageVisible.value = !document.hidden }
+const hasLiveMirrorTrack = stream => Boolean(
+    stream && typeof stream.getVideoTracks === 'function' &&
+    stream.getVideoTracks().some(track => track && track.readyState !== 'ended')
+)
+const canMirrorSelected = computed(() => {
+    if (!props.selectedId || lowPerformanceMode.value || !pageVisible.value || !hasLiveMirrorTrack(props.selectedStream)) return false
+    const selected = props.devices.find(device => device.id === props.selectedId)
+    if (!selected || selected.status === 'OFFLINE') return false
+    return !canObserveThumbnails || visibleThumbnailIds.value.has(props.selectedId)
+})
+const mirrorReady = ref(false)
+const mirrorVideos = new Map()
+const mirrorFrameCallbacks = new WeakMap()
+let boundMirrorStream = null
+let boundMirrorTracks = []
+
+function cancelMirrorFrameCallback(video) {
+    if (!video) return
+    const handle = mirrorFrameCallbacks.get(video)
+    if (handle != null && typeof video.cancelVideoFrameCallback === 'function') {
+        video.cancelVideoFrameCallback(handle)
+    }
+    mirrorFrameCallbacks.delete(video)
+}
+
+function detachMirrorVideo(video) {
+    if (!video) return
+    cancelMirrorFrameCallback(video)
+    if (video.srcObject != null) video.srcObject = null
+}
+
+function clearMirrorStreamListeners() {
+    if (boundMirrorStream && typeof boundMirrorStream.removeEventListener === 'function') {
+        boundMirrorStream.removeEventListener('removetrack', onMirrorTrackChanged)
+    }
+    for (const track of boundMirrorTracks) {
+        if (typeof track.removeEventListener === 'function') {
+            track.removeEventListener('ended', onMirrorTrackChanged)
+        }
+    }
+    boundMirrorStream = null
+    boundMirrorTracks = []
+}
+
+function onMirrorTrackChanged() {
+    if (!hasLiveMirrorTrack(boundMirrorStream)) {
+        mirrorReady.value = false
+        for (const video of mirrorVideos.values()) detachMirrorVideo(video)
+    }
+}
+
+function bindMirrorStreamListeners(stream) {
+    clearMirrorStreamListeners()
+    if (!stream) return
+    boundMirrorStream = stream
+    if (typeof stream.addEventListener === 'function') {
+        stream.addEventListener('removetrack', onMirrorTrackChanged)
+    }
+    const tracks = typeof stream.getVideoTracks === 'function' ? stream.getVideoTracks().filter(Boolean) : []
+    boundMirrorTracks = tracks
+    for (const track of tracks) {
+        if (typeof track.addEventListener === 'function') {
+            track.addEventListener('ended', onMirrorTrackChanged)
+        }
+    }
+}
+
+function scheduleMirrorReady(event) {
+    const video = event?.target
+    if (!video || !canMirrorSelected.value) return
+    if (video !== mirrorVideos.get(props.selectedId) || video.srcObject !== props.selectedStream) return
+    if (video.videoWidth <= 0 || video.videoHeight <= 0) return
+    if (typeof video.requestVideoFrameCallback === 'function') {
+        cancelMirrorFrameCallback(video)
+        const stream = props.selectedStream
+        const selectedId = props.selectedId
+        const handle = video.requestVideoFrameCallback(() => {
+            mirrorFrameCallbacks.delete(video)
+            if (!canMirrorSelected.value || selectedId !== props.selectedId || stream !== props.selectedStream) return
+            if (video !== mirrorVideos.get(selectedId) || video.srcObject !== stream) return
+            if (video.videoWidth > 0 && video.videoHeight > 0) mirrorReady.value = true
+        })
+        mirrorFrameCallbacks.set(video, handle)
+    } else if (video.readyState >= 2) {
+        mirrorReady.value = true
+    }
+}
+
+function syncMirrorPlayback() {
+    if (!canMirrorSelected.value) {
+        clearMirrorStreamListeners()
+        mirrorReady.value = false
+        for (const video of mirrorVideos.values()) detachMirrorVideo(video)
+        return
+    }
+    const activeVideo = mirrorVideos.get(props.selectedId)
+    for (const [id, video] of mirrorVideos.entries()) {
+        if (id !== props.selectedId) detachMirrorVideo(video)
+    }
+    if (!activeVideo) {
+        clearMirrorStreamListeners()
+        mirrorReady.value = false
+        return
+    }
+    if (boundMirrorStream !== props.selectedStream) {
+        bindMirrorStreamListeners(props.selectedStream)
+    }
+    activeVideo.muted = true
+    if (activeVideo.srcObject !== props.selectedStream) {
+        mirrorReady.value = false
+        cancelMirrorFrameCallback(activeVideo)
+        activeVideo.srcObject = props.selectedStream
+    }
+    activeVideo.play?.()?.catch?.(() => {})
+    if (activeVideo.readyState >= 2 && activeVideo.videoWidth > 0 && activeVideo.videoHeight > 0) {
+        scheduleMirrorReady({ target: activeVideo })
+    }
+}
+
+function bindMirrorVideo(id, element) {
+    const previous = mirrorVideos.get(id)
+    if (previous === element) return
+    if (previous) {
+        detachMirrorVideo(previous)
+        mirrorVideos.delete(id)
+    }
+    if (element) {
+        mirrorVideos.set(id, element)
+        if (id === props.selectedId) syncMirrorPlayback()
+    }
+}
+
+watch([() => props.selectedId, () => props.selectedStream, canMirrorSelected], syncMirrorPlayback, { flush: 'post', immediate: true })
 const canLeft = ref(false)
 const canRight = ref(false)
 const hoverScroll = useHoverScroll(scrollElement)
@@ -146,6 +284,9 @@ onBeforeUnmount(() => {
     observer?.disconnect()
     thumbnailObserver?.disconnect()
     clearTimeout(settleTimer)
+    clearMirrorStreamListeners()
+    for (const video of mirrorVideos.values()) detachMirrorVideo(video)
+    mirrorVideos.clear()
     document.removeEventListener('visibilitychange', syncVisibility)
     emit('live-previews', new Set())
 })
@@ -169,6 +310,9 @@ function mutePreview(event) {
 .thumbnail-unavailable { font-size: 12px; }
 .thumbnail-name { position: absolute; z-index: 1; inset: auto 0 0; padding: 5px 6px; background: rgb(0 0 0 / 55%); color: #fff; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .thumbnail-empty { padding: 12px; color: #778da2; font-size: 12px; }
+.thumbnail-mirror-video { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; display: block; object-fit: cover; pointer-events: none; opacity: 0; }
+.thumbnail-mirror-video.is-ready { opacity: 1; }
+.square-thumbnail:has(.thumbnail-mirror-video.is-ready) > .thumbnail-unavailable { visibility: hidden; }
 .thumbnail-live-player { position: absolute; z-index: 0; inset: 0; pointer-events: none; }
 .square-thumbnail:has(.square-device-player) > .thumbnail-unavailable { visibility: hidden; }
 .thumbnail-live-player :deep(.source-selector), .thumbnail-live-player :deep(.player-overlay), .thumbnail-live-player :deep(.oplayer-controller) { display: none; }

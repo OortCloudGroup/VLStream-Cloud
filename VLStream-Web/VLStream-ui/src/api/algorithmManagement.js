@@ -47,6 +47,7 @@ export function getEnabledAlgorithmRepositories() {
   })
 }
 
+export const getAudioLocalModels = params => request.get('/vlsAlgorithm/audio/local-models', { params, silentError: true })
 export const getAudioTestProviders = () => request.get('/vlsAlgorithm/audio/providers')
 export const getAudioTestProviderModels = providerId => request.get(`/vlsAlgorithm/audio/providers/${encodeURIComponent(String(providerId))}/models`, { silentError: true })
 export const runAudioAlgorithmTest = (algorithmId, formData) => request({

@@ -263,6 +263,7 @@ public class LocationTaskCompatService implements ActiveSafetyEventReportService
         data.put("pics", pictures);
         data.put("send_pics", new ArrayList<String>());
         data.put("video", videos);
+        data.put("audio", distinctStrings(body.get("audio"), true));
         if (reservedKey != null) data.put("cloud_ai_event_id", key.externalId());
         if (mqttReport != null) {
             data.put("mqtt_message_id", mqttReport.getSourceMessageId());
@@ -271,7 +272,12 @@ public class LocationTaskCompatService implements ActiveSafetyEventReportService
             data.put("external_media", mqttReport.isExternalMedia());
             if (!string(mqttReport.getMqttPayloadJson()).isEmpty()) {
                 try {
-                    data.put("mqtt_payload", objectMapper.readValue(mqttReport.getMqttPayloadJson(), MAP_TYPE));
+                    Map<String, Object> payload = objectMapper.readValue(mqttReport.getMqttPayloadJson(), MAP_TYPE);
+                    data.put("mqtt_payload", payload);
+                    if (reservedKey != null && "AUDIO_MONITOR".equals(payload.get("source"))) {
+                        data.remove("cloud_ai_event_id");
+                        data.put("audio_monitor_event_id", payload.get("audio_monitor_event_id"));
+                    }
                 } catch (JsonProcessingException exception) {
                     throw new IllegalArgumentException("MQTT 事件负载格式不正确", exception);
                 }
@@ -551,6 +557,10 @@ public class LocationTaskCompatService implements ActiveSafetyEventReportService
         Map<String, Object> row = findEventRaw(eventId, tenantId);
         if (row == null) throw new ServiceException("事件不存在或已删除");
         Map<String, Object> data = jsonMap(row.get("data"));
+        if (data.containsKey("audio_monitor_event_id") || (!distinctStrings(data.get("audio"), true).isEmpty()
+                && distinctStrings(data.get("pics"), true).isEmpty())) {
+            throw new ServiceException("音频事件不支持视觉大模型复核");
+        }
         return new JSONObject()
             .set("tenantId", tenantId)
             .set("sourceMessageId", data.get("mqtt_message_id"))
@@ -1078,6 +1088,7 @@ public class LocationTaskCompatService implements ActiveSafetyEventReportService
                 : Collections.singletonList(VLS_MEDIA_PREFIX + report.getMediaId()))
             : mediaReferences(report.getImageMediaIds()));
         body.put("video", mediaReferences(report.getVideoMediaIds()));
+        body.put("audio", mediaReferences(report.getAudioMediaIds()));
 
         EventKey key = insertCameraEvent(body, report, reservedKey);
         return ActiveSafetyEventReportResult.builder()
@@ -2326,6 +2337,9 @@ public class LocationTaskCompatService implements ActiveSafetyEventReportService
         if (cloudPayload instanceof Map && "CLOUD_DEVICE".equals(((Map<?, ?>) cloudPayload).get("source"))) {
             value.remove("cloudAiEventId");
             appendIfNotEmpty(value, "cloudDeviceEventId", data.get("cloud_ai_event_id"));
+        } else if (cloudPayload instanceof Map && "AUDIO_MONITOR".equals(((Map<?, ?>) cloudPayload).get("source"))) {
+            value.remove("cloudAiEventId");
+            appendIfNotEmpty(value, "audioMonitorEventId", data.getOrDefault("audio_monitor_event_id", data.get("cloud_ai_event_id")));
         }
         value.put("describe", string(data.get("describe")));
         value.put("point", pointValue(data.get("point")));
@@ -2341,6 +2355,12 @@ public class LocationTaskCompatService implements ActiveSafetyEventReportService
             ? videos.get(0).substring(VLS_MEDIA_PREFIX.length()) : null);
         value.put("videoUrl", videoUrls.isEmpty() || !videoUrls.get(0).matches("(?i)^https?://.*")
             ? null : videoUrls.get(0));
+        List<String> audio = distinctStrings(data.get("audio"), true);
+        List<String> audioUrls = pictureUrls == null ? resolveEventPictures(audio) : resolveEventPictures(audio, pictureUrls);
+        value.put("audio", audioUrls);
+        value.put("audioMediaId", !audio.isEmpty() && audio.get(0).startsWith(VLS_MEDIA_PREFIX)
+            ? audio.get(0).substring(VLS_MEDIA_PREFIX.length()) : null);
+        value.put("audioUrl", audioUrls.isEmpty() || !audioUrls.get(0).matches("(?i)^https?://.*") ? null : audioUrls.get(0));
         if (data.get("work_order_data") instanceof Map && !((Map<?, ?>) data.get("work_order_data")).isEmpty()) {
             value.put("work_order_data", data.get("work_order_data"));
         }
@@ -2416,8 +2436,10 @@ public class LocationTaskCompatService implements ActiveSafetyEventReportService
     private Map<String, String> pagePictureUrls(List<Map<String, Object>> rows, String tenantId) {
         Set<String> mediaIds = new LinkedHashSet<String>();
         for (Map<String, Object> row : rows) {
-            List<String> references = distinctStrings(jsonMap(row.get("data")).get("pics"), true);
-            references.addAll(distinctStrings(jsonMap(row.get("data")).get("video"), true));
+            Map<String, Object> data = jsonMap(row.get("data"));
+            List<String> references = distinctStrings(data.get("pics"), true);
+            references.addAll(distinctStrings(data.get("video"), true));
+            references.addAll(distinctStrings(data.get("audio"), true));
             for (String picture : references) {
                 if (picture.startsWith(VLS_MEDIA_PREFIX)) {
                     mediaIds.add(picture.substring(VLS_MEDIA_PREFIX.length()));

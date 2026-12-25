@@ -45,6 +45,7 @@ class AssistantPlatformAccessTest {
     @Test void acceptsBoundUserAndTenant() {
         assertTrue(gate.preHandle(req,null,null));
         assertEquals("Alice",req.getAttribute("vls.assistant.verifiedPlatformName"));
+        assertEquals("alice",req.getAttribute("vls.assistant.verifiedPlatformId"));
     }
     @Test void rejectsDifferentUserEvenInSameTenantWithAuthorizedProvider() {
         bound.setPlatformUserId("bob");
@@ -64,6 +65,7 @@ class AssistantPlatformAccessTest {
         when(config.getTenantType()).thenReturn("single");
         when(platform.resolveGatewayHeaders(req)).thenReturn(gateway);
         assertTrue(gate.preHandle(req,null,null));
+        assertEquals("alice",req.getAttribute("vls.assistant.verifiedPlatformId"));
         verifyNoInteractions(sessions);
     }
     @Test void singleTenantRejectsDifferentProviderAccount() {

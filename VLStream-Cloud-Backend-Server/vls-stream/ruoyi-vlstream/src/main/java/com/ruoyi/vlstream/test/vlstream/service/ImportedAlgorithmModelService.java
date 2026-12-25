@@ -136,6 +136,7 @@ public class ImportedAlgorithmModelService {
             .eq(Algorithm::getId, algorithmId).eq(Algorithm::getTenantId, tenant)
             .eq(Algorithm::getIsDeleted, 0));
         if (algorithm == null) algorithm = shared.campusSeed(algorithmId, tenant);
+        if (algorithm == null && task.isAudio()) algorithm = shared.audioPresetSeed(algorithmId, tenant);
         if (algorithm == null) throw new ServiceException("算法不存在或无权关联模型");
         if (!matchesCategory(task, algorithm.getCategory())) throw new ServiceException("模型类型与所属算法分类不一致");
         if (modelName == null || modelName.trim().isEmpty() || modelName.trim().length() > 100) {

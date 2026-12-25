@@ -19,6 +19,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.time.StopWatch;
 import org.springframework.http.MediaType;
 import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.ModelAndView;
 
 import javax.servlet.http.HttpServletRequest;
@@ -44,7 +45,7 @@ public class PlusWebInvokeTimeInterceptor implements HandlerInterceptor {
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         if (!prodProfile.equals(SpringUtils.getActiveProfile())) {
             String url = request.getMethod() + " " + request.getRequestURI();
-            if (isSensitiveRequest(request)) {
+            if (isSensitiveRequest(request.getRequestURI(), request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE))) {
                 log.debug("[PLUS]开始请求 => URL[{}],敏感参数已省略", url);
                 StopWatch stopWatch = new StopWatch();
                 invokeTimeTL.set(stopWatch);
@@ -77,9 +78,14 @@ public class PlusWebInvokeTimeInterceptor implements HandlerInterceptor {
         return true;
     }
 
-    private boolean isSensitiveRequest(HttpServletRequest request) {
-        String uri = request.getRequestURI();
+    static boolean isSensitiveRequest(String uri, Object mapping) {
+        // Use the resolved controller pattern too, including context paths and encoded requests.
+        String pattern = String.valueOf(mapping);
         return "/blade-auth/token".equals(uri)
+            || pattern.startsWith("/vls/assistant/video-square/")
+            || uri.contains("/vls/assistant/video-square/")
+            || pattern.startsWith("/vls/assistant/history")
+            || uri.contains("/vls/assistant/history")
             || "/cloud-ai/sources".equals(uri)
             || "/platform-recordings/sources".equals(uri)
             || uri.startsWith("/vlsCompute/")

@@ -16,8 +16,8 @@
       aria-label="PTZ" :aria-pressed="ptzOpen" :title="$tp(ptzOpen ? '收起PTZ' : '显示PTZ')" @click="dispatch('toggle-ptz')">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5.5" y="2" width="13" height="20" rx="5" /><circle cx="12" cy="9" r="3.5" /><path d="M12 6v6m-3-3h6M10 17h4" /></svg>
     </button>
-    <button type="button" class="playback-control" data-action="ai-hosting" disabled
-      :aria-label="$tp('AI托管')" :title="$tp('AI托管暂不可用')">
+    <button type="button" class="playback-control" data-action="ai-hosting" :class="{ 'is-active': hostingOpen }"
+      :aria-label="$tp('AI托管')" :title="$tp('AI托管')" :aria-expanded="hostingOpen" :disabled="busy" @click="dispatch('ai-hosting')">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="14" r="7" /><circle cx="18" cy="4" r="2" /><circle cx="21" cy="10" r="1.1" /></svg>
     </button>
     <button type="button" class="playback-control" data-action="fullscreen" :disabled="busy"
@@ -37,6 +37,7 @@ const props = defineProps({
   compact: Boolean,
   overlay: Boolean,
   ptzOpen: Boolean,
+  hostingOpen: Boolean,
   muted: { type: Boolean, default: true },
   canMute: Boolean,
   canScreenshot: Boolean,
@@ -44,7 +45,7 @@ const props = defineProps({
   fullscreen: Boolean,
   busy: Boolean,
 })
-const emit = defineEmits(['toggle-mute', 'screenshot', 'toggle-ptz', 'toggle-fullscreen', 'close-video'])
+const emit = defineEmits(['toggle-mute', 'screenshot', 'toggle-ptz', 'ai-hosting', 'toggle-fullscreen', 'close-video'])
 function handlePointerDown(event) {
   if (event.target.closest('button, input, select, textarea, a')) event.stopPropagation()
 }
@@ -52,7 +53,7 @@ function dispatch(action, event) {
   if (action === 'close-video' && event?.detail > 1) return
   if (props.busy || (action === 'toggle-mute' && !props.canMute) ||
     (action === 'screenshot' && !props.canScreenshot) || (action === 'close-video' && !props.canClose)) return
-  if (['toggle-mute', 'screenshot', 'toggle-ptz', 'toggle-fullscreen', 'close-video'].includes(action)) emit(action)
+  if (['toggle-mute', 'screenshot', 'toggle-ptz', 'ai-hosting', 'toggle-fullscreen', 'close-video'].includes(action)) emit(action)
 }
 </script>
 

@@ -1,5 +1,11 @@
 <template>
   <main class="cloud-config">
+    <el-radio-group v-model="mode" class="config-mode" :aria-label="$tp('运行方式')">
+      <el-radio-button value="visual">{{ $tp('视觉检测（GPU）') }}</el-radio-button>
+      <el-radio-button value="audio">{{ $tp('音频监听（CPU）') }}</el-radio-button>
+    </el-radio-group>
+    <AudioMonitorPanel v-if="mode === 'audio'" :protocols="protocols" />
+    <div v-show="mode === 'visual'">
     <header><div><h1>{{ $tp('算法配置') }}</h1><p>{{ $tp('批量选择摄像机与算法，由云端 GPU 持续检测。') }}</p></div><el-button type="primary" :disabled="!selection.length || selection.length > 20" @click="openPicker(selection)">{{ $tp('批量配置') }} · {{ selection.length }}/20</el-button></header>
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <el-tabs v-model="tab"><el-tab-pane :label="$tp('摄像机')" name="devices" /><el-tab-pane :label="$tp('已配置算法')" name="bindings" /><el-tab-pane :label="$tp('检测事件')" name="events" /><el-tab-pane :label="$tp('通行日报')" name="passages" /></el-tabs>
@@ -119,6 +125,7 @@
       </div>
       <template #footer><div class="drawer-footer"><span>{{ $tp('{models} 个模型 × {cameras} 台摄像机 · 启用后持续检测', { models: chosen.length, cameras: targets.length }) }}</span><el-button :disabled="saving" @click="opened=false">{{ $tp('取消') }}</el-button><el-button :loading="saving" :disabled="!canSaveBindings" @click="save(false)">{{ $tp('保存为停用') }}</el-button><el-button type="primary" :loading="saving" :disabled="!canSaveBindings" @click="save(true)">{{ $tp('保存并启用') }}</el-button></div></template>
     </el-drawer>
+    </div>
   </main>
 </template>
 <script setup>
@@ -129,10 +136,12 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { cloudAi, cloudError } from '@/api/cloudAi'
 import { cloudDevice } from '@/api/cloudDevice'
+import AudioMonitorPanel from './cloudAi/AudioMonitorPanel.vue'
 import CloudDeviceEvidence from './cloudAi/CloudDeviceEvidence.vue'
 import LineCrossingDialog from './cloudAi/LineCrossingDialog.vue'
 import PassageReport from './cloudAi/PassageReport.vue'
 import { formatTime } from './cloudAi/presentation'
+const mode = ref('visual')
 const router=useRouter(), protocols={VLSTREAM:'VLStream',ONVIF:'ONVIF',RTSP:'RTSP',CUSTOM:'自定义',GB28181:'GB28181',ISUP:'ISUP',EHOME:'EHome',DAHUA:'大华'}
 const eventRows=ref([]),eventPage=ref(1),eventTotal=ref(0),evidenceId=ref(null)
 const calibrating = ref(null)
@@ -252,11 +261,23 @@ async function save(enabled){
   }catch(e){if(!['cancel','close'].includes(e))formError.value=cloudError(e)}finally{saving.value=false}
 }
 async function toggle(row){try{await ElMessageBox.confirm(translatePhrase(row.enabled?'停用此算法？同一GPU的其他配置将有序重连继续检测。':'启用此算法并合并到GPU检测？'),translatePhrase('确认配置'),{confirmButtonText:translatePhrase('确认'),cancelButtonText:translatePhrase('取消')});await cloudDevice.toggle(row);await loadBindings()}catch(e){if(!['cancel','close'].includes(e))error.value=cloudError(e)}}
-onMounted(()=>{loadDevices();loadBindings();timer=setInterval(()=>{if(tab.value==='bindings')loadBindings();else if(tab.value==='events' && !evidenceId.value)loadEvents()},10000)})
+function pollVisual() {
+  if (tab.value === 'bindings') loadBindings()
+  else if (tab.value === 'events' && !evidenceId.value) loadEvents()
+}
+watch(mode, value => {
+  clearInterval(timer)
+  if (value === 'visual') {
+    pollVisual()
+    timer = setInterval(pollVisual, 10000)
+  }
+})
+onMounted(() => { loadDevices(); loadBindings(); timer = setInterval(pollVisual, 10000) })
 onUnmounted(()=>{generation++;modelGeneration++;bindingGeneration++;eventGeneration++;clearInterval(timer)})
 </script>
 <style scoped>
-main.cloud-config{flex:1 0 auto;height:auto;padding:16px 22px 84px;background:#fff;border-radius:16px;color:#152540}
+.config-mode { margin-bottom: 16px; }
+main.cloud-config{min-width:0;flex:1 0 auto;height:auto;padding:16px 22px 84px;background:#fff;border-radius:16px;color:#152540}
 header{display:flex;align-items:center;justify-content:space-between;gap:12px 16px;margin-bottom:10px}
 header>div{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;min-width:0}
 h1{font-size:17px;font-weight:600;line-height:24px;margin:0;color:#1F2329;white-space:nowrap}

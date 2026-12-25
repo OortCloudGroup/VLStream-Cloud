@@ -12,7 +12,7 @@ const component = new Function(script)()
 const render = compile(descriptor.template.content)
 
 function toolbar(values = {}) {
-  const props = reactive({ compact: false, overlay: false, ptzOpen: false, muted: true, canMute: false, canScreenshot: false, canClose: false, fullscreen: false, busy: false, ...values })
+  const props = reactive({ compact: false, overlay: false, ptzOpen: false, hostingOpen: false, muted: true, canMute: false, canScreenshot: false, canClose: false, fullscreen: false, busy: false, ...values })
   const events = []
   const setup = component.setup(props, { expose() {}, emit: (...args) => events.push(args) })
   const context = proxyRefs({ ...setup, $tp: value => value })
@@ -36,13 +36,15 @@ test('actual toolbar renders all seven design controls in order and leaves unkno
   const h = toolbar()
   const buttons = h.buttons()
   assert.deepEqual(buttons.map(button => button.props['data-action']), ['microphone', 'speaker', 'screenshot', 'ptz', 'ai-hosting', 'fullscreen', 'close'])
-  for (const index of [0, 4]) {
+  for (const index of [0]) {
     assert.notEqual(buttons[index].props.disabled, undefined)
     assert.notEqual(buttons[index].props.disabled, false)
     assert.equal(buttons[index].props.onClick, undefined)
   }
-  h.setup.dispatch('microphone'); h.setup.dispatch('ai-hosting')
+  h.setup.dispatch('microphone')
   assert.deepEqual(h.events, [])
+  buttons[4].props.onClick()
+  assert.deepEqual(h.events, [['ai-hosting']])
   const html = await h.html()
   assert.equal((html.match(/<button\b/g) || []).length, 7)
   assert.match(html, /aria-label="截屏"/)
@@ -53,9 +55,9 @@ test('actual toolbar renders all seven design controls in order and leaves unkno
 
 test('real template handlers emit only local preview actions and obey availability/busy state', () => {
   const h = toolbar({ canMute: true, canScreenshot: true, canClose: true })
-  const actionable = [1, 2, 3, 5, 6]
+  const actionable = [1, 2, 3, 4, 5, 6]
   for (const index of actionable) h.buttons()[index].props.onClick()
-  assert.deepEqual(h.events, [['toggle-mute'], ['screenshot'], ['toggle-ptz'], ['toggle-fullscreen'], ['close-video']])
+  assert.deepEqual(h.events, [['toggle-mute'], ['screenshot'], ['toggle-ptz'], ['ai-hosting'], ['toggle-fullscreen'], ['close-video']])
   h.events.length = 0
   h.props.busy = true
   for (const index of actionable) {
@@ -70,11 +72,12 @@ test('real template handlers emit only local preview actions and obey availabili
 })
 
 test('toolbar reflects current PTZ, audio and fullscreen state without initiating device control', async () => {
-  const h = toolbar({ ptzOpen: true, muted: false, fullscreen: true })
+  const h = toolbar({ ptzOpen: true, hostingOpen: true, muted: false, fullscreen: true })
   const buttons = h.buttons()
   assert.equal(buttons[1].props['aria-pressed'], true)
   assert.equal(buttons[3].props['aria-pressed'], true)
   assert.ok(buttons[3].props.class.includes('is-active'))
+  assert.equal(buttons[4].props['aria-expanded'], true)
   assert.equal(buttons[5].props['aria-label'], '退出全屏')
   assert.match(await h.html(), /aria-label="PTZ" aria-pressed="true"/)
   assert.deepEqual(h.events, [])

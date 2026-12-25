@@ -56,8 +56,8 @@
               @focusin="handleCarouselFocus" @focusout="handleCarouselFocus"
               @loadedmetadata.capture="rememberAspect" @resize.capture="rememberAspect" @emptied.capture="refreshMediaState" @volumechange.capture="refreshMediaState">
               <!-- 缩略图横条随窗口数量联动：收起所有视频后一并隐藏，重新打开视频时自动恢复 -->
-              <VideoSquareThumbnailStrip v-if="presentationMode === 'default' && showThumbnails" :devices="thumbnailDevices" :selected-id="activeCamera?.id || ''"
-                :frames="thumbnailFrames" :auto-preview="autoPreview" @select="$emit('select-thumbnail', $event)"
+              <VideoSquareThumbnailStrip v-if="presentationMode === 'default' && showThumbnails" :devices="thumbnailDevices" :selected-id="activeCamera?.id || ''" :selected-stream="activeMirrorStream"
+                :frames="thumbnailFrames" :auto-preview="autoPreview" @select="handleThumbnailSelect"
                 @preview-target="(id, element) => setPreviewTarget(thumbnailTargets, id, element)"
                 @live-previews="liveThumbnailIds = $event" />
               <!--  -->
@@ -107,10 +107,16 @@
                       :can-mute="windowMedia[index - 1]?.canMute" :can-screenshot="windowMedia[index - 1]?.canScreenshot"
                       can-close :fullscreen="playerFullscreen" :busy="capturing"
                       @toggle-mute="runWindowAction(index - 1, toggleSpeaker)" @screenshot="runWindowAction(index - 1, captureActiveFrame)"
+                      :hosting-open="hostingKey === windowKey(index - 1)"
+                      @ai-hosting="runWindowAction(index - 1, () => toggleHosting(index - 1))"
                       @toggle-ptz="runWindowAction(index - 1, () => showPtz = !showPtz)"
                       @toggle-fullscreen="runWindowAction(index - 1, () => togglePlayerFullscreen(index - 1))"
                       @close-video="$emit('remove-device', dialog.id, index - 1, windowKey(index - 1))" />
                   </div>
+                  <VideoSquareHosting v-if="hostingWindows.has(windowKey(index - 1)) && dialog.cameras[index - 1]"
+                    :key="JSON.stringify([dialog.cameras[index - 1].id, windowSource(index - 1)])"
+                    :source="windowSource(index - 1)" :number="index" :name="dialog.cameras[index - 1].name"
+                    :window-id="windowKey(index - 1)" :open="hostingKey === windowKey(index - 1)" />
                   <!-- layer - all can in and -->
                   <div class="drag-overlay"
                        @click.stop="handleVideoWindowClick(index - 1)"
@@ -201,14 +207,18 @@ import { translatePhrase as uiText } from '@/i18n'
 
 import VlsDevicePlayer from '@/components/VlsDevicePlayer.vue'
 import VideoSquareDevicePlayer from '@/views/VideoAggregation/components/VideoSquareDevicePlayer.vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onDeactivated, onMounted, ref, shallowReactive, shallowRef, watch } from 'vue'
+import { assistantKey } from '@/utils/assistantConversation.mjs'
 import { useHoverScroll } from '@/composables/useHoverScroll'
 import { useVideoMarquee, videoStripLoopWidth, videoStripWrappedCount } from '@/composables/useVideoMarquee.mjs'
 import { lowPerformanceMode } from '@/composables/useLowPerformanceMode.mjs'
 import VideoSquareFloatingPtz from '@/views/VideoAggregation/components/VideoSquareFloatingPtz.vue'
 import VideoSquareThumbnailStrip from '@/views/VideoAggregation/components/VideoSquareThumbnailStrip.vue'
 import VideoSquarePlaybackControls from '@/views/VideoAggregation/components/VideoSquarePlaybackControls.vue'
-import { captureThumbnailFrame } from '@/utils/videoSquarePresentation.mjs'
+import VideoSquareHosting from '@/views/VideoAggregation/components/VideoSquareHosting.vue'
+import { hostingSource } from '@/utils/videoSquareHosting.mjs'
+import { watchModelAuthorization } from '@/utils/assistantPlatformScope.mjs'
+import { createThumbnailFrameCapturer, hasLiveVideoTrack } from '@/utils/videoSquarePresentation.mjs'
 import { canCaptureVideoFrame, captureVideoFrame } from '@/utils/videoSquareCapture.mjs'
 import { isVideoFullscreen, toggleVideoFullscreen, videoFullscreenContext } from '@/utils/videoSquareFullscreen.mjs'
 import { ElMessage } from 'element-plus'
@@ -271,6 +281,11 @@ const rememberAspect = () => refreshMediaState()
 const capturing = ref(false)
 const playerFullscreen = ref(false)
 const getActiveVideo = () => dialogElement.value?.querySelector(`[data-window-index="${activeWindowIndex.value}"] video`)
+const activeMirror = shallowRef(null)
+const frameCapturer = createThumbnailFrameCapturer({
+  hasFrame: id => Boolean(thumbnailFrames.value[id]),
+  onFrame: (id, frame) => { thumbnailFrames.value = { ...thumbnailFrames.value, [id]: frame } }
+})
 const refreshMediaState = () => {
   const states = {}
   dialogElement.value?.querySelectorAll('.video-window').forEach(element => {
@@ -278,18 +293,18 @@ const refreshMediaState = () => {
     states[element.dataset.windowIndex] = {muted:media?.muted ?? true,canMute:!!media,canScreenshot:canCaptureVideoFrame(media)}
   })
   windowMedia.value = states
+  syncActiveMirror()
 }
 const rememberFrame = event => {
   const video = event.target
-  if (video?.tagName !== 'VIDEO') return
+  if (video?.tagName !== 'VIDEO' || video.dataset?.thumbnailMirror) return
   const windowElement = video.closest('.video-window')
   const id = windowElement?.dataset.cameraId || video.closest('[data-thumbnail-id]')?.dataset.thumbnailId
   if (!id) return
   if (windowElement) refreshMediaState()
   if (!video.paused) video.controls = false
   if (!windowElement && thumbnailFrames.value[id]) return
-  const frame = captureThumbnailFrame(video)
-  if (frame) thumbnailFrames.value = { ...thumbnailFrames.value, [id]: frame }
+  frameCapturer.schedule(id, video, { force: Boolean(windowElement) })
 }
 const toggleSpeaker = async () => {
   const video = getActiveVideo()
@@ -309,7 +324,11 @@ const captureActiveFrame = async () => {
   finally { capturing.value=false; refreshMediaState() }
 }
 const fullscreenTarget = index => dialogElement.value?.querySelector(`[data-window-index="${Number.isInteger(index) ? index : activeWindowIndex.value}"]`) || dialogElement.value?.querySelector('.video-area')
-const fullscreenChanged = () => { playerFullscreen.value=isVideoFullscreen(dialogElement.value?.querySelector('.video-area')) }
+const fullscreenChanged = () => {
+  playerFullscreen.value = isVideoFullscreen(videoAreaElement.value)
+  const full = document.fullscreenElement
+  if (full?.matches('.video-window') && full.dataset.windowId !== hostingKey.value) assistant?.hosting.leave()
+}
 const togglePlayerFullscreen = async index => {
   const target = fullscreenTarget(index)
   const context = videoFullscreenContext(target)
@@ -321,23 +340,113 @@ const togglePlayerFullscreen = async index => {
     ElMessage.warning(uiText('当前无法进入全屏'))
   }
 }
-watch(() => [activeWindowIndex.value, props.dialog.cameras[activeWindowIndex.value]?.id, sharedPreviews.value], refreshMediaState, { flush: 'post' })
 watch(() => props.dialog.layoutCount, count => {
   if (activeWindowIndex.value >= count) activeWindowIndex.value = 0
   if (!count) showPtz.value = false
 })
 onMounted(() => { document.addEventListener('fullscreenchange',fullscreenChanged); nextTick(refreshMediaState) })
-onBeforeUnmount(() => document.removeEventListener('fullscreenchange',fullscreenChanged))
+onBeforeUnmount(() => { frameCapturer.dispose(); document.removeEventListener('fullscreenchange',fullscreenChanged) })
 const activeCamera = computed(() => props.dialog.cameras[activeWindowIndex.value])
 const activeSource = computed(() => {
   const sources = activeCamera.value?.deviceData?.sources || []
   const selected = sharesThumbnailPlayers.value ? sharedSources.get(activeCamera.value?.id) : selectedSources.value[activeWindowIndex.value]
   return sources.find(source => selected && videoSourceKey(source) === videoSourceKey(selected)) || null
 })
+const activeMirrorStream = computed(() => (
+  sharesThumbnailPlayers.value &&
+  activeMirror.value &&
+  activeMirror.value.deviceId === activeCamera.value?.id &&
+  hasLiveVideoTrack(activeMirror.value.stream)
+    ? activeMirror.value.stream
+    : null
+))
+function syncActiveMirror() {
+  if (!sharesThumbnailPlayers.value || !activeCamera.value) {
+    if (activeMirror.value !== null) activeMirror.value = null
+    return
+  }
+  const activeVideo = getActiveVideo()
+  const matchesOwner = activeVideo?.closest('.video-window')?.dataset.cameraId === String(activeCamera.value.id)
+  const stream = matchesOwner && hasLiveVideoTrack(activeVideo?.srcObject) ? activeVideo.srcObject : null
+  if (!stream) {
+    if (activeMirror.value !== null) activeMirror.value = null
+    return
+  }
+  if (activeMirror.value?.deviceId !== activeCamera.value.id || activeMirror.value?.stream !== stream) {
+    activeMirror.value = { deviceId: activeCamera.value.id, stream }
+  }
+}
+const findDeviceVideo = id => {
+  if (!id) return null
+  const key = String(id)
+  const windows = dialogElement.value?.querySelectorAll('.video-window') || []
+  for (const win of windows) {
+    if (win.dataset.cameraId === key) {
+      const video = win.querySelector('video')
+      if (video) return video
+    }
+  }
+  return thumbnailTargets.get(id)?.querySelector?.('video') || null
+}
+const captureDeviceVideo = (id, { force = true } = {}) => {
+  const video = findDeviceVideo(id)
+  return video ? frameCapturer.captureNow(id, video, { force }) : false
+}
+const handleThumbnailSelect = deviceId => {
+  captureDeviceVideo(deviceId, { force: true })
+  if (activeCamera.value?.id && activeCamera.value.id !== deviceId) {
+    captureDeviceVideo(activeCamera.value.id, { force: true })
+  }
+  emit('select-thumbnail', deviceId)
+}
+watch(() => activeCamera.value?.id, (nextId, prevId) => {
+  if (nextId === prevId) return
+  if (prevId) captureDeviceVideo(prevId, { force: true })
+  if (nextId) captureDeviceVideo(nextId, { force: true })
+}, { flush: 'pre' })
+watch(() => [activeWindowIndex.value, props.dialog.cameras[activeWindowIndex.value]?.id, sharedPreviews.value, activeSource.value], () => {
+  refreshMediaState()
+  if (sharesThumbnailPlayers.value && activeCamera.value?.id && !thumbnailFrames.value[activeCamera.value.id]) {
+    const activeVideo = getActiveVideo()
+    if (activeVideo) frameCapturer.schedule(activeCamera.value.id, activeVideo, { force: true })
+  }
+}, { flush: 'post' })
 
 const workspaceElement = ref(null)
 const windowKey = index => props.dialog.windowIds?.[index] || `${props.dialog.id}:legacy:${index}`
 const videoAreaElement = ref(null)
+const assistant = inject(assistantKey, null)
+const hostingKey = computed(() => assistant?.visible.value ? assistant.hosting.active.value?.key : null)
+const hostingWindows = shallowReactive(new Set())
+function windowSource(index) {
+  const camera = props.dialog.cameras[index]
+  return hostingSource(camera?.deviceData, sharesThumbnailPlayers.value ? sharedSources.get(camera?.id) : selectedSources.value[index])
+}
+function toggleHosting(index) {
+  const id = windowKey(index)
+  hostingWindows.add(id)
+  showPtz.value = false
+  nextTick(() => assistant?.hosting.open(id))
+}
+function clearHosting() {
+  hostingWindows.clear()
+}
+watch(() => assistant?.hosting.generation.value, clearHosting, { flush: 'sync' })
+watch(() => props.dialog.cameras.slice(0, props.dialog.layoutCount).map((camera, index) => camera && windowKey(index)), ids => {
+  for (const id of hostingWindows) if (!ids.includes(id)) hostingWindows.delete(id)
+})
+let releaseAuthorization
+onMounted(() => {
+  window.addEventListener('pagehide', clearHosting)
+  window.addEventListener('vls-identity-changed', clearHosting)
+  releaseAuthorization = watchModelAuthorization(clearHosting)
+})
+onDeactivated(clearHosting)
+onBeforeUnmount(() => {
+  window.removeEventListener('pagehide', clearHosting)
+  window.removeEventListener('vls-identity-changed', clearHosting)
+  releaseAuthorization?.()
+})
 const carouselElement = ref(null)
 const carouselHover = useHoverScroll(carouselElement)
 const workspaceSize = ref({width: 0, height: 0})
@@ -2091,8 +2200,6 @@ const handleDrop = (event, targetWindowIndex) => {
 .video-area.presentation-bottom .window-titlebar :deep(.square-playback-controls) { gap:8px; justify-content:space-between; flex-wrap:nowrap; }
 .video-area.presentation-bottom .window-titlebar :deep(.playback-control) { flex:0 0 40px; width:40px; height:40px; }
 .video-area.presentation-bottom .window-titlebar :deep(.close-control) { margin-left:0; border-radius:50%; }
-.video-area.presentation-bottom .window-titlebar :deep([data-action="ai-hosting"]) { order:3; }
-.video-area.presentation-bottom .window-titlebar :deep([data-action="ptz"]) { order:4; }
 .video-area.presentation-bottom .window-titlebar :deep(svg),
 .video-area.presentation-bottom .window-titlebar :deep(.playback-control::before) { width:24px; height:24px; }
 .video-area.presentation-bottom .window-carousel-scroll { bottom:0; height:12px; z-index:30; }
@@ -2243,7 +2350,7 @@ const handleDrop = (event, targetWindowIndex) => {
 }
 
 /* 窄档：小窗口（<300px 宽或 <170px 高，约 20 画面以上）收紧到左上角 4px，
-   隐藏麦克风/AI/PTZ，只保留声音、截屏、全屏、关闭这几个关键键。 */
+   隐藏麦克风/PTZ，保留 AI 托管。 */
 .video-area .video-grid .video-window > .window-titlebar.is-narrow {
   top: 4px;
   left: 4px;
@@ -2276,7 +2383,6 @@ const handleDrop = (event, targetWindowIndex) => {
   max-width: 26px;
 }
 .video-area .video-grid .video-window > .window-titlebar.is-narrow :deep([data-action="microphone"]),
-.video-area .video-grid .video-window > .window-titlebar.is-narrow :deep([data-action="ai-hosting"]),
 .video-area .video-grid .video-window > .window-titlebar.is-narrow :deep([data-action="ptz"]) {
   display: none;
 }

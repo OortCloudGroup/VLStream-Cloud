@@ -173,6 +173,7 @@ export default defineConfig(async ({ mode }) => {
         '/blade-job': backendProxy,
         '/vls': backendProxy,
         '/cloud-ai': backendProxy,
+        '/audio-monitor': backendProxy,
         '/cloud-device': backendProxy,
         '/platform-recordings': backendProxy,
         '/vlsTagManagement': backendProxy,

@@ -1,6 +1,24 @@
 import request from '@/utils/request'
 import { authManager } from '@/utils/auth'
 
+const historyPath = '/vls/assistant/history'
+export const listAssistantHistory = (page, signal) => request({
+    url: historyPath, params: { page }, signal, silentError: true,
+}).then(result => result.data)
+export const loadAssistantHistory = (id, before, signal) => request({
+    url: historyPath + '/' + encodeURIComponent(id), params: { before }, signal, silentError: true,
+}).then(result => result.data)
+export const saveAssistantTurn = (id, data) => request({
+    url: historyPath + '/' + encodeURIComponent(id) + '/messages', method: 'post', data, silentError: true,
+})
+export const deleteAssistantHistory = id => request({
+    url: historyPath + '/' + encodeURIComponent(id), method: 'delete', silentError: true,
+})
+export const readAssistantDelivery = (id, eventId, signal) => request({
+    url: historyPath + '/' + encodeURIComponent(id) + '/events/' + encodeURIComponent(eventId) + '/delivery',
+    signal, silentError: true,
+}).then(result => result.data)
+
 export function planAssistantTurn(data, signal) {
     return request({ url: '/vls/assistant/turn', method: 'post', data, signal, silentError: true })
 }

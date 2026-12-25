@@ -7,9 +7,12 @@
                 :aria-label="tp('VLS 业务助手')" @keydown.esc.stop="escapePanel">
                 <header class="assistant-heading" data-drag-handle @pointerdown="onHeaderPointerDown">
                     <div v-click-outside="closeHistory" class="assistant-history">
-                        <button ref="historyButton" class="history-toggle" type="button" :aria-expanded="historyOpen"
+                        <button class="history-toggle" type="button" :aria-expanded="browsingHistory" :disabled="!accessReady"
+                            :aria-label="tp('历史对话')" @click="browsingHistory = !browsingHistory; closeHistory()">
+                            <el-icon><Clock /></el-icon><span>{{ tp('历史对话') }}</span>
+                        </button>
+                        <button v-if="!video && !browsingHistory && turns.length" ref="historyButton" class="history-toggle" type="button" :aria-expanded="historyOpen"
                             :aria-label="tp('本次对话的提问')" aria-controls="vls-assistant-turns" @click="historyOpen = !historyOpen">
-                            <el-icon><Clock /></el-icon><span>{{ tp(turns.length ? '本次对话' : '新对话') }}</span>
                             <el-icon class="history-chevron" :class="{ 'is-open': historyOpen }"><ArrowDown /></el-icon>
                         </button>
                         <Transition name="vls-popover-fade">
@@ -32,7 +35,21 @@
                             @click="emit('minimize-orb')"><el-icon><Minus /></el-icon></button>
                     </div>
                 </header>
-            <div ref="thread" class="assistant-thread" role="log" aria-live="polite">
+            <AssistantHistory v-if="browsingHistory && accessReady" :active="video" :entries="videoEntries"
+                :pending="pending" :current-id="currentId()" :can-view-events="predictionAllowed('/event-management')"
+                :multi="tenantMode === 'multi'" :on-removed="deletedThread" @return="browsingHistory = false" @resume="resumeThread" />
+            <template v-else>
+            <nav v-if="videoEntries.length && accessReady" class="conversation-modes" :aria-label="tp('切换对话')">
+                <button type="button" :aria-pressed="!video" @click="hosting.leave()">{{ tp('业务问答') }}</button>
+                <button v-for="item in videoEntries" :key="item.key" type="button" :aria-pressed="video === item"
+                    :title="item.name" @click="hosting.open(item.key)">{{ tp('窗口') }} {{ item.number }}
+                    <span v-if="item.state.rule"> · {{ tp('值守中') }}</span>
+                    <span v-if="item.state.unread"> · {{ item.state.unread }}</span>
+                </button>
+            </nav>
+            <AssistantHostingThread v-if="video && accessReady" :key="video.key" :entry="video" :multi="tenantMode === 'multi'"
+                :can-view-events="predictionAllowed('/event-management')" @leave="hosting.leave()" @fill="fillVideo" />
+            <div v-else-if="!video" ref="thread" class="assistant-thread" role="log" aria-live="polite">
                 <div v-if="!turns.length" class="assistant-starters">
                     <h3>{{ tp('有什么可以帮您？') }}</h3>
                     <p>{{ tp('在 VLS 中查询业务数据，或选择下方操作。') }}</p>
@@ -44,6 +61,7 @@
                     </div>
                 </div>
                 <article v-for="(turn, index) in (accessReady ? turns : [])" :key="index" class="assistant-turn" :data-turn-index="index" tabindex="-1">
+                    <div v-if="turn.historical && index === 0" class="composer-hint">{{ tp('历史回答，数据以重新查询为准') }}</div>
                     <div v-if="!turn.continuation" class="assistant-question" data-i18n-ignore translate="no">{{ turn.displayQuestion || turn.question }}</div>
                     <template v-if="turn.result">
                         <div class="assistant-answer" data-i18n-ignore translate="no">
@@ -154,21 +172,23 @@
                 </button>
             </div>
             <footer class="assistant-footer">
-                <button v-if="sceneEditor" class="scene-link scene-entry-pill" type="button" @click="editScene">
+                <button v-if="sceneEditor && !video" class="scene-link scene-entry-pill" type="button" @click="editScene">
                     <span class="scene-entry-icon" aria-hidden="true"><el-icon><EditPen /></el-icon></span>
                     <span class="scene-entry-title">{{ tp(sceneLabels[sceneMode] || sceneLabels.current) }}</span>
                     <span class="scene-entry-tag">{{ tp('场景助手') }}</span>
                     <el-icon class="scene-entry-arrow" aria-hidden="true"><Right /></el-icon>
                 </button>
                 <form @submit.prevent="submit(draft)">
-                    <AssistantPearl :state="pending ? 'thinking' : 'idle'" />
-                    <textarea ref="field" v-model="draft" rows="1" maxlength="1000" :aria-label="tp('输入业务问题')"
+                    <AssistantPearl :state="sending ? 'thinking' : 'idle'" />
+                    <textarea ref="field" v-model="draft" rows="1" :maxlength="video ? 500 : 1000" :aria-label="tp(video ? '询问当前画面' : '输入业务问题')"
                         :placeholder="placeholder" @keydown="composerKeys" />
-                    <button class="send-button" type="submit" :disabled="pending || !draft.trim()"
+                    <button class="send-button" type="submit" :disabled="sending || !draft.trim() || (video && !video.source)"
                         :aria-label="tp('发送问题')" :title="tp('发送问题')"><el-icon><Top /></el-icon></button>
                 </form>
-                <p class="composer-hint">{{ tp('Enter 发送 · Shift + Enter 换行') }}</p>
+                <p v-if="video" class="composer-hint">OortCloud {{ video.state.model }} · {{ tp('发送画面将消耗额度') }}</p>
+                <p v-else class="composer-hint">{{ tp('Enter 发送 · Shift + Enter 换行') }}</p>
             </footer>
+            </template>
         </section>
         </Transition>
     </Teleport>
@@ -177,7 +197,11 @@
 <script setup>
 import { startsSceneUndo, createSceneUndo } from '@/utils/assistantSceneUndo.mjs'
 import { isCurrentSceneEdit, sceneNeedsDeviceSelection as refersToDevices } from '@/utils/videoSquareScenes.mjs'
-import { computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, inject, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { assistantKey } from '@/utils/assistantConversation.mjs'
+import { loadAssistantHistory, saveAssistantTurn } from '@/api/businessAssistant'
+import AssistantHistory from './AssistantHistory.vue'
+import AssistantHostingThread from './AssistantHostingThread.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ClickOutside as vClickOutside, ElMessage } from 'element-plus'
 import { ArrowDown, Bell, Clock, Cpu, DataAnalysis, EditPen, Files, Minus, Plus, Pointer, Right, Top, VideoCamera } from '@element-plus/icons-vue'
@@ -675,9 +699,50 @@ async function queryWithPageTask(body, signal) {
     expirePageStep()
     return queryOrNavigate(body, signal)
 }
-const { pending, turns, syncIdentity, syncScope, clear, send, restore, newConversation: startConversation } = createAssistantConversation({
+const { hosting } = inject(assistantKey)
+const video = hosting.active
+const videoEntries = computed(() => [...hosting.windows.values()].sort((a,b) => a.number - b.number))
+const browsingHistory = ref(false)
+const { pending, turns, syncIdentity, syncScope, clear, send, restore, resume, currentId, newConversation: startConversation } = createAssistantConversation({
     auth: authManager, query: queryWithPageTask, loadMemory: loadAssistantMemory, eraseMemory: eraseAssistantMemory,
+    loadTranscript: loadAssistantHistory, saveTurn: saveAssistantTurn,
+    onSaveError: () => ElMessage.warning(tp('本轮对话未能保存，请检查权限和网络。')),
 })
+const sending = computed(() => video.value ? video.value.state.asking : pending.value)
+function fillVideo(text) {
+    draft.value = text
+    nextTick(() => field.value?.focus())
+}
+function resumeThread(record) {
+    if (syncSession() || !accessReady.value) return
+    if (record.entry) hosting.open(record.entry.key)
+    else if (record.source) {
+        if (!video.value) return
+        if (video.value.state.conversationId !== record.id && !video.value.session.resume(record.id, record.messages)) return
+    } else {
+        hosting.leave()
+        if (currentId() !== record.id || !turns.value.length) {
+            expirePageStep()
+            expirePredictions()
+            if (!resume(record.id, record.messages)) return
+            pageTask = null
+            draft.value = ''
+        }
+    }
+    browsingHistory.value = false
+    nextTick(scrollToLatest)
+}
+function deletedThread(id) {
+    const entry = videoEntries.value.find(item => item.state.conversationId === id)
+    if (entry) entry.session.resume()
+    if (currentId() === id) {
+        expirePageStep()
+        expirePredictions()
+        syncScope()
+        pageTask = null
+        if (!video.value) draft.value = ''
+    }
+}
 watch(() => {
     const turn = turns.value.at(-1)
     return props.visible && !pending.value && predictionAllowed('/algorithm-management') && turn?.result?.nativeFlow === 'algorithm' ? turn : null
@@ -709,6 +774,7 @@ const historyEntries = computed(() => turns.value.map((turn, index) => ({questio
     .filter(entry => !entry.continuation).reverse())
 function closeHistory() { historyOpen.value = false }
 function escapePanel() {
+    if (browsingHistory.value) { browsingHistory.value = false; return }
     if (!historyOpen.value) return emit('close')
     closeHistory()
     historyButton.value?.focus()
@@ -721,6 +787,11 @@ function jumpToTurn(index) {
     article.focus({preventScroll:true})
 }
 watch(() => props.visible, closeHistory)
+watch([video, hosting.openRevision, () => props.visible], () => {
+    browsingHistory.value = false
+    closeHistory()
+    if (props.visible) nextTick(() => { field.value?.focus({ preventScroll:true }); scrollToLatest() })
+})
 const pages = [
     { tools: ['device_stats', 'device_list'], path: '/video-square', label: '视频广场' },
     { tools: ['event_stats', 'event_list'], path: '/event-management', label: '事件管理' },
@@ -869,7 +940,8 @@ async function openIpc(turn) {
 }
 function syncPortal() { portal.value = document.fullscreenElement || document.body }
 async function submit(question, resumed = false, displayQuestion = '') {
-    if (pending.value || (!resumed && continuingTurn.value) || !question.trim()) return
+    const selected = video.value
+    if (sending.value || (!selected && !resumed && continuingTurn.value) || !question.trim()) return
     if (question.trim().length > 1000) return
     if (syncSession()) {
         if (!getOortCloudSession(props.tenantMode).accessToken) {
@@ -885,6 +957,14 @@ async function submit(question, resumed = false, displayQuestion = '') {
             return
         }
     }
+    if (selected !== video.value || browsingHistory.value) return
+    if (selected) {
+        if (selected.source && !resumed) {
+            selected.state.draft = question
+            await selected.session.ask()
+        }
+        return
+    }
     const preview = turns.value.at(-1)
     if (preview?.result?.preview?.id && !preview.operation && preview.result.action !== 'confirm_page' &&
         (approvalReply.test(question.trim()) || cancelReply.test(question.trim()))) {
@@ -894,11 +974,11 @@ async function submit(question, resumed = false, displayQuestion = '') {
     }
     draft.value = ''
     const from = route.fullPath
-    const sending = send(question)
+    const responsePending = send(question)
     const current = turns.value.at(-1)
     if (displayQuestion && current?.question === question.trim()) current.displayQuestion = displayQuestion
     if (resumed && current?.question === question.trim()) current.continuation = true
-    await sending
+    await responsePending
     const last = turns.value.at(-1)
     if (props.visible && from === route.fullPath && last?.question === question.trim() &&
         last.result?.action === 'navigate' && last.result.paths.length === 1) {
@@ -967,6 +1047,11 @@ function composerKeys(event) {
     submit(draft.value)
 }
 async function newConversation() {
+    browsingHistory.value = false
+    if (video.value) {
+        if (!video.value.session.resume()) ElMessage.warning(tp('请先停止值守或等待回答结束。'))
+        return
+    }
     expirePageStep()
     expirePredictions()
     draft.value = ''
@@ -1131,6 +1216,11 @@ onBeforeUnmount(() => {
 .assistant-heading h2 { display: flex; gap: 9px; align-items: center; margin: 0; color: var(--quiet); font-size: 15px; font-weight: 500; line-height: 1.25; }
 .assistant-grip { width: 11px; height: 10px; opacity: .55; background: radial-gradient(circle, currentColor 1.1px, transparent 1.4px) 0 0 / 4px 5px; }
 .assistant-history { position: relative; justify-self: start; min-width: 0; }
+.assistant-history { display:flex; align-items:center; }
+.conversation-modes { display:flex; flex:none; gap:8px; overflow:auto; padding:0 22px 10px; scrollbar-width:thin; }
+.conversation-modes button { flex:none; padding:5px 11px; border-radius:20px; color:#515d74; background:#fff; border:1px solid #dce2ef; font-size:13px; }
+.conversation-modes button[aria-pressed=true] { background:#eaf1ff; color:#274eae; border-color:#93adeb; }
+.conversation-modes span { color:#12725a; }
 .assistant-heading-actions { display: flex; justify-self: end; gap: 2px; }
 .history-toggle, .assistant-toolbar-button, .send-button { display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 9px; }
 .history-toggle, .assistant-toolbar-button { height: 36px; color: var(--muted); background: transparent; }
