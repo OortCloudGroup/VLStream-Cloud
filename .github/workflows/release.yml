@@ -283,9 +283,10 @@ jobs:
             echo "No previous patch release to upgrade from"
             exit 0
           fi
-          expected="$(ls ../../VLStream-Cloud-Backend-Server/vls-stream/ruoyi-admin/src/main/resources/db/migration/release \
+          expected="$(ls "$GITHUB_WORKSPACE/VLStream-Cloud-Backend-Server/vls-stream/ruoyi-admin/src/main/resources/db/migration/release" \
             | sed -n -E 's/^V([0-9_]+)__.*\.sql$/\1/p' | tr _ . | sort -V | tail -n 1)"
           test -n "$expected" || { echo "::error::The release history holds no migration"; exit 1; }
+          echo "The upgraded database must end with migration $expected"
           SMOKE_UPGRADE_FROM="ghcr.io/oortcloudgroup/vlstream-backend:${major}.${minor}.$((patch - 1))" \
           SMOKE_EXPECT_FLYWAY_VERSION="$expected" \
             bash scripts/release/smoke-bundled.sh "codex/cold-start/VLStream-Cloud-${GITHUB_REF_NAME}"
