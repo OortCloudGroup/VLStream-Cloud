@@ -1,5 +1,8 @@
 #!/bin/sh
-set -eu
+# The MySQL entrypoint sources files that are not executable, so shell options
+# set here stay in effect for the entrypoint. It already runs with -e, and -u
+# would make its own optional variables fatal, so only -e is set here.
+set -e
 
 : "${WVP_MYSQL_DATABASE:=ry-wvp}"
 

@@ -29,7 +29,7 @@ class VlsAssistantHistoryTest {
         DriverManagerDataSource db = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID()
             + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1", "sa", "");
         ResourceDatabasePopulator schema = new ResourceDatabasePopulator(new FileSystemResource(
-            "../ruoyi-admin/src/main/resources/db/migration/V1_2_0_095__assistant_conversation_history.sql"));
+            "../ruoyi-admin/src/main/resources/db/migration/mainline/V1_2_0_095__assistant_conversation_history.sql"));
         schema.setSqlScriptEncoding("UTF-8");
         schema.execute(db);
         jdbc = new JdbcTemplate(db);

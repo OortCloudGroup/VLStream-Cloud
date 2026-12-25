@@ -10,7 +10,7 @@ import { campusGuide, campusPhoto } from '../src/utils/campusAlgorithm.mjs'
 
 test('campus guidance covers every initialized detection and only links known evaluation packages', () => {
  const base = new URL('../../../', import.meta.url)
- const sql = readFileSync(new URL('VLStream-Cloud-Backend-Server/vls-stream/ruoyi-admin/src/main/resources/db/migration/V1_2_0_094__smart_campus_safety_algorithms.sql', base), 'utf8')
+ const sql = readFileSync(new URL('VLStream-Cloud-Backend-Server/vls-stream/ruoyi-admin/src/main/resources/db/migration/mainline/V1_2_0_094__smart_campus_safety_algorithms.sql', base), 'utf8')
  const models = JSON.parse(readFileSync(new URL('tools/campus/models.json', base), 'utf8'))
  const names = [...sql.matchAll(/SELECT '([^']+)'(?: AS name)?, 'detect'/g)].map(match => match[1])
  assert.equal(names.length, 27)

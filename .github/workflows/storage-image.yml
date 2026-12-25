@@ -1,0 +1,65 @@
+name: Bundled storage image
+
+# Publishes the object-storage image that the bundled Compose file depends on, so
+# it can be built, tested and verified as publicly pullable before a release tag
+# starts the Release workflow. Push a tag named "storage-v<label>" to run it.
+
+on:
+  push:
+    tags:
+      - "storage-v*"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  storage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and test the bundled storage image
+        run: bash scripts/release/build-storage-image.sh
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "8"
+          cache: maven
+      - name: Run the backend storage integration test against the image
+        run: bash scripts/release/test-storage-with-backend.sh
+      - name: Check that the release template pins the tested image
+        run: |
+          source deploy/release/storage/image.env
+          image="${STORAGE_IMAGE_REPOSITORY}:${MINIO_RELEASE_TAG}"
+          grep -Fq -- "image: \${MINIO_IMAGE:-${image}}" deploy/release/compose.yaml
+          grep -Fq -- "MINIO_IMAGE=${image}" deploy/release/.env.example
+          for document in deploy/release/README.md deploy/release/README.zh-CN.md RELEASE_NOTES.md; do
+            grep -Fq -- "${image}" "${document}"
+          done
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the bundled storage image
+        run: |
+          source deploy/release/storage/image.env
+          image="${STORAGE_IMAGE_REPOSITORY}:${MINIO_RELEASE_TAG}"
+          docker push "${image}"
+          docker buildx imagetools inspect "${image}"
+      - name: Verify the bundled storage image is publicly pullable
+        run: |
+          source deploy/release/storage/image.env
+          image="${STORAGE_IMAGE_REPOSITORY}:${MINIO_RELEASE_TAG}"
+          export DOCKER_CONFIG="$(mktemp -d)"
+          if ! docker pull --platform linux/amd64 "${image}"; then
+            echo "::error::${image} is not anonymously pullable. Change the package to public in its GitHub package settings, then re-run this job."
+            exit 1
+          fi
+          docker image inspect --format 'release={{index .Config.Labels "io.oortcloud.vlstream.storage.release"}} commit={{index .Config.Labels "io.oortcloud.vlstream.storage.commit"}}' "${image}"
+      - name: Cold-start the bundled stack with the published application images
+        env:
+          SMOKE_BACKEND_IMAGE: ghcr.io/oortcloudgroup/vlstream-backend:1.2.17
+          SMOKE_FRONTEND_IMAGE: ghcr.io/oortcloudgroup/vlstream-frontend:1.2.17
+        run: bash scripts/release/smoke-bundled.sh deploy/release
