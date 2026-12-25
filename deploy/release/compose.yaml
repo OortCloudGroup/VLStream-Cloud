@@ -65,7 +65,7 @@ services:
       - "50000-50010:50000-50010/udp"
 
   backend:
-    image: ${BACKEND_IMAGE:-ghcr.io/oortcloudgroup/vlstream-backend:1.2.18}
+    image: ${BACKEND_IMAGE:-ghcr.io/oortcloudgroup/vlstream-backend:1.2.19}
     restart: unless-stopped
     logging:
       driver: local
@@ -130,7 +130,7 @@ services:
       - backend-logs:/app/logs
 
   frontend:
-    image: ${FRONTEND_IMAGE:-ghcr.io/oortcloudgroup/vlstream-frontend:1.2.18}
+    image: ${FRONTEND_IMAGE:-ghcr.io/oortcloudgroup/vlstream-frontend:1.2.19}
     restart: unless-stopped
     depends_on:
       - backend

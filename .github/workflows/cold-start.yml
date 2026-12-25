@@ -14,6 +14,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # The release whose backend image the upgrade check starts from. v1.2.18 was tagged but never released.
+  UPGRADE_CHECK_FROM: "1.2.17"
+
 jobs:
   smoke:
     name: Cold-start the bundled package
@@ -27,8 +31,8 @@ jobs:
           version="${GITHUB_REF_NAME#coldstart-v}"
           version="${version%%-r[0-9]*}"
           IFS=. read -r major minor patch <<< "$version"
-          upgrade_from=""
-          if (( patch > 0 )); then upgrade_from="ghcr.io/oortcloudgroup/vlstream-backend:${major}.${minor}.$((patch - 1))"; fi
+          upgrade_from="${UPGRADE_CHECK_FROM:-}"
+          if test -z "$upgrade_from" && (( patch > 0 )); then upgrade_from="ghcr.io/oortcloudgroup/vlstream-backend:${major}.${minor}.$((patch - 1))"; fi
           SMOKE_BACKEND_IMAGE="ghcr.io/oortcloudgroup/vlstream-backend:${version}" \
           SMOKE_FRONTEND_IMAGE="ghcr.io/oortcloudgroup/vlstream-frontend:${version}" \
           SMOKE_UPGRADE_FROM="$upgrade_from" \

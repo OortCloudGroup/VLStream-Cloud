@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-1.2.18}"
+VERSION="${1:-1.2.19}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BACKEND="$ROOT/VLStream-Cloud-Backend-Server/vls-stream"
 RELEASE="$ROOT/deploy/release"

@@ -1,6 +1,6 @@
-# VLStream Cloud v1.2.18
+# VLStream Cloud v1.2.19
 
-Based on `origin/main` at `710dab30`, 21 commits after the base of v1.2.17.
+Based on `origin/main` at `710dab30`, 21 commits after the base of v1.2.17. v1.2.18 was tagged but never released; this release carries everything that was prepared for it.
 
 ## Highlights
 
@@ -14,7 +14,7 @@ Based on `origin/main` at `710dab30`, 21 commits after the base of v1.2.17.
 ## Compatibility and database upgrades
 
 - Deploy the latest final VLStream WVP Lite release, v1.0.16, separately. Its public image is `ghcr.io/oortcloudgroup/vlstream-cloud-lite:1.0.16`; WVP remains the authoritative device directory and owns ZLMediaKit. See the [WVP v1.0.16 release](https://github.com/OortCloudGroup/VLStream-Cloud-Lite/releases/tag/v1.0.16).
-- Backend and frontend images: `ghcr.io/oortcloudgroup/vlstream-backend:1.2.18` and `ghcr.io/oortcloudgroup/vlstream-frontend:1.2.18`.
+- Backend and frontend images: `ghcr.io/oortcloudgroup/vlstream-backend:1.2.19` and `ghcr.io/oortcloudgroup/vlstream-frontend:1.2.19`.
 - Upgrades from v1.2.17 apply four new release migrations, V093 through V096, in order when the backend first starts; installations on earlier releases apply every migration they are missing. Back up the database before upgrading.
 - The deployment package keeps the repairs of v1.2.17: the bundled `minio` service defaults to `ghcr.io/oortcloudgroup/vlstream-minio:RELEASE.2025-09-07T16-13-09Z`, a fresh installation no longer restarts MySQL during its first initialization and seeds the default administrator before the first migration, and the Compose files pass the properties the public backend image requires. `UNIFIEDMESSAGINGSEND_URL` in `.env` stays empty unless the platform's unified messaging service is deployed.
 - Fresh installations load the sanitized VLS schema and the application's user-system seed, and the reviewed WVP bootstrap schema; Flyway then applies the migrations. Production uses the release migration history, while development keeps its separate mainline history. The package supports bundled or externally managed MySQL and Redis.

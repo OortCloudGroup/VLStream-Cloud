@@ -43,7 +43,7 @@ v1.1.2 是本项目接入 Flyway 的基线。已有数据库第一次使用新�
 
 正式发布分支将当前开发迁移保存在 `db/migration/mainline/`，生产发布历史保存在 `db/migration/release/`。普通开发配置扫描 mainline；`prod` 配置只扫描 release，避免尚未发布的开发迁移自动应用到生产数据库。
 
-每个 release 目录都必须原样保留已发布迁移，并仅追加本次新增迁移。v1.2.18 按顺序追加 V093 至 V096，开发迁移仍保存在 mainline；v1.2.17 延续 v1.2.16 的生产历史，没有新增迁移，v1.2.16 追加了 V090 至 V092。禁止修改、重命名或删除已发布的迁移文件。
+每个 release 目录都必须原样保留已发布迁移，并仅追加本次新增迁移。v1.2.19 按顺序追加 V093 至 V096，开发迁移仍保存在 mainline；v1.2.18 只打了标签、没有发布；v1.2.17 延续 v1.2.16 的生产历史，没有新增迁移，v1.2.16 追加了 V090 至 V092。禁止修改、重命名或删除已发布的迁移文件。
 
 v1.2.17 的发布包在空数据卷初始化时，先导入脱敏表结构（`deploy/release/sql/init/10-oortcloud-workflowforms-vls.sql`），再导入后端自带的用户系统种子（`deploy/release/sql/init/11-vls-local-user-system-seed.sql`，须与 JAR 内 `oortcloud_local_user_system_seed.sql` 逐字节一致，Release 工作流会校验），然后才由 Flyway 执行迁移。已发布的 `V1_2_0_047`、`V1_2_0_062`、`V1_2_0_066` 假定管理员角色已经存在，该顺序与既有数据库一致；已有数据卷不会重新导入，不受影响。
 

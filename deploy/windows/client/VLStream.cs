@@ -10,8 +10,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyTitle("VLStream")]
 [assembly: AssemblyProduct("VLStream Cloud")]
 [assembly: AssemblyCompany("VLStream")]
-[assembly: AssemblyVersion("1.2.18.0")]
-[assembly: AssemblyFileVersion("1.2.18.0")]
+[assembly: AssemblyVersion("1.2.19.0")]
+[assembly: AssemblyFileVersion("1.2.19.0")]
 
 internal static class Program
 {
