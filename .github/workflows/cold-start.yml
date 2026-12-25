@@ -31,8 +31,10 @@ jobs:
           version="${GITHUB_REF_NAME#coldstart-v}"
           version="${version%%-r[0-9]*}"
           IFS=. read -r major minor patch <<< "$version"
-          upgrade_from="${UPGRADE_CHECK_FROM:-}"
-          if test -z "$upgrade_from" && (( patch > 0 )); then upgrade_from="ghcr.io/oortcloudgroup/vlstream-backend:${major}.${minor}.$((patch - 1))"; fi
+          from="${UPGRADE_CHECK_FROM:-}"
+          if test -z "$from" && (( patch > 0 )); then from="${major}.${minor}.$((patch - 1))"; fi
+          upgrade_from=""
+          if test -n "$from"; then upgrade_from="ghcr.io/oortcloudgroup/vlstream-backend:${from}"; fi
           SMOKE_BACKEND_IMAGE="ghcr.io/oortcloudgroup/vlstream-backend:${version}" \
           SMOKE_FRONTEND_IMAGE="ghcr.io/oortcloudgroup/vlstream-frontend:${version}" \
           SMOKE_UPGRADE_FROM="$upgrade_from" \
