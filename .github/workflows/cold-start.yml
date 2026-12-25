@@ -1,0 +1,30 @@
+name: Cold-start check
+
+# On-demand cold start of the bundled package with published application
+# images. Push a tag named coldstart-vX.Y.Z to check the package revision
+# carried by that tag against backend and frontend images vX.Y.Z; a suffix such
+# as -r2 only repeats the check. The Release and storage-image workflows run
+# the same script on their own candidates.
+
+on:
+  push:
+    tags: ["coldstart-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Cold-start the bundled package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify the package supplies every property the backend requires
+        run: python3 scripts/release/check-backend-properties.py
+      - name: Cold-start the package with the published application images
+        run: |
+          version="${GITHUB_REF_NAME#coldstart-v}"
+          version="${version%%-r[0-9]*}"
+          SMOKE_BACKEND_IMAGE="ghcr.io/oortcloudgroup/vlstream-backend:${version}" \
+          SMOKE_FRONTEND_IMAGE="ghcr.io/oortcloudgroup/vlstream-frontend:${version}" \
+            bash scripts/release/smoke-bundled.sh deploy/release

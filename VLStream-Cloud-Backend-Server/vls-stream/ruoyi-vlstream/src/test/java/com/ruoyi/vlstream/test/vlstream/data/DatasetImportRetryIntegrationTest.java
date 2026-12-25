@@ -50,12 +50,12 @@ class DatasetImportRetryIntegrationTest {
         source.setURL("jdbc:h2:mem:import_retry_" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE");
         keeper = source.getConnection();
         jdbc = new JdbcTemplate(source);
-        String migration = new String(Files.readAllBytes(Paths.get("../ruoyi-admin/src/main/resources/db/migration/"
+        String migration = new String(Files.readAllBytes(Paths.get("../ruoyi-admin/src/main/resources/db/migration/mainline/"
             + "V1_2_0_013__dataset_sources_resumable_imports.sql")), StandardCharsets.UTF_8);
         String jobTable = migration.substring(migration.indexOf("CREATE TABLE vls_dataset_import_job"));
         jdbc.execute(jobTable.substring(0, jobTable.indexOf(") ENGINE=") + 1));
         jdbc.execute("ALTER TABLE vls_dataset_import_job ADD COLUMN progress_message VARCHAR(300) DEFAULT ''");
-        jdbc.execute(new String(Files.readAllBytes(Paths.get("../ruoyi-admin/src/main/resources/db/migration/"
+        jdbc.execute(new String(Files.readAllBytes(Paths.get("../ruoyi-admin/src/main/resources/db/migration/mainline/"
             + "V1_2_0_089__dataset_import_retry_revision.sql")), StandardCharsets.UTF_8));
         jdbc.execute("CREATE TABLE vls_algorithm_annotation (id BIGINT PRIMARY KEY, tenant_id VARCHAR(64),"
             + "annotation_name VARCHAR(100), annotation_type VARCHAR(40), dataset_path VARCHAR(100), total_count INT, annotated_count INT,"
