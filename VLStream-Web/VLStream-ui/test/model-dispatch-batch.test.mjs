@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { batchSelectionError, deploymentStatus, deploymentTag, retryableDeviceIds, modelDeploymentImpact } from '../src/utils/modelDispatchBatch.mjs'
+import { isAudioAlgorithm, isAudioAnnotationType } from '../src/utils/algorithmTaxonomy.mjs'
 
 const source = readFileSync(new URL('../src/views/DecisionAI/components/ModelDeploymentDialog.vue', import.meta.url), 'utf8')
   .split('<script setup>')[1].split('</script>')[0].replace(/^import .*$/gm, '')
@@ -18,6 +19,7 @@ function fixture(overrides = {}) {
     ...overrides
   }
   const dependencies = {
+    computed: get => ({ get value() { return get() } }), isAudioAlgorithm, isAudioAnnotationType,
     ref: value => ({value}), watch: (get, callback) => watchers.push({get,callback}), onBeforeUnmount: fn => {unmount=fn},
     defineProps: () => props, defineEmits: () => (...args) => events.push(args), uuid: () => `fixture-uuid-${++serial}`,
     uiText: text => text, getAlgorithmPage: async () => ({code:200,data:{records:[{id:'7',name:'算法'}]}}),
@@ -78,4 +80,14 @@ test('retry uses only failed IDs and retains exact retry key after lost response
 test('existing operation restores by read only without choosing model again', async () => {
   const f=fixture();f.props.existingOperationId='fixture-existing';await f.open();await Promise.resolve();await Promise.resolve()
   assert.equal(f.posts.length,0);assert.equal(f.vm.operationId.value,'fixture-existing');assert.equal(f.vm.batch.value.pending,1)
+})
+test('audio targets are dispatched as ONNX and vision targets as OM', async () => {
+  const vision=fixture(); await vision.open(); await vision.vm.submit()
+  assert.equal(vision.posts[0].modelType,'om'); assert.equal(vision.posts[0].algorithmId,'7'); assert.equal('modelId' in vision.posts[0],false)
+  const onnx=fixture(); onnx.props.model={id:'9',name:'音频模型',deployFormat:'onnx'}; await onnx.open(); await onnx.vm.submit()
+  assert.equal(onnx.posts[0].modelType,'onnx'); assert.equal(onnx.posts[0].modelId,'9'); assert.equal('algorithmId' in onnx.posts[0],false)
+  const task=fixture(); task.props.model={id:'10',annotationType:'speech_recognition'}; await task.open(); await task.vm.submit()
+  assert.equal(task.posts[0].modelType,'onnx')
+  const fixed=fixture(); fixed.props.model={id:'11',category:'detect'}; await fixed.open(); await fixed.vm.submit()
+  assert.equal(fixed.posts[0].modelType,'om'); assert.equal(fixed.posts[0].modelId,'11')
 })

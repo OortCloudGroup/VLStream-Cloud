@@ -566,7 +566,7 @@
               <label class="config-label">{{ $tp('批大小') }}</label>
               <el-input-number v-model="batchSize" :min="1" :max="256" :step="1" :disabled="trainingMode === 'auto' || isTraining" />
             </div>
-            <div class="config-item">
+            <div v-if="!isAudioTraining" class="config-item">
               <label class="config-label">{{ $tp('输入尺寸') }}</label>
               <el-select v-model="trainImgSize" :disabled="trainingMode === 'auto' || isTraining" class="config-select">
                 <el-option v-for="size in [320, 416, 512, 640, 768, 960, 1280]" :key="size" :label="String(size)" :value="size" />
@@ -1095,7 +1095,7 @@
 </template>
 
 <script setup>
-import { isAudioAlgorithm, isAudioAnnotationType } from '@/utils/algorithmTaxonomy.mjs'
+import { getTaskTypeLabel, isAudioAlgorithm, isAudioAnnotationType } from '@/utils/algorithmTaxonomy.mjs'
 import { translatePhrase as uiText } from '@/i18n'
 
 import {computed, h, nextTick, onMounted, onUnmounted, ref} from 'vue'
@@ -1459,6 +1459,13 @@ const isIntroExpanded = ref(true)
 const epochTotal = ref(10)
 const batchSize = ref(16)
 const trainImgSize = ref(640)
+const isAudioTraining = computed(() => {
+  const ds = selectedDatasets.value[0]
+  if (ds && isAudioAnnotationType(ds.annotationType)) return true
+  const task = currentTrainingItem.value?.originalData || currentTrainingItem.value
+  const algo = algorithmOptions.value.find(item => String(item.value) === String(task?.algorithmId))
+  return isAudioAlgorithm(algo) || isAudioAnnotationType(task?.annotationType)
+})
 
 // Get
 const getStatusType = (status) => {
@@ -1661,7 +1668,7 @@ const buildTrainingPayload = async () => {
   }
   // Annotation changes invalidate the generated path; do not start from a stale selection.
   const latestDataset = await getAlgorithmAnnotationById(dataset.value)
-  if (latestDataset.code !== 200 || !latestDataset.data || isAudioAnnotationType(latestDataset.data.annotationType)) {
+  if (latestDataset.code !== 200 || !latestDataset.data) {
     throw new Error('无法核对数据集状态，请刷新后重试')
   }
   dataset.datasetPath = latestDataset.data.datasetPath
@@ -3161,12 +3168,12 @@ const loadDatasetOptions = async () => {
 
     const response = await getAlgorithmAnnotationPage(params)
     if (response.code === 200) {
-      datasetOptions.value = response.data.records.filter(item => !isAudioAnnotationType(item.annotationType)).map(item => ({
+      datasetOptions.value = response.data.records.map(item => ({
         value: String(item.id),
         label: `${item.annotationName} (${item.annotatedCount}/${item.totalCount}) · ${datasetStateLabel(item)}`,
         annotationName: item.annotationName,
         annotationType: item.annotationType,
-        typeLabel: ANNOTATION_TYPE_LABELS[item.annotationType],
+        typeLabel: ANNOTATION_TYPE_LABELS[item.annotationType] || getTaskTypeLabel(item.annotationType),
         annotatedCount: item.annotatedCount,
         totalCount: item.totalCount,
         progress: getProgressPercentage(item.annotatedCount, item.totalCount),
@@ -3197,7 +3204,7 @@ const loadAlgorithmOptions = async (name = '') => {
     const response = await getTrainingAlgorithmOptions(params)
     const records = response?.data?.records || response?.records || []
     if (request !== algorithmOptionRequest) return
-    algorithmOptions.value = records.filter(item => !isAudioAlgorithm(item)).map(item => {
+    algorithmOptions.value = records.map(item => {
       const name = item.catalogName ? `${item.catalogName} / ${item.name}` : item.name
       return {
         value: item.id,

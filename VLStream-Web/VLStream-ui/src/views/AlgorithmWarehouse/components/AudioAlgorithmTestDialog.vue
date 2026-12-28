@@ -16,7 +16,7 @@
     >
     <div class="playground">
       <el-form label-position="top" :disabled="running" @submit.prevent>
-        <div v-if="wake || task === 'soundClassification'" class="line engine">
+        <div class="line engine">
           <span>{{ $tp('运行方式') }}</span>
           <el-radio-group v-model="engine" size="small" :aria-label="$tp('运行方式')" @change="changeEngine">
             <el-radio-button value="relay">{{ $tp('大模型中转') }}</el-radio-button>
@@ -70,7 +70,7 @@
           <el-form-item :label="$tp('合成文本')" required
             ><el-input v-model="form.text" type="textarea" :rows="4" maxlength="4000" show-word-limit
           /></el-form-item>
-          <div class="pair">
+          <div v-if="!local" class="pair">
             <el-form-item :label="$tp('音色')"
               ><el-select v-model="form.voice" filterable allow-create default-first-option
                 ><el-option
@@ -98,7 +98,7 @@
             :on-change="(entry) => choose(entry.raw)"
           >
             <strong>{{ $tp('拖入音频或点击选择文件') }}</strong
-            ><br /><small>WAV · MP3 · M4A · OGG · FLAC · WebM / ≤ 25 MiB</small>
+            ><br /><small>WAV · MP3 · M4A · OGG · FLAC · WebM / ≤ {{ local ? '500 MiB' : '25 MiB' }}</small>
           </el-upload>
           <div v-if="file" class="line">
             <span>{{ file.name }} · {{ (file.size / 1024).toFixed(1) }} KiB</span
@@ -171,9 +171,12 @@
               >{{ $tp('下载音频') }}</a
             ></template
           >
-          <AudioMatches v-if="local && result.matches?.length" :matches="result.matches" />
-          <div v-if="wake && !local" class="line">
-            <el-tag :type="result.triggered ? 'success' : 'info'">{{
+          <AudioMatches v-if="local && (classification || wake) && result.matches?.length" :matches="result.matches" />
+          <div v-if="local && voiceprint && result.speaker" class="line">
+            <strong>{{ $tp('说话人') }}：</strong><el-tag type="success">{{ result.speaker }}</el-tag>
+          </div>
+          <div v-if="wake && (local ? result.matches?.length : true)" class="line">
+            <el-tag v-if="!local" :type="result.triggered ? 'success' : 'info'">{{
               $tp(result.triggered ? '已触发唤醒' : '未触发')
             }}</el-tag
             ><el-tag v-for="word in result.matchedWords" :key="word">{{ word }}</el-tag>
@@ -276,7 +279,7 @@ const runtime = ref(null), localModels = ref([]), localModelId = ref(''), localL
 const confidence = ref(0.5)
 const canRun = computed(() => local.value
   ? runtime.value?.ready && localModels.value.some(model => String(model.id) === localModelId.value && model.ready)
-    && (wake || (confidence.value >= 0.01 && confidence.value <= 1))
+    && (!classification || (confidence.value >= 0.01 && confidence.value <= 1))
   : usable(provider.value))
 let localVersion = 0
 async function changeEngine() {
@@ -361,9 +364,10 @@ function resetResult() {
 }
 function choose(input) {
   resetResult()
-  if (input && !validAudioFile(input)) {
+  const maxBytes = local.value ? 500 * 1024 * 1024 : 25 * 1024 * 1024
+  if (input && !validAudioFile(input, maxBytes)) {
     choose(null)
-    error.value = uiText('请选择支持的非空音频文件，最大 25 MiB')
+    error.value = uiText(local.value ? '请选择支持的非空音频文件，最大 500 MiB' : '请选择支持的非空音频文件，最大 25 MiB')
     return
   }
   if (preview.value) URL.revokeObjectURL(preview.value)
@@ -464,9 +468,9 @@ async function run() {
       throw new Error(response.msg || response.message || uiText('试跑失败'))
     const payload = response.data
     if (tts) {
-      if (!payload.audioBase64) throw new Error(uiText('中转服务未返回音频'))
+      if (!payload.audioBase64) throw new Error(uiText(local.value ? '本地合成未返回音频' : '中转服务未返回音频'))
       const bytes = Uint8Array.from(atob(payload.audioBase64), (char) => char.charCodeAt(0))
-      sound.value = URL.createObjectURL(new Blob([bytes], { type: payload.audioMimeType }))
+      sound.value = URL.createObjectURL(new Blob([bytes], { type: payload.audioMimeType || 'audio/wav' }))
     }
     result.value = payload
   } catch (reason) {

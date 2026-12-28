@@ -128,8 +128,8 @@
         <el-tab-pane v-if="!tool" :label="$tp('数据集划分与版本')" name="versions">
           <div class="dataset-intro"><div><h3>{{ $tp('训练集与验证集') }}</h3><p>{{ $tp(isAudioProject ? '仅划分符合条件且已有标注的音频，相同内容不会分入两个集合。' : '仅划分满足条件且已有标注的图片。视频保留为原始素材；相同文件内容不会分入两个集合。') }}</p></div><div class="actions">
             <el-button type="primary" :disabled="busy" @click="openSplit">{{ $tp('划分数据集') }}</el-button><el-button :disabled="busy" @click="versionDialog = true">{{ $tp('保存当前版本') }}</el-button>
-            <el-button v-if="!isAudioProject" :disabled="busy" @click="publish">{{ $tp('生成训练包') }}</el-button>
-            <el-button v-if="!isAudioProject" :loading="reviewingGenerationReport" @click="reviewGenerationReport">{{ $tp('查看生成检查') }}</el-button>
+            <el-button :disabled="busy" @click="publish">{{ $tp('生成训练包') }}</el-button>
+            <el-button :loading="reviewingGenerationReport" @click="reviewGenerationReport">{{ $tp('查看生成检查') }}</el-button>
           </div></div>
           <el-table :data="stats.distribution || []" :empty-text="$tp('尚无标注类别，请先在标注页面维护标签和标注')">
             <el-table-column prop="name" :label="$tp('类别')" /><el-table-column prop="total" :label="$tp('样本数')" /><el-table-column prop="train" :label="$tp('训练集')" /><el-table-column prop="val" :label="$tp('验证集')" />

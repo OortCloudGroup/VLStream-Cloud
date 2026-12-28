@@ -4,7 +4,7 @@
     :before-close="close" @update:model-value="emit('update:modelValue', $event)">
     <el-alert :title="$tp(modelDeploymentImpact)" type="warning" show-icon :closable="false" />
     <template v-if="!batch && !operationId">
-      <p>{{ $tp('影响范围') }}：<strong>{{ targets.length }}</strong> {{ $tp('台摄像机，每批最多20台；仅支持 detect 目标检测训练、具备 aiInfer 能力的 Hi3519DV500 / OM。') }}</p>
+      <p>{{ $tp('影响范围') }}：<strong>{{ targets.length }}</strong> {{ $tp('台设备，每批最多20台；支持 detect 目标检测 OM（Hi3519DV500，aiInfer）及音频 ONNX 模型（aiInfer 或 audio）。') }}</p>
       <div class="deployment-targets"><el-tag v-for="device in targets" :key="device.deviceId">{{ device.deviceName || device.deviceId }} · {{ device.deviceId }}</el-tag></div>
       <el-form label-width="110px" class="deployment-form">
         <el-form-item :label="$tp('算法')">
@@ -13,8 +13,8 @@
           </el-select>
           <span v-if="model">{{ model.modelName }} · {{ $tp('固定所选保存版本') }}</span>
         </el-form-item>
-        <el-form-item :label="$tp('模型格式')"><el-tag>OM · Hi3519DV500</el-tag></el-form-item>
-        <el-form-item :label="$tp('模型来源')">{{ $tp(model ? '固定所选模型的 OM、PT 和训练来源，不因后续重训替换。' : '从最近20次已完成训练中选择首份可用 OM；提交后锁定版本及双文件校验值。') }}</el-form-item>
+        <el-form-item :label="$tp('模型格式')"><el-tag>{{ isAudioTarget ? 'ONNX · 音频模型' : 'OM · Hi3519DV500' }}</el-tag></el-form-item>
+        <el-form-item :label="$tp('模型来源')">{{ $tp(isAudioTarget ? '下发所选音频 ONNX 模型及类别/词表 YAML，并校验双文件 SHA-256。' : (model ? '固定所选模型的 OM、PT 和训练来源，不因后续重训替换。' : '从最近20次已完成训练中选择首份可用 OM；提交后锁定版本及双文件校验值。')) }}</el-form-item>
       </el-form>
       <el-checkbox v-model="confirmed" :disabled="busy">{{ $tp('我已确认摄像机范围及推理模型切换影响') }}</el-checkbox>
     </template>
@@ -36,14 +36,14 @@
       <el-button v-if="operationId" :loading="refreshing" :disabled="busy" @click="refresh">{{ $tp('刷新结果') }}</el-button>
       <el-button v-if="operationId && !batch && submitRequest" :disabled="busy || refreshing" @click="recoverSubmission">{{ $tp('恢复原提交') }}</el-button>
       <el-button v-if="operationId" type="primary" :loading="busy" :disabled="!retryableDeviceIds(batch).length || refreshing" @click="retryFailed">{{ $tp('仅重试失败 / 未发送项') }} ({{ retryableDeviceIds(batch).length }})</el-button>
-      <el-button v-else type="primary" :loading="busy" :disabled="isAudioAlgorithm(model) || isAudioAnnotationType(model?.annotationType) || !confirmed || (!algorithmId && !model) || !targets.length" @click="submit">{{ $tp('确认部署') }} ({{ targets.length }})</el-button>
+      <el-button v-else type="primary" :loading="busy" :disabled="!confirmed || (!algorithmId && !model) || !targets.length" @click="submit">{{ $tp('确认部署') }} ({{ targets.length }})</el-button>
     </template>
   </el-dialog>
 </template>
 
 <script setup>
 import { isAudioAlgorithm, isAudioAnnotationType } from '@/utils/algorithmTaxonomy.mjs'
-import { ref, watch, onBeforeUnmount } from 'vue'
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { v4 as uuid } from 'uuid'
 import { translatePhrase as uiText } from '@/i18n'
 import { getAlgorithmPage } from '@/api/algorithmManagement'
@@ -56,6 +56,11 @@ const emit = defineEmits(['update:modelValue', 'submitted', 'busy'])
 const targets = ref([]), algorithms = ref([]), algorithmId = ref(''), algorithmLoading = ref(false)
 const confirmed = ref(false), batch = ref(null), operationId = ref(''), busy = ref(false), refreshing = ref(false), error = ref('')
 const submitRequest = ref(null)
+const isAudioTarget = computed(() => {
+  if (props.model) return isAudioAlgorithm(props.model) || isAudioAnnotationType(props.model.annotationType) || props.model.deployFormat === 'onnx'
+  const selected = algorithms.value.find(item => String(item.id) === String(algorithmId.value))
+  return isAudioAlgorithm(selected)
+})
 let session = 0, poll, identityTimer, identity
 let retryRequest = null
 const message = ex => ex?.data?.msg || ex?.data?.message || ex?.response?.data?.msg || ex?.message || uiText('请求结果未确认，请刷新该批次核实')
@@ -91,7 +96,7 @@ async function submit() {
   operationId.value = uuid(); busy.value = true
   try {
     identity.assertCurrent()
-    submitRequest.value = { operationId: operationId.value, modelType: 'om',
+    submitRequest.value = { operationId: operationId.value, modelType: isAudioTarget.value ? 'onnx' : 'om',
       ...(props.model ? { modelId: props.model.id } : { algorithmId: algorithmId.value }), deviceIds: targets.value.map(item => String(item.deviceId)) }
     const response = await submitModelBatch(submitRequest.value)
     if (!current(version)) return
@@ -151,7 +156,7 @@ watch(() => props.modelValue, async visible => {
     const response = await getAlgorithmPage({ current: 1, size: 1000 })
     if (!current(version)) return
     if (response?.code !== 200 || !Array.isArray(response?.data?.records)) throw new Error('算法列表加载失败')
-    algorithms.value = response.data.records.filter(item => !isAudioAlgorithm(item))
+    algorithms.value = response.data.records
   } catch (ex) { if (current(version)) error.value = message(ex) }
   finally { if (version === session) algorithmLoading.value = false }
 })

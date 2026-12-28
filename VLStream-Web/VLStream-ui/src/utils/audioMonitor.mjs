@@ -33,7 +33,7 @@ export function formatSeconds(value) {
 }
 
 export const audioTaskType = category => AUDIO_TASK_TYPES.find(task => task.categories.includes(category))?.value
-export const validAudioFile = file => Boolean(file?.size && file.size <= 25 * 1024 * 1024 &&
+export const validAudioFile = (file, maxBytes = 500 * 1024 * 1024) => Boolean(file?.size && file.size <= maxBytes &&
   AUDIO_EXTENSIONS.includes(file.name.split('.').pop().toLowerCase()))
 
 export function buildAudioRulePayload(form) {
@@ -52,6 +52,10 @@ export function buildAudioRulePayload(form) {
 
 export function localAudioFields(task, modelId, form, confidence) {
   const fields = { engine: 'local', modelId: String(modelId) }
-  if (task === 'speechWakeup') return { ...fields, wakeWord: form.wakeWord.trim() }
+  if (task === 'speechWakeup') return { ...fields, wakeWord: (form.wakeWord || '').trim() }
+  if (task === 'speechSynthesis') return { ...fields, text: (form.text || '').trim() }
+  if (task === 'speechRecognition' || task === 'speechTranslation') {
+    return { ...fields, ...(form.targetLanguage && { targetLanguage: form.targetLanguage }) }
+  }
   return { ...fields, confidence: String(confidence), candidateLabels: form.candidateLabels?.trim() }
 }

@@ -60,11 +60,19 @@ test('camera update retains revision and grant, clears hidden wake words', () =>
 })
 
 test('local playground never forwards relay credentials, prompts or hidden task options', () => {
-  const inputs = { wakeWord: ' help ', modelName: 'relay', providerId: '123', prompt: 'extra', candidateLabels: ' bell ' }
+  const inputs = { wakeWord: ' help ', modelName: 'relay', providerId: '123', prompt: 'extra', candidateLabels: ' bell ', text: ' hello ', targetLanguage: 'en' }
   assert.deepEqual(localAudioFields('speechWakeup', form.modelId, inputs, 0.5),
     { engine: 'local', modelId: form.modelId, wakeWord: 'help' })
   assert.deepEqual(localAudioFields('soundClassification', form.modelId, inputs, 0.01),
     { engine: 'local', modelId: form.modelId, candidateLabels: 'bell', confidence: '0.01' })
+  assert.deepEqual(localAudioFields('voiceprintRecognition', form.modelId, inputs, 0.6),
+    { engine: 'local', modelId: form.modelId, candidateLabels: 'bell', confidence: '0.6' })
+  assert.deepEqual(localAudioFields('speechSynthesis', form.modelId, inputs, 0.5),
+    { engine: 'local', modelId: form.modelId, text: 'hello' })
+  assert.deepEqual(localAudioFields('speechRecognition', form.modelId, inputs, 0.5),
+    { engine: 'local', modelId: form.modelId, targetLanguage: 'en' })
+  assert.deepEqual(localAudioFields('speechTranslation', form.modelId, inputs, 0.5),
+    { engine: 'local', modelId: form.modelId, targetLanguage: 'en' })
 })
 
 test('percentages preserve zero and distinguish missing or invalid scores', () => {
@@ -83,12 +91,17 @@ test('durations round fractional seconds cleanly without trailing zeros', () => 
   for (const value of [null, undefined, '', ' ', NaN, Infinity]) assert.equal(formatSeconds(value), '—')
 })
 
-test('shared audio validation accepts only nonempty supported files up to 25 MiB', () => {
-  const limit = 25 * 1024 * 1024
-  for (const ext of ['WAV', 'mp3', 'M4A', 'ogg', 'flac', 'webm']) assert.ok(validAudioFile({ name: 'test.' + ext, size: limit }))
-  for (const file of [null, { name: 'x.wav', size: 0 }, { name: 'x.flac', size: limit + 1 }, { name: 'x.mp4', size: 1 }]) {
+test('shared audio validation accepts only nonempty supported files up to 500 MiB (or custom relay limit)', () => {
+  const localLimit = 500 * 1024 * 1024
+  const relayLimit = 25 * 1024 * 1024
+  for (const ext of ['WAV', 'mp3', 'M4A', 'ogg', 'flac', 'webm']) {
+    assert.ok(validAudioFile({ name: 'test.' + ext, size: localLimit }))
+    assert.ok(validAudioFile({ name: 'test.' + ext, size: relayLimit }, relayLimit))
+  }
+  for (const file of [null, { name: 'x.wav', size: 0 }, { name: 'x.flac', size: localLimit + 1 }, { name: 'x.mp4', size: 1 }]) {
     assert.equal(validAudioFile(file), false)
   }
+  assert.equal(validAudioFile({ name: 'x.wav', size: relayLimit + 1 }, relayLimit), false)
 })
 
 test('vite dev proxy forwards audio monitor endpoints to backendProxy', () => {

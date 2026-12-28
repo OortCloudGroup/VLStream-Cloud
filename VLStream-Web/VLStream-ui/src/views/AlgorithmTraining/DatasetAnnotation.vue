@@ -1,7 +1,7 @@
 <template>
   <div class="annotation-page" v-loading="loading">
     <header><div><el-button link @click="back">{{ $tp('← 返回数据集') }}</el-button><h2>{{ project?.annotationName || $tp('图片标注') }}</h2><p v-if="isAudioProject">{{ $tp(getTaskTypeLabel(project.annotationType)) }} · {{ $tp('选择标签，可按播放时间分段标注') }}</p><p v-else>{{ $tp(names[project?.annotationType]) }} · {{ $tp(descriptions[project?.annotationType]) }}</p></div><div class="actions"><el-button @click="addLabel">{{ $tp('添加标签') }}</el-button><el-button v-if="!isAudioProject" type="primary" @click="router.push({ path: '/smart-annotation', query: { dataset: datasetId } })">{{ $tp('智能标注') }}</el-button></div></header>
-    <el-button v-if="!isAudioProject" :loading="reviewingGenerationReport" @click="reviewGenerationReport">{{ $tp('返回检查清单') }}</el-button>
+    <el-button :loading="reviewingGenerationReport" @click="reviewGenerationReport">{{ $tp('返回检查清单') }}</el-button>
     <DatasetGenerationDialog :visible="showGenerationReport" :report="generationReport" @close="showGenerationReport = false" @repair="repairGenerationImage" />
     <div class="labels"><el-tag v-for="label in labels" :key="label.id">{{ label.name }}</el-tag><span v-if="!labels.length">{{ $tp('请先添加需要识别的标签。') }}</span></div>
     <div class="filters"><el-select v-model="query.annotationStatus" clearable :placeholder="$tp('全部标注状态')" @change="search"><el-option :label="$tp('未标注')" value="unannotated" /><el-option :label="$tp('已标注')" value="annotated" /></el-select><el-input v-model="query.keyword" clearable :placeholder="$tp(isAudioProject ? '音频名称' : '图片名称')" @keyup.enter="search" @clear="search" /><el-button @click="search">{{ $tp('查询') }}</el-button></div>

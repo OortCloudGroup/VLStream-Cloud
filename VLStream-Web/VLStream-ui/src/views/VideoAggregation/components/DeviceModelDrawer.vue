@@ -20,7 +20,7 @@
         <div class="picker-toolbar">
           <el-input v-model="keyword" :placeholder="$tp('搜索模型或算法名称')" :prefix-icon="Search" clearable
             :disabled="submitting" @input="scheduleSearch" @keyup.enter="searchNow" />
-          <span class="target-device" :title="targetNames">{{ $tp('下发至') }} {{ targetDevices.length > 1 ? `${targetDevices.length} 台设备` : targetNames }} · OM</span>
+          <span class="target-device" :title="targetNames">{{ $tp('下发至') }} {{ targetDevices.length > 1 ? `${targetDevices.length} 台设备` : targetNames }} · OM / ONNX</span>
         </div>
       </div>
       <div class="category-tabs" role="tablist" :aria-label="$tp('模型分类')">
@@ -40,7 +40,7 @@
                 :class="{ selected: isSelected(model.id), unavailable: !model.deployable, locked: submitting || modelHasResults(model.id) }">
                 <!-- The pick button spans the whole card; only the details link sits above it. -->
                 <button type="button" class="model-pick" :title="model.modelName"
-                  :aria-label="$tp('{value0}，版本 {value1}{value2}', { value0: model.modelName, value1: model.version ?? '-', value2: model.deployable ? '' : $tp('，暂无可用 OM') })"
+                  :aria-label="$tp('{value0}，版本 {value1}{value2}', { value0: model.modelName, value1: model.version ?? '-', value2: model.deployable ? '' : $tp(isAudioModel(model) ? '，暂无可用 ONNX' : '，暂无可用 OM') })"
                   :aria-pressed="isSelected(model.id)" :disabled="submitting || !model.deployable || modelHasResults(model.id)"
                   @click="toggleModel(model)" />
                 <div class="model-cover">
@@ -56,7 +56,7 @@
                   <p class="model-category">{{ categoryLabel(model.category) }}<span v-if="model.algorithmName"> · {{ model.algorithmName }}</span></p>
                   <p class="model-description">{{ model.description || $tp('暂无模型描述') }}</p>
                   <div class="model-foot">
-                    <span class="model-availability" :class="{ warning: !model.deployable }">{{ model.deployable ? $tp('OM 模型') : $tp('暂无可用 OM 产物') }}</span>
+                    <span class="model-availability" :class="{ warning: !model.deployable }">{{ model.deployable ? $tp(isAudioModel(model) ? 'ONNX 模型' : 'OM 模型') : $tp(isAudioModel(model) ? '暂无可用 ONNX 产物' : '暂无可用 OM 产物') }}</span>
                     <el-button class="description-toggle" link type="primary" :disabled="submitting" @click="detailModel = model; detailVisible = true">{{ $tp('查看详情') }}</el-button>
                   </div>
                 </div>
@@ -68,7 +68,7 @@
           <div class="selection-heading"><h3>{{ $tp('已选取模型') }} <span>{{ selected.length }}</span></h3></div>
           <div v-for="model in selected" :key="model.id" class="selected-model" :class="{ 'has-results': modelHasResults(model.id) }">
             <div class="selected-title"><strong>{{ model.modelName }}</strong>
-              <span class="selected-version">{{ model.version == null ? $tp('未标版本') : `V${model.version}` }} · OM</span>
+              <span class="selected-version">{{ model.version == null ? $tp('未标版本') : `V${model.version}` }} · {{ isAudioModel(model) ? 'ONNX' : 'OM' }}</span>
               <el-button v-if="!modelHasResults(model.id)" link :icon="Close" :disabled="submitting" :aria-label="$tp('移除 {value0}', { value0: model.modelName })" @click="toggleModel(model)" />
             </div>
             <p v-for="item in modelResults(model.id)" :key="item.deviceId" class="submission-result" :class="item.state">
@@ -98,7 +98,7 @@
                 <div><dt>{{ $tp('模型分类') }}</dt><dd>{{ categoryLabel(detailModel.category) }}</dd></div>
                 <div><dt>{{ $tp('所属算法') }}</dt><dd>{{ detailModel.algorithmName || '-' }}</dd></div>
               </dl>
-              <el-tag :type="detailModel.deployable ? 'success' : 'warning'" size="small" effect="light">{{ detailModel.deployable ? $tp('OM 模型') : $tp('暂无可用 OM 产物') }}</el-tag>
+              <el-tag :type="detailModel.deployable ? 'success' : 'warning'" size="small" effect="light">{{ detailModel.deployable ? $tp(isAudioModel(detailModel) ? 'ONNX 模型' : 'OM 模型') : $tp(isAudioModel(detailModel) ? '暂无可用 ONNX 产物' : '暂无可用 OM 产物') }}</el-tag>
             </div>
           </div>
           <h4 class="model-detail-caption">{{ $tp('模型描述') }}</h4>
@@ -142,11 +142,15 @@ const props = defineProps({ modelValue: Boolean, device: { type: Object, default
 const emit = defineEmits(['update:modelValue', 'busy', 'submitted'])
 const source = ref('local')
 const hubTotal = ref(null)
+const isAudioModel = model => model?.deployFormat === 'onnx' || isAudioAlgorithm(model) || isAudioAnnotationType(model?.annotationType)
 const categories = [
   { value: '', label: '全部' }, { value: 'personDetect', label: '行人检测' },
   { value: 'detect', label: '目标检测' }, { value: 'segment', label: '实例分割' },
   { value: 'semanticSeg', label: '语义分割' }, { value: 'classify', label: '图像分类' },
-  { value: 'pose', label: '关键点检测' }, { value: 'obb', label: '旋转目标检测' }, { value: 'faceDetect', label: '人脸识别' }
+  { value: 'pose', label: '关键点检测' }, { value: 'obb', label: '旋转目标检测' }, { value: 'faceDetect', label: '人脸识别' },
+  { value: 'soundClassification', label: '声音分类' }, { value: 'speechWakeup', label: '语音唤醒' },
+  { value: 'voiceprintRecognition', label: '声纹识别' }, { value: 'speechRecognition', label: '语音识别' },
+  { value: 'speechSynthesis', label: '语音合成' }, { value: 'speechTranslation', label: '语音翻译' }
 ]
 const categoryLabel = value => categories.find(item => item.value === value && value)?.label || uiText('其他模型')
 const keyword = ref('')
@@ -213,7 +217,7 @@ async function loadModels({ keep = false } = {}) {
     const response = await getDeviceModelCandidates({ current: page.value, size: pageSize.value, keyword: keyword.value.trim(), category: category.value })
     if (sequence !== requestSequence || !props.modelValue) return
     if (!Array.isArray(response?.data?.records)) throw new Error('模型列表响应格式不正确')
-    models.value = response.data.records.filter(model => !isAudioAlgorithm(model) && !isAudioAnnotationType(model.annotationType)).map(model => ({ ...model, id: String(model.id) }))
+    models.value = response.data.records.map(model => ({ ...model, id: String(model.id) }))
     total.value = Number(response.data.total || 0)
     if (!keyword.value.trim() && !category.value) sourceTotal.value = total.value
     // The first page estimates the card height; re-fit once a rendered card can be measured.
@@ -464,7 +468,7 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
-.device-model-drawer.el-drawer { top: 16px; right: 16px; bottom: 16px; height: calc(100% - 32px); padding: 0; background: #f6f8fc; border: 1px solid #ffffff; border-radius: 18px; box-shadow: 0 24px 80px #182d4f26; overflow: hidden; }
+.device-model-drawer.el-drawer { top: 16px; right: 16px; left: auto; bottom: 16px; max-width: calc(100vw - 32px) !important; box-sizing: border-box; height: calc(100% - 32px); padding: 0; background: #f6f8fc; border: 1px solid #ffffff; border-radius: 18px; box-shadow: 0 24px 80px #182d4f26; overflow: hidden; }
 .device-model-drawer .el-drawer__header { flex: none; min-height: auto; margin-bottom: 0; padding: 12px 32px 6px; color: #26364c; }
 .device-model-drawer .el-drawer__title { font-size: 18px; line-height: 26px; font-weight: 600; letter-spacing: .2px; }
 .device-model-drawer .el-drawer__close-btn { width: 28px; height: 28px; border-radius: 8px; color: #8390a3; }

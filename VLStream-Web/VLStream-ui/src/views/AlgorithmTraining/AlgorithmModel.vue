@@ -654,7 +654,9 @@ const downloadModelFile = async (modelRow) => {
       return
     }
 
-    const downloadType = isAudioAnnotationType(originalData.annotationType) ? originalData.modelFormat || 'pt' : await promptDownloadModelType(modelRow)
+    const downloadType = isAudioAnnotationType(originalData.annotationType) && !originalData.trainingId
+      ? originalData.modelFormat || 'pt'
+      : await promptDownloadModelType(modelRow)
     identity.assertCurrent()
     if (!downloadType) {
       return
