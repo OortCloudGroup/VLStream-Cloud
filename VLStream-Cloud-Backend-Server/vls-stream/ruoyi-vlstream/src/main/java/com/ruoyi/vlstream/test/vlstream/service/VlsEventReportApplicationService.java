@@ -95,6 +95,9 @@ public class VlsEventReportApplicationService {
         if (StringUtils.startsWith(event.getMqttMessageId(), "audio-monitor:")) {
             throw new ServiceException("音频事件不支持视觉大模型复核");
         }
+        if (StringUtils.isBlank(event.getReportImg()) && StringUtils.contains(event.getEventData(), "\"audio")) {
+            throw new ServiceException("纯音频事件不支持视觉大模型复核");
+        }
 		return new JSONObject().set("tenantId", tenantId)
 			.set("sourceMessageId", event.getMqttMessageId())
 			.set("deviceEventId", event.getDeviceEventId())
@@ -293,6 +296,9 @@ public class VlsEventReportApplicationService {
 			: mediaReferences(report.getImageMediaIds()));
 		payload.set("point", point);
 		payload.set("video", report == null ? Collections.emptyList() : mediaReferences(report.getVideoMediaIds()));
+		if (report != null && report.getAudioMediaIds() != null && !report.getAudioMediaIds().isEmpty()) {
+			payload.set("audio", mediaReferences(report.getAudioMediaIds()));
+		}
 		payload.set("source_event_id", event.getId());
 		payload.set("source_message_id", event.getMqttMessageId());
 		payload.set("device_event_id", event.getDeviceEventId());

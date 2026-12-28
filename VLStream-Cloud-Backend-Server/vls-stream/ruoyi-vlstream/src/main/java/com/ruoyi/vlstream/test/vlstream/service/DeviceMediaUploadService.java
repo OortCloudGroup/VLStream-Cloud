@@ -306,8 +306,9 @@ public class DeviceMediaUploadService {
 		if (!StringUtils.defaultString(request.getDeviceId()).matches("[A-Za-z0-9._-]{1,100}")) {
 			throw new ServiceException("deviceId 格式不合法");
 		}
-		if (!isSupportedImageType(request.getContentType()) && !isVideoType(request.getContentType())) {
-			throw new ServiceException("仅支持 image/jpeg、image/png、image/webp、video/mp4");
+		if (!isSupportedImageType(request.getContentType()) && !isVideoType(request.getContentType())
+			&& !isAudioType(request.getContentType())) {
+			throw new ServiceException("仅支持 image/jpeg、image/png、image/webp、video/mp4、audio/wav");
 		}
 		request.setContentType(request.getContentType().toLowerCase(Locale.ROOT));
 		long maxBytes = maxBytes(request.getContentType());
@@ -350,6 +351,9 @@ public class DeviceMediaUploadService {
 	private String extension(String contentType) {
 		if (isVideoType(contentType)) {
 			return ".mp4";
+		}
+		if (isAudioType(contentType)) {
+			return ".wav";
 		}
 		if ("image/png".equalsIgnoreCase(contentType)) {
 			return ".png";

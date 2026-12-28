@@ -1,6 +1,8 @@
 package com.ruoyi.vlstream.test.vlstream.service;
 
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType;
+import com.ruoyi.vlstream.test.vlstream.pojo.entity.AlgorithmModel;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.ModelDispatchTask;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
@@ -33,8 +35,9 @@ public class SavedModelDispatchService {
         // as safe to retry while the original HTTP request is still creating its task.
         return locks.run("saved-attempt:" + requestId, () -> {
             try {
-                dispatcher.requireSavedModelAccess(modelId, deviceId);
-                access.requireDevice(deviceId, "om", false);
+                AlgorithmModel model = dispatcher.requireSavedModelAccess(modelId, deviceId);
+                String modelType = model != null && AnnotationTaskType.isAudioCode(model.getAnnotationType()) ? "onnx" : "om";
+                access.requireDevice(deviceId, modelType, false);
                 ModelDispatchTask existing = tasks.getByRequestId(requestId);
                 if (existing != null) return result(existing);
                 dispatcher.dispatchSavedModel(modelId, deviceId, requestId);
@@ -69,8 +72,9 @@ public class SavedModelDispatchService {
 
     public Result get(Long modelId, String deviceId, String operationId) {
         String requestId = requestId(modelId, deviceId, operationId);
-        dispatcher.requireSavedModelAccess(modelId, deviceId);
-        access.requireDevice(deviceId, "om", false);
+        AlgorithmModel model = dispatcher.requireSavedModelAccess(modelId, deviceId);
+        String modelType = model != null && AnnotationTaskType.isAudioCode(model.getAnnotationType()) ? "onnx" : "om";
+        access.requireDevice(deviceId, modelType, false);
         ModelDispatchTask task = tasks.getByRequestId(requestId);
         if (task == null) throw new ServiceException("未查到原任务，请使用核实提交结果恢复原请求");
         return result(task);

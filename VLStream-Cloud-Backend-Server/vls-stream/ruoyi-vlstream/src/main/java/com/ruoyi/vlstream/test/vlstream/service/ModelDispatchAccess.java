@@ -61,11 +61,18 @@ public class ModelDispatchAccess {
             cn.hutool.json.JSONArray capabilities;
             try { capabilities = JSONUtil.parseArray(raw == null ? "[]" : raw.toString()); }
             catch (RuntimeException ex) { throw new ServiceException("设备 AI 能力尚未确认"); }
-            if (!capabilities.contains("aiInfer")) throw new ServiceException("设备未声明 aiInfer 能力，不能批量部署");
-            // This is the only board/runtime combination confirmed in this repository.
+            if (!capabilities.contains("aiInfer") && !("onnx".equals(modelType) && capabilities.contains("audio"))) {
+                throw new ServiceException("onnx".equals(modelType)
+                    ? "设备未声明 aiInfer 或 audio 能力，不能批量部署"
+                    : "设备未声明 aiInfer 能力，不能批量部署");
+            }
+            if ("onnx".equals(modelType)) {
+                return device;
+            }
+            // This is the only board/runtime combination confirmed in this repository for OM.
             String hardware = StringUtils.defaultString(current.getStr("deviceModel"));
             if (!"Hi3519DV500".equalsIgnoreCase(hardware) || !"om".equals(modelType)) {
-                throw new ServiceException("无法确认该设备与模型格式兼容；当前批量支持 Hi3519DV500 的 OM 模型");
+                throw new ServiceException("无法确认该设备与模型格式兼容；当前批量支持 Hi3519DV500 的 OM 模型或支持 ONNX 的音频模型");
             }
         }
         return device;

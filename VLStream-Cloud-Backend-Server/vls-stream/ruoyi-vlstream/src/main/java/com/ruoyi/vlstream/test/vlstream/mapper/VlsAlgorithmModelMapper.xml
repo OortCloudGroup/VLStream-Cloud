@@ -9,14 +9,30 @@
     <select id="selectDeviceCandidates" resultType="com.ruoyi.vlstream.test.vlstream.pojo.vo.DeviceModelCandidate">
         SELECT m.id, m.model_name, m.version, a.name AS algorithm_name,
                a.category, a.image_url,
+               m.annotation_type,
+               CASE WHEN m.annotation_type IN ('speech_recognition','speech_synthesis','sound_classification','voiceprint_recognition','speech_wakeup','speech_translation')
+                    THEN 'onnx' ELSE 'om' END AS deploy_format,
                COALESCE(NULLIF(m.description, '') COLLATE utf8mb4_unicode_ci,
                         a.description COLLATE utf8mb4_unicode_ci) AS description,
-               (NULLIF(TRIM(m.om_model_output_path), '') IS NOT NULL
-                AND NULLIF(TRIM(m.model_path), '') IS NOT NULL AND m.algorithm_id IS NOT NULL) AS deployable
+               (m.algorithm_id IS NOT NULL AND (
+                    (m.annotation_type IN ('speech_recognition','speech_synthesis','sound_classification','voiceprint_recognition','speech_wakeup','speech_translation')
+                     AND (NULLIF(TRIM(m.onnx_model_path), '') IS NOT NULL
+                          OR (m.training_id IS NULL AND LOWER(TRIM(m.model_path)) LIKE '%.onnx')))
+                    OR (COALESCE(m.annotation_type, '') NOT IN ('speech_recognition','speech_synthesis','sound_classification','voiceprint_recognition','speech_wakeup','speech_translation')
+                        AND m.training_id IS NOT NULL
+                        AND NULLIF(TRIM(m.om_model_output_path), '') IS NOT NULL
+                        AND NULLIF(TRIM(m.model_path), '') IS NOT NULL)
+               )) AS deployable
         FROM vls_algorithm_model m
         LEFT JOIN vls_algorithm a ON a.id = m.algorithm_id AND a.is_deleted = 0
-            AND a.tenant_id COLLATE utf8mb4_unicode_ci = m.tenant_id COLLATE utf8mb4_unicode_ci
-        WHERE m.is_deleted = 0 AND m.training_id IS NOT NULL
+            AND (a.tenant_id COLLATE utf8mb4_unicode_ci = m.tenant_id COLLATE utf8mb4_unicode_ci
+                 OR (a.tenant_id = '000000' AND a.catalog_seed = 1))
+        WHERE m.is_deleted = 0
+        AND (
+            m.training_id IS NOT NULL
+            OR (m.annotation_type IN ('speech_recognition','speech_synthesis','sound_classification','voiceprint_recognition','speech_wakeup','speech_translation')
+                AND LOWER(TRIM(m.model_path)) LIKE '%.onnx')
+        )
         AND NOT EXISTS (SELECT 1 FROM vls_cloud_training_job pj JOIN vls_compute_node pn ON pn.id=pj.node_id
             WHERE pj.training_id=m.training_id
             AND (pj.public_instance_key IS NOT NULL OR pn.public_instance_key IS NOT NULL OR pn.resource_scope='PLATFORM')

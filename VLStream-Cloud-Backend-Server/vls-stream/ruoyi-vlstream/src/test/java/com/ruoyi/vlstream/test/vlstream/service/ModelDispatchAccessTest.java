@@ -39,8 +39,12 @@ class ModelDispatchAccessTest {
     @Test void rejectsUnknownCapabilitiesAndWrongModelType() {
         detail.getJSONObject("device").set("capabilitiesJson", "[]");
         assertThrows(ServiceException.class, () -> access.requireDevice("CAM-A", "om", true));
-        detail.getJSONObject("device").set("capabilitiesJson", "[\"aiInfer\"]");
         assertThrows(ServiceException.class, () -> access.requireDevice("CAM-A", "onnx", true));
+        detail.getJSONObject("device").set("capabilitiesJson", "[\"audio\"]");
+        assertSame(device, access.requireDevice("CAM-A", "onnx", true));
+        detail.getJSONObject("device").set("capabilitiesJson", "[\"aiInfer\"]");
+        assertSame(device, access.requireDevice("CAM-A", "onnx", true));
+        assertThrows(ServiceException.class, () -> access.requireDevice("CAM-A", "rknn", true));
         detail.getJSONObject("device").set("deviceModel", "unknown");
         assertThrows(ServiceException.class, () -> access.requireDevice("CAM-A", "om", true));
     }

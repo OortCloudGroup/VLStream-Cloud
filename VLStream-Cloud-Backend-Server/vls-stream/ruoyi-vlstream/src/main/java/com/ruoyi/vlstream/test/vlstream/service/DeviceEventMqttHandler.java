@@ -101,9 +101,10 @@ public class DeviceEventMqttHandler {
 				mediaList = new JSONArray();
 				mediaList.add(legacy);
 			}
-			if (mediaList.size() > 2) throw new IllegalArgumentException("每次事件最多上报一张抓拍图片和一个 MP4");
+			if (mediaList.size() > 3) throw new IllegalArgumentException("每次事件最多上报一张抓拍图片、一个 MP4 和一个 WAV 音频");
 			List<String> imageIds = new ArrayList<String>();
 			List<String> videoIds = new ArrayList<String>();
+			List<String> audioIds = new ArrayList<String>();
 			Set<String> uniqueIds = new HashSet<String>();
 			boolean externalMedia = false;
 			DeviceMediaUpload upload = null;
@@ -124,21 +125,25 @@ public class DeviceEventMqttHandler {
 				if (DeviceMediaUploadService.isVideoType(validated.getContentType())) {
 					videoIds.add(currentId);
 					if (upload == null) upload = validated;
+				} else if (DeviceMediaUploadService.isAudioType(validated.getContentType())) {
+					audioIds.add(currentId);
+					if (upload == null) upload = validated;
 				} else {
 					imageIds.add(currentId);
 					upload = validated;
 				}
 			}
-			if (imageIds.size() > 1 || videoIds.size() > 1) {
-				throw new IllegalArgumentException("每次事件最多上报一张抓拍图片和一个 MP4");
+			if (imageIds.size() > 1 || videoIds.size() > 1 || audioIds.size() > 1) {
+				throw new IllegalArgumentException("每次事件最多上报一张抓拍图片、一个 MP4 和一个 WAV 音频");
 			}
 			String eventType = StringUtils.defaultIfBlank(payload.getStr("eventType"),
 				defaultEventType(subBizType, payload));
 			String description = StringUtils.defaultIfBlank(payload.getStr("eventDesc"),
 				defaultDescription(subBizType, payload));
 			Date eventTime = parseEventTime(envelope, payload);
+			boolean audioOnly = imageIds.isEmpty() && !audioIds.isEmpty();
 			rejectionStage = DeviceEventFlowDiagnostics.Counter.EVENT_REJECT_REVIEW;
-			if (!platformFaceEvent && llmReviewTaskService != null
+			if (!platformFaceEvent && !audioOnly && llmReviewTaskService != null
 				&& llmReviewTaskService.enqueueIfRequired(envelope, device, upload,
 					eventId, eventType, description, eventTime)) {
 				committed(DeviceEventFlowDiagnostics.Counter.EVENT_REVIEW_QUEUED);
@@ -158,6 +163,7 @@ public class DeviceEventMqttHandler {
 						.mediaId(mediaId)
 						.imageMediaIds(imageIds)
 						.videoMediaIds(videoIds)
+						.audioMediaIds(audioIds)
 						.externalMedia(externalMedia)
 						.mqttPayloadJson(payload.toString())
 						.address(device.getAddress())

@@ -12,5 +12,7 @@ public class DeviceModelCandidate {
     private String category;
     private String imageUrl;
     private String description;
+    private String annotationType;
+    private String deployFormat;
     private Boolean deployable;
 }

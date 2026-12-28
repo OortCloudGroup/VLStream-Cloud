@@ -137,10 +137,10 @@ class AudioAlgorithmTest {
         config.setEnabled(true);
         LlmReviewManagementService reviews = new LlmReviewManagementService(null, null, mapper, null, system);
         assertThrows(ServiceException.class, () -> reviews.saveAlgorithmConfig(1L, config));
-        when(algorithms.getById(1L)).thenReturn(algorithm);
-        assertEquals("音频算法暂不支持下发到视频摄像机", new VlsAlgorithmController(algorithms, null)
-            .deployAlgorithmToDevices(1L, Collections.singletonList(1L)).getMsg());
-        verify(algorithms, never()).deployAlgorithmToDevices(anyLong(), anyList());
+        when(algorithms.deployAlgorithmToDevices(1L, Collections.singletonList(1L))).thenReturn(true);
+        assertTrue(new VlsAlgorithmController(algorithms, null)
+            .deployAlgorithmToDevices(1L, Collections.singletonList(1L)).isSuccess());
+        verify(algorithms).deployAlgorithmToDevices(1L, Collections.singletonList(1L));
     }
 
     @Test void modalityFilterAppliedBeforePaginationInBothModes() {

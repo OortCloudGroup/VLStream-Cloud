@@ -113,7 +113,8 @@ public class ModelFileDownloadService {
 	 * model in already .
 	 */
 	private String resolveModelPath(AlgorithmModel model, String type) throws FileNotFoundException {
-        if (com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType.isAudioCode(model.getAnnotationType()) && !"classes".equals(type)) {
+        if (com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType.isAudioCode(model.getAnnotationType())
+            && model.getTrainingId() == null && !"classes".equals(type)) {
             if (!type.equalsIgnoreCase(model.getModelFormat())) throw new FileNotFoundException("音频模型格式不匹配");
             return requirePath(model.getModelPath(), type);
         }

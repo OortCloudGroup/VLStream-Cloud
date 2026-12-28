@@ -117,7 +117,7 @@
 
     <select id="selectAudioMonitorTargets" resultMap="vlsAlgorithmResultMap">
         <include refid="modelTargetRows"/>
-        AND a.category IN ('speechWakeup','soundClassification')
+        AND a.category IN ('speechWakeup','soundClassification','voiceprintRecognition')
         <if test="id != null">AND a.id = #{id}</if>
         ORDER BY a.name, a.id
     </select>

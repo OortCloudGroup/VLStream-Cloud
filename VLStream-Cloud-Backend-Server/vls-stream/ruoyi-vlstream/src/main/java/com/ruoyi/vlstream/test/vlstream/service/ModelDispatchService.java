@@ -11,6 +11,7 @@ package com.ruoyi.vlstream.test.vlstream.service;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.test.vlstream.config.VlsModelDispatchProperties;
+import com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType;
 import com.ruoyi.vlstream.test.vlstream.enums.AlgorithmTrainingStatusEnum;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.AlgorithmTraining;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.AlgorithmModel;
@@ -50,15 +51,45 @@ public class ModelDispatchService {
         return dispatchSavedModel(modelId, deviceId, UUID.randomUUID().toString());
     }
 
+    private static boolean isAudioModel(AlgorithmModel model) {
+        return model != null && AnnotationTaskType.isAudioCode(model.getAnnotationType());
+    }
+
+    private static boolean isAudioModelTask(String trainType) {
+        if (StringUtils.isBlank(trainType)) return false;
+        for (AnnotationTaskType task : AnnotationTaskType.values()) {
+            if (task.isAudio() && task.getModelTask().equals(trainType)) return true;
+        }
+        return false;
+    }
+
+    private static String audioArtifactPath(AlgorithmModel model) {
+        if (model.getTrainingId() != null) {
+            return StringUtils.trimToNull(model.getOnnxModelPath());
+        }
+        String path = StringUtils.trimToNull(model.getModelPath());
+        return path != null && path.toLowerCase(java.util.Locale.ROOT).endsWith(".onnx") ? path : null;
+    }
+
     AlgorithmModel requireSavedModelAccess(Long modelId, String deviceId) {
         AlgorithmModel model = modelService.getById(modelId);
-        if (model == null || model.getTrainingId() == null || model.getAlgorithmId() == null) {
+        if (model == null || model.getAlgorithmId() == null) {
+            throw new ServiceException("模型不存在或缺少算法归属");
+        }
+        if (!dispatchAccess.tenant().equals(model.getTenantId())) throw new ServiceException("模型不存在或无权访问");
+        if (isAudioModel(model)) {
+            if (StringUtils.isBlank(audioArtifactPath(model))) {
+                throw new ServiceException("该音频模型尚无可下发的 ONNX 产物");
+            }
+            if (model.getTrainingId() != null && publicAccess != null) publicAccess.training(model.getTrainingId());
+            return model;
+        }
+        if (model.getTrainingId() == null) {
             throw new ServiceException("自主训练模型不存在或缺少训练来源");
         }
         if (StringUtils.isBlank(model.getModelPath()) || StringUtils.isBlank(model.getOmModelOutputPath())) {
             throw new ServiceException("该模型尚无可下发的 OM 产物或原始 PT 信息");
         }
-        if (!dispatchAccess.tenant().equals(model.getTenantId())) throw new ServiceException("模型不存在或无权访问");
         if (publicAccess != null) publicAccess.training(model.getTrainingId());
         return model;
     }
@@ -67,23 +98,29 @@ public class ModelDispatchService {
     String dispatchSavedModel(Long modelId, String deviceId, String requestId) {
         AlgorithmModel model = requireSavedModelAccess(modelId, deviceId);
         validateConfiguration();
+        boolean audio = isAudioModel(model);
+        String modelType = audio ? "onnx" : "om";
         AlgorithmTraining snapshot = new AlgorithmTraining();
         snapshot.setId(model.getTrainingId());
         snapshot.setTenantId(model.getTenantId());
         snapshot.setAlgorithmId(model.getAlgorithmId());
         snapshot.setModelOutputPath(model.getModelPath());
+        snapshot.setOnnxModelOutputPath(model.getOnnxModelPath());
         snapshot.setOmModelOutputPath(model.getOmModelOutputPath());
         try {
-            String path = artifactService.resolvePath(snapshot, "om");
+            String path = audio ? audioArtifactPath(model) : artifactService.resolvePath(snapshot, "om");
+            if (StringUtils.isBlank(path)) throw new ServiceException("模型产物路径为空");
             RemoteModelArtifactService.ArtifactMetadata metadata = artifactService.inspect(path);
-            ModelClassFileService.ClassFile classes = classFileService.prepare(snapshot);
+            ModelClassFileService.ClassFile classes = audio
+                ? classFileService.prepareForModel(model)
+                : classFileService.prepare(snapshot);
             // The device-details picker supports several saved models, each with its own task.
             // Keep authorization and serialized publishing without blocking the next selected model.
             return dispatchLocks.run("device:" + dispatchAccess.tenant() + ":" + deviceId, () -> {
-                DeviceInfo authorized = dispatchAccess.requireDevice(deviceId, "om", false);
+                DeviceInfo authorized = dispatchAccess.requireDevice(deviceId, modelType, false);
                 if (taskService.getByRequestId(requestId) != null) return requestId;
-                return dispatchToDevice(model.getAlgorithmId(), snapshot, "om", path, metadata, classes, authorized,
-                    deploymentFileName(model.getModelName(), "om", metadata.getFileName()), requestId, false);
+                return dispatchToDevice(model.getAlgorithmId(), snapshot, modelType, path, metadata, classes, authorized,
+                    deploymentFileName(model.getModelName(), modelType, metadata.getFileName()), requestId, false);
             });
         } catch (Exception ex) {
             throw new ServiceException("模型下发失败：" + rootMessage(ex));
@@ -168,38 +205,65 @@ public class ModelDispatchService {
         try { normalized = artifactService.normalizeType(type); }
         catch (IllegalArgumentException ex) { throw new ServiceException("不支持的模型格式"); }
         AlgorithmTraining training;
+        AlgorithmModel selectedModel = null;
         String path;
         String fileName = null;
+        String trainType;
         if (modelId != null) {
             AlgorithmModel model = modelService.getById(modelId);
-            if (model == null || model.getTrainingId() == null || model.getAlgorithmId() == null
+            if (model == null || model.getAlgorithmId() == null
                 || !dispatchAccess.tenant().equals(model.getTenantId())) throw new ServiceException("模型不存在或无权访问");
-            if (!"om".equals(normalized) || StringUtils.isAnyBlank(model.getModelPath(), model.getOmModelOutputPath())) {
-                throw new ServiceException("自主训练模型必须具备原始 PT 和 OM 产物");
+            selectedModel = model;
+            boolean audio = isAudioModel(model);
+            if (audio) {
+                if (!"onnx".equals(normalized)) throw new ServiceException("音频模型请使用 ONNX 格式下发");
+                path = audioArtifactPath(model);
+                if (StringUtils.isBlank(path)) throw new ServiceException("该音频模型尚无可下发的 ONNX 产物");
+                if (model.getTrainingId() != null && publicAccess != null) publicAccess.training(model.getTrainingId());
+                training = new AlgorithmTraining();
+                training.setId(model.getTrainingId()); training.setAlgorithmId(model.getAlgorithmId());
+                training.setTenantId(model.getTenantId()); training.setModelOutputPath(model.getModelPath());
+                training.setOnnxModelOutputPath(model.getOnnxModelPath());
+                trainType = AnnotationTaskType.of(model.getAnnotationType()).getModelTask();
+                fileName = deploymentFileName(model.getModelName(), normalized, "model.onnx");
+            } else {
+                if (model.getTrainingId() == null) throw new ServiceException("自主训练模型不存在或缺少训练来源");
+                if (!"om".equals(normalized) || StringUtils.isAnyBlank(model.getModelPath(), model.getOmModelOutputPath())) {
+                    throw new ServiceException("自主训练模型必须具备原始 PT 和 OM 产物");
+                }
+                if (publicAccess != null) publicAccess.training(model.getTrainingId());
+                training = new AlgorithmTraining();
+                training.setId(model.getTrainingId()); training.setAlgorithmId(model.getAlgorithmId());
+                training.setTenantId(model.getTenantId()); training.setModelOutputPath(model.getModelPath());
+                training.setOmModelOutputPath(model.getOmModelOutputPath());
+                AlgorithmTraining source = trainingService.getById(model.getTrainingId());
+                if (source == null || !dispatchAccess.tenant().equals(source.getTenantId())) throw new ServiceException("模型训练来源不存在或无权访问");
+                training.setConfigParams(source.getConfigParams());
+                try { path = artifactService.resolvePath(training, normalized); }
+                catch (java.io.FileNotFoundException ex) { throw new ServiceException("所选模型产物不存在"); }
+                fileName = deploymentFileName(model.getModelName(), normalized, "model.om");
+                try { trainType = cn.hutool.json.JSONUtil.parseObj(training.getConfigParams()).getStr("trainType"); }
+                catch (RuntimeException ex) { throw new ServiceException("训练类型未确认，不能批量部署"); }
             }
-            if (publicAccess != null) publicAccess.training(model.getTrainingId());
-            training = new AlgorithmTraining();
-            training.setId(model.getTrainingId()); training.setAlgorithmId(model.getAlgorithmId());
-            training.setTenantId(model.getTenantId()); training.setModelOutputPath(model.getModelPath());
-            training.setOmModelOutputPath(model.getOmModelOutputPath());
-            AlgorithmTraining source = trainingService.getById(model.getTrainingId());
-            if (source == null || !dispatchAccess.tenant().equals(source.getTenantId())) throw new ServiceException("模型训练来源不存在或无权访问");
-            training.setConfigParams(source.getConfigParams());
-            try { path = artifactService.resolvePath(training, normalized); }
-            catch (java.io.FileNotFoundException ex) { throw new ServiceException("所选模型产物不存在"); }
-            fileName = deploymentFileName(model.getModelName(), normalized, "model.om");
         } else {
             PreparedArtifact artifact = prepareLatestArtifact(algorithmId, normalized);
             training = artifact.training; path = artifact.remotePath;
+            try { trainType = cn.hutool.json.JSONUtil.parseObj(training.getConfigParams()).getStr("trainType"); }
+            catch (RuntimeException ex) { throw new ServiceException("训练类型未确认，不能批量部署"); }
         }
         if (!dispatchAccess.tenant().equals(training.getTenantId())) throw new ServiceException("训练产物不属于当前租户");
-        String trainType;
-        try { trainType = cn.hutool.json.JSONUtil.parseObj(training.getConfigParams()).getStr("trainType"); }
-        catch (RuntimeException ex) { throw new ServiceException("训练类型未确认，不能批量部署"); }
-        if (!"detect".equals(trainType)) throw new ServiceException("当前设备部署入口仅支持已确认的 detect 目标检测训练，请先核实训练类型和设备后处理");
+        boolean audioTask = isAudioModelTask(trainType);
+        if (!audioTask && !"detect".equals(trainType)) {
+            throw new ServiceException("当前设备部署入口仅支持已确认的 detect 目标检测训练或音频 ONNX 模型，请先核实训练类型和设备后处理");
+        }
+        if (audioTask && !"onnx".equals(normalized)) {
+            throw new ServiceException("音频算法设备部署仅支持 ONNX 格式");
+        }
         try {
             RemoteModelArtifactService.ArtifactMetadata metadata = artifactService.inspect(path);
-            ModelClassFileService.ClassFile classes = classFileService.prepare(training);
+            ModelClassFileService.ClassFile classes = audioTask && selectedModel != null
+                ? classFileService.prepareForModel(selectedModel)
+                : classFileService.prepare(training);
             DeploymentSnapshot snapshot = new DeploymentSnapshot();
             snapshot.setAlgorithmId(training.getAlgorithmId()); snapshot.setTrainingId(training.getId());
             snapshot.setModelId(modelId); snapshot.setTenantId(training.getTenantId());
@@ -215,12 +279,15 @@ public class ModelDispatchService {
 
     public String dispatchSnapshot(DeploymentSnapshot snapshot, String deviceId, String requestId) {
         if (!dispatchAccess.tenant().equals(snapshot.getTenantId())) throw new ServiceException("无权访问该批次产物");
-        if (!"detect".equals(snapshot.getTrainType())) throw new ServiceException("该批次的训练类型不兼容当前板端部署");
+        boolean audioTask = isAudioModelTask(snapshot.getTrainType());
+        if (!"detect".equals(snapshot.getTrainType()) && !(audioTask && "onnx".equals(snapshot.getModelType()))) {
+            throw new ServiceException("该批次的训练类型不兼容当前板端部署");
+        }
         if (snapshot.getModelId() != null) {
             AlgorithmModel current = modelService.getById(snapshot.getModelId());
             if (current == null || !dispatchAccess.tenant().equals(current.getTenantId())) throw new ServiceException("锁定模型已删除或无权访问，不能重试");
         }
-        if (publicAccess != null) publicAccess.training(snapshot.getTrainingId());
+        if (snapshot.getTrainingId() != null && publicAccess != null) publicAccess.training(snapshot.getTrainingId());
         return dispatchLocks.run("device:" + snapshot.getTenantId() + ":" + deviceId, () -> {
             DeviceInfo device = dispatchAccess.requireDevice(deviceId, snapshot.getModelType(), true);
             taskService.requireNoActiveTask(deviceId);

@@ -112,7 +112,13 @@ public class VlsAlgorithmController extends BladeController {
             return R.data(shared.modelTargets(new Page<>(options.getCurrent(), options.getSize()), vlsAlgorithm.getName(),
                 vlsAlgorithm.getCategory() == null ? null : vlsAlgorithm.getCategory().getCode()));
         }
-        vlsAlgorithm.setTrainingCategories(forTraining ? AlgorithmCategoryEnum.codesByModality("vision") : null);
+        if (forTraining) {
+            List<String> categories = new java.util.ArrayList<>(AlgorithmCategoryEnum.codesByModality("vision"));
+            categories.addAll(AlgorithmCategoryEnum.codesByModality("audio"));
+            vlsAlgorithm.setTrainingCategories(categories);
+        } else {
+            vlsAlgorithm.setTrainingCategories(null);
+        }
         if (forTraining && shared != null && shared.available()) {
             cn.dev33.satoken.stp.StpUtil.checkPermission("vls:menu:algorithm-training");
             IPage<Algorithm> options = Condition.getPage(query);
@@ -387,9 +393,6 @@ public class VlsAlgorithmController extends BladeController {
 			return R.fail("请选择要部署的设备");
 		}
 
-        Algorithm target = vlsAlgorithmService.getById(algorithmId);
-        if (target == null && shared != null) target = shared.visible(algorithmId);
-        if (target != null && "audio".equals(target.getModality())) return R.fail("音频算法暂不支持下发到视频摄像机");
         boolean success = vlsAlgorithmService.deployAlgorithmToDevices(algorithmId, deviceIds);
 		if (success) {
 			return R.success("算法部署成功");
