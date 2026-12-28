@@ -21,6 +21,10 @@ RATE = 16000
 CHUNK = 1280
 KWS = 'speech_wakeup'
 CLASSIFY = 'sound_classification'
+VOICEPRINT = 'voiceprint_recognition'
+ASR = 'speech_recognition'
+TRANSLATION = 'speech_translation'
+SYNTHESIS = 'speech_synthesis'
 OUTPUT = sys.stdout
 
 
@@ -244,11 +248,239 @@ class Classifier:
         self.buffer = self.buffer[-self.window:]
 
 
+def mel_filterbank(sr=RATE, n_fft=400, n_mels=80):
+    fmin, fmax = 0.0, sr / 2.0
+    mel_min = 2595.0 * math.log10(1.0 + fmin / 700.0)
+    mel_max = 2595.0 * math.log10(1.0 + fmax / 700.0)
+    mels = np.linspace(mel_min, mel_max, n_mels + 2)
+    hz = 700.0 * (10.0 ** (mels / 2595.0) - 1.0)
+    freqs = np.linspace(0.0, fmax, n_fft // 2 + 1)
+    fb = np.zeros((n_mels, n_fft // 2 + 1), dtype=np.float32)
+    for i in range(n_mels):
+        left, center, right = hz[i], hz[i + 1], hz[i + 2]
+        up = (freqs - left) / max(1e-6, center - left)
+        down = (right - freqs) / max(1e-6, right - center)
+        fb[i] = np.maximum(0.0, np.minimum(up, down))
+    return fb
+
+
+_MEL_FB = None
+
+
+def whisper_mel(samples, target_frames=3000):
+    global _MEL_FB
+    if _MEL_FB is None:
+        _MEL_FB = mel_filterbank(RATE, 400, 80)
+    samples = np.asarray(samples, dtype=np.float32)
+    if len(samples) < 400:
+        samples = np.pad(samples, (0, 400 - len(samples)))
+    frames = np.lib.stride_tricks.sliding_window_view(samples, 400)[::160]
+    power = (np.abs(np.fft.rfft(frames * np.hanning(400).astype(np.float32), n=400)) ** 2).T
+    mel = np.matmul(_MEL_FB, power)
+    log_mel = np.log10(np.maximum(mel, 1e-10))
+    log_mel = np.maximum(log_mel, log_mel.max() - 8.0)
+    log_mel = (log_mel + 4.0) / 4.0
+    if target_frames is not None:
+        if log_mel.shape[1] >= target_frames:
+            log_mel = log_mel[:, :target_frames]
+        else:
+            log_mel = np.pad(log_mel, ((0, 0), (0, target_frames - log_mel.shape[1])))
+    return log_mel.astype(np.float32)
+
+
+def log_spec_64(samples, target_frames=None):
+    samples = np.asarray(samples, dtype=np.float32)
+    if len(samples) < 400:
+        samples = np.pad(samples, (0, 400 - len(samples)))
+    frames = np.lib.stride_tricks.sliding_window_view(samples, 400)[::160]
+    mag = np.log1p(np.abs(np.fft.rfft(frames * np.hanning(400).astype(np.float32), n=512))).T.astype(np.float32)
+    rows = np.linspace(0, mag.shape[0] - 1, 64).astype(np.int64)
+    mag = mag[rows]
+    if target_frames is not None:
+        if mag.shape[1] >= target_frames:
+            mag = mag[:, :target_frames]
+        else:
+            mag = np.pad(mag, ((0, 0), (0, target_frames - mag.shape[1])))
+    return mag
+
+
+def ctc_greedy(logits_tv, vocab):
+    ids = np.argmax(logits_tv, axis=-1)
+    chars, prev = [], -1
+    for idx in ids:
+        idx = int(idx)
+        if idx != 0 and idx != prev and idx < len(vocab):
+            chars.append(vocab[idx])
+        prev = idx
+    return ''.join(chars)
+
+
+def griffin_lim(mag, n_fft=512, hop=160, win=400, iterations=24):
+    # mag: [257, T] non-negative magnitude spectrogram
+    bins, frames = mag.shape
+    length = (frames - 1) * hop + win
+    window = np.hanning(win).astype(np.float32)
+    rng = np.random.default_rng(42)
+    phase = np.exp(1j * rng.uniform(-math.pi, math.pi, size=mag.shape)).astype(np.complex64)
+    spectrum = mag.astype(np.float32) * phase
+
+    def istft(spec):
+        signal = np.zeros(length, dtype=np.float32)
+        norm = np.zeros(length, dtype=np.float32)
+        win_sq = window * window
+        for i in range(spec.shape[1]):
+            frame = np.fft.irfft(spec[:, i], n=n_fft)[:win].astype(np.float32)
+            start = i * hop
+            signal[start:start + win] += frame * window
+            norm[start:start + win] += win_sq
+        return np.where(norm > 1e-6, signal / np.maximum(norm, 1e-6), 0.0).astype(np.float32)
+
+    def stft(signal):
+        if len(signal) < length:
+            signal = np.pad(signal, (0, length - len(signal)))
+        out = np.empty((bins, frames), dtype=np.complex64)
+        for i in range(frames):
+            start = i * hop
+            frame = signal[start:start + win] * window
+            out[:, i] = np.fft.rfft(frame, n=n_fft)
+        return out
+
+    wav = istft(spectrum)
+    for _ in range(iterations):
+        est = stft(wav)
+        angle = est / np.maximum(np.abs(est), 1e-8)
+        wav = istft(mag * angle)
+    peak = float(np.max(np.abs(wav))) if len(wav) else 0.0
+    if peak > 1e-6:
+        wav = wav * (0.92 / peak)
+    return wav
+
+
+class VoiceprintEngine:
+    def __init__(self, root, targets, threshold):
+        import onnxruntime as ort
+        model = find(root, '*.onnx')
+        config = configuration(root, model)
+        raw_centroids = config.get('voiceprint_centroids') or {}
+        if not isinstance(raw_centroids, dict) or not raw_centroids:
+            raise ValueError('声纹模型缺少 voiceprint_centroids 向量中心配置')
+        self.names = [str(k) for k in raw_centroids.keys()]
+        mat = np.stack([np.asarray(raw_centroids[k], dtype=np.float32) for k in self.names])
+        norms = np.maximum(np.linalg.norm(mat, axis=1, keepdims=True), 1e-8)
+        self.centroids = mat / norms
+        self.rate = int(config.get('sample_rate', RATE))
+        self.window = round(float(config.get('window_seconds', 1.5)) * RATE)
+        self.hop = round(float(config.get('hop_seconds', 0.5)) * RATE)
+        self.targets, self.threshold = set(targets or []), threshold
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 1
+        options.inter_op_num_threads = 1
+        self.session = ort.InferenceSession(str(model), sess_options=options, providers=['CPUExecutionProvider'])
+        self.input = self.session.get_inputs()[0]
+        self.buffer = np.empty(0, np.float32)
+        self.next_end = self.window
+
+    def infer(self, samples, offset):
+        waveform = resample(samples, RATE, self.rate)
+        spec = log_spec_64(waveform, dimension(self.input.shape[-1], 151))[None, None].astype(np.float32)
+        emb = np.asarray(self.session.run(None, {self.input.name: spec})[0], dtype=np.float32).reshape(-1)
+        emb = emb / max(1e-8, float(np.linalg.norm(emb)))
+        sims = np.matmul(self.centroids, emb)
+        matches = []
+        for idx, sim in enumerate(sims):
+            score = max(0.0, min(1.0, float(sim)))
+            label = self.names[idx]
+            if score >= self.threshold and (not self.targets or label in self.targets):
+                matches.append({'label': label, 'confidence': score, 'offsetMs': offset * 1000 // RATE})
+        return sorted(matches, key=lambda match: -match['confidence'])
+
+    def feed(self, samples, end):
+        self.buffer = np.concatenate((self.buffer, samples))
+        while self.next_end <= end:
+            stop = len(self.buffer) - (end - self.next_end)
+            matches = self.infer(self.buffer[stop - self.window:stop], self.next_end)
+            self.next_end += self.hop
+            if matches:
+                yield matches
+        self.buffer = self.buffer[-self.window:]
+
+
+def transcribe(task, root, samples):
+    import onnxruntime as ort
+    model = find(root, '*.onnx')
+    config = configuration(root, model)
+    vocab = config.get('vocab') or []
+    arch = config.get('audio_arch') or 'conv_bigru_ctc'
+    if not isinstance(vocab, list) or not vocab:
+        raise ValueError('语音识别/翻译模型缺少 vocab 词表配置')
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 1
+    options.inter_op_num_threads = 1
+    sess = ort.InferenceSession(str(model), sess_options=options, providers=['CPUExecutionProvider'])
+    inp = sess.get_inputs()[0]
+    if arch == 'whisper_encoder_ctc':
+        mel = whisper_mel(samples, 3000)[None].astype(np.float32)
+        logits = np.asarray(sess.run(None, {inp.name: mel})[0], dtype=np.float32)
+        used = max(1, min(logits.shape[1], int(len(samples) / 320) + 2))
+        text = ctc_greedy(logits[0, :used], vocab)
+    else:
+        spec = log_spec_64(samples, None)[None, None].astype(np.float32)
+        logits = np.asarray(sess.run(None, {inp.name: spec})[0], dtype=np.float32)
+        text = ctc_greedy(logits[0], vocab)
+    return text, str(config.get('target_language') or 'zh-CN')
+
+
+def synthesize_wav(args):
+    import onnxruntime as ort
+    root = Path(args.model_dir)
+    model = find(root, '*.onnx')
+    config = configuration(root, model)
+    vocab = config.get('vocab') or []
+    avg_fpc = float(config.get('avg_frames_per_char') or 8.0)
+    if not isinstance(vocab, list) or len(vocab) < 2:
+        raise ValueError('语音合成模型缺少 vocab 词表配置')
+    text = (args.text or '').strip()
+    if not text:
+        raise ValueError('合成文本不能为空')
+    char_to_id = {ch: i for i, ch in enumerate(vocab)}
+    ids = [char_to_id.get(ch, 1) for ch in text] or [1]
+    target_frames = max(16, min(2000, int(round(len(ids) * max(2.0, avg_fpc)))))
+    positions = np.linspace(0, len(ids) - 1, target_frames).round().astype(np.int64)
+    frame_tokens = np.asarray([[ids[int(p)] for p in positions]], dtype=np.int64)
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 1
+    options.inter_op_num_threads = 1
+    sess = ort.InferenceSession(str(model), sess_options=options, providers=['CPUExecutionProvider'])
+    inp = sess.get_inputs()[0]
+    log_mag = np.asarray(sess.run(None, {inp.name: frame_tokens})[0], dtype=np.float32)[0]
+    if not np.isfinite(log_mag).all():
+        raise ValueError('语音合成模型输出无效')
+    mag = np.expm1(np.clip(log_mag, 0.0, 12.0))
+    wav = griffin_lim(mag, n_fft=512, hop=160, win=400, iterations=24)
+    pcm = np.clip(wav * 32767.0, -32768, 32767).astype('<i2').tobytes()
+    out_path = Path(args.wav_out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(out_path), 'wb') as wf:
+        wf.setparams((1, 2, RATE, 0, 'NONE', 'not compressed'))
+        wf.writeframes(pcm)
+    emit(wavPath=str(out_path), wavSize=out_path.stat().st_size,
+         durationMs=len(wav) * 1000 // RATE, sampleRate=RATE)
+
+
+def has_sherpa_bundle(root):
+    return any(root.rglob('tokens.txt')) and any(root.rglob('encoder*.onnx'))
+
+
 def detector(task, root, text, targets, threshold):
     if task == KWS:
-        return Spotter(root, text, threshold)
+        if has_sherpa_bundle(root):
+            return Spotter(root, text, threshold)
+        words = [part.strip() for part in re.split('[,，\r\n]', text or '') if part.strip()]
+        return Classifier(root, words or targets, threshold)
     if task == CLASSIFY and isinstance(targets, list):
         return Classifier(root, targets, threshold)
+    if task == VOICEPRINT and isinstance(targets, list):
+        return VoiceprintEngine(root, targets, threshold)
     raise ValueError('invalid task or labels')
 
 
@@ -270,10 +502,26 @@ def test_file(args):
     count = len(samples)
     if not count:
         raise ValueError('empty audio')
+    duration_ms = count * 1000 // RATE
+    if args.task in (ASR, TRANSLATION):
+        text, target_lang = transcribe(args.task, Path(args.model_dir), samples)
+        matches = [{'label': text, 'confidence': None, 'offsetMs': 0}] if text else []
+        payload = dict(triggered=bool(text), matches=matches, durationMs=duration_ms,
+                       sampleRate=RATE, channels=1,
+                       actualPreSeconds=0.0, actualPostSeconds=0.0,
+                       clipPath=None, clipSha256=None, clipSize=None, clipDurationMs=None)
+        if args.task == ASR:
+            payload['transcript'] = text
+        else:
+            payload['transcript'] = ''
+            payload['translatedText'] = text
+            payload['targetLanguage'] = target_lang
+        emit(**payload)
+        return
     engine = detector(args.task, Path(args.model_dir), args.keywords_text,
                       json.loads(args.target_labels_json), args.threshold)
     matches = []
-    if args.task == KWS:
+    if args.task == KWS and isinstance(engine, Spotter):
         padded = np.pad(samples, (0, int(0.8 * RATE)))
         for start in range(0, len(padded), CHUNK):
             for group in engine.feed(padded[start:start + CHUNK], min(start + CHUNK, count - 1)):
@@ -295,8 +543,11 @@ def test_file(args):
         right = min(count, trigger + args.post_sec * RATE)
         pcm = np.clip(samples[left:right] * 32768, -32768, 32767).astype('<i2').tobytes() if args.clip_out else None
         evidence = clip(args.clip_out, pcm, trigger - left, right - trigger)
-    emit(triggered=bool(matches), matches=matches, durationMs=count * 1000 // RATE,
-         sampleRate=RATE, channels=1, **evidence)
+    extra = {}
+    if args.task == VOICEPRINT and matches:
+        extra['speaker'] = matches[0]['label']
+    emit(triggered=bool(matches), matches=matches, durationMs=duration_ms,
+         sampleRate=RATE, channels=1, **extra, **evidence)
 
 
 class Capture:
@@ -399,7 +650,7 @@ def main():
     commands.add_parser('probe')
     commands.add_parser('stream').add_argument('--config', type=Path, required=True)
     test = commands.add_parser('test-file')
-    test.add_argument('--task', choices=(KWS, CLASSIFY), required=True)
+    test.add_argument('--task', choices=(KWS, CLASSIFY, VOICEPRINT, ASR, TRANSLATION), required=True)
     test.add_argument('--model-dir', required=True)
     test.add_argument('--input', required=True)
     test.add_argument('--keywords-text', default='')
@@ -408,6 +659,10 @@ def main():
     test.add_argument('--clip-out')
     test.add_argument('--pre-sec', type=int, default=5)
     test.add_argument('--post-sec', type=int, default=5)
+    synth = commands.add_parser('synthesize')
+    synth.add_argument('--model-dir', required=True)
+    synth.add_argument('--text', required=True)
+    synth.add_argument('--wav-out', required=True)
     args = parser.parse_args()
     if args.command == 'probe':
         probe()
@@ -421,6 +676,9 @@ def main():
         import numpy as np
         return stream(config)
     import numpy as np
+    if args.command == 'synthesize':
+        synthesize_wav(args)
+        return 0
     test_file(args)
     return 0
 

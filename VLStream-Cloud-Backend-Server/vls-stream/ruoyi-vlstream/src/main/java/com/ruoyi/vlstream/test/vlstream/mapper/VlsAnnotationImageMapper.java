@@ -72,14 +72,14 @@ public interface VlsAnnotationImageMapper extends BaseMapper<AnnotationImage> {
 	 * datasetIDQuery list ( old interface, annotation_id)
 	 */
 	@ResultMap("AnnotationImageResultMap")
-	@Select("SELECT * FROM vls_annotation_image WHERE annotation_id = #{annotationId} AND is_deleted = 0 AND media_type = 'image' AND quality_status != 'excluded' ORDER BY create_time DESC")
+	@Select("SELECT * FROM vls_annotation_image WHERE annotation_id = #{annotationId} AND is_deleted = 0 AND media_type IN ('image', 'audio') AND COALESCE(quality_status, '') != 'excluded' ORDER BY create_time DESC")
 	List<AnnotationImage> selectByDatasetId(Long annotationId);
 
 	/**
 	 * annotation item IDQuery list
 	 */
 	@ResultMap("AnnotationImageResultMap")
-	@Select("SELECT * FROM vls_annotation_image WHERE annotation_id = #{annotationId} AND is_deleted = 0 AND media_type = 'image' AND quality_status != 'excluded' ORDER BY create_time DESC")
+	@Select("SELECT * FROM vls_annotation_image WHERE annotation_id = #{annotationId} AND is_deleted = 0 AND media_type IN ('image', 'audio') AND COALESCE(quality_status, '') != 'excluded' ORDER BY create_time DESC")
 	List<AnnotationImage> selectByAnnotationId(@Param("annotationId") Long annotationId);
 
 	/**
@@ -109,7 +109,7 @@ public interface VlsAnnotationImageMapper extends BaseMapper<AnnotationImage> {
 	 * Count active images in an annotation project.
 	 */
 	@Select("SELECT COUNT(*) FROM vls_annotation_image " +
-		"WHERE annotation_id = #{annotationId} AND is_deleted = 0 AND media_type = 'image' AND quality_status != 'excluded'")
+		"WHERE annotation_id = #{annotationId} AND is_deleted = 0 AND media_type IN ('image', 'audio') AND COALESCE(quality_status, '') != 'excluded'")
 	int countActiveImages(@Param("annotationId") Long annotationId);
 
 	/**

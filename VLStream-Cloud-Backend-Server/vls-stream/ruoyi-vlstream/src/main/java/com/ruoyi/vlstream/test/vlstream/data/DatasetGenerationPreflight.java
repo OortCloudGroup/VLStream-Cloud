@@ -23,21 +23,51 @@ public class DatasetGenerationPreflight {
     }
 
     public DatasetGenerationReport check(Long id, DatasetSnapshot current) throws IOException {
-        requireVision(current);
         DatasetGenerationReport report = new DatasetGenerationReport();
         report.setDatasetId(id.toString()); report.setOriginalJson(json.writeValueAsString(current));
         DatasetSnapshot prepared = json.readValue(report.getOriginalJson(), DatasetSnapshot.class);
         report.setPrepared(prepared);
+        AnnotationTaskType taskType = AnnotationTaskType.of(prepared.getAnnotationType());
+        boolean audioProject = taskType.isAudio();
         Map<Long, List<AnnotationInstance>> annotations = prepared.getInstances().stream().collect(Collectors.groupingBy(AnnotationInstance::getImageId));
         YoloDatasetWriter writer = new YoloDatasetWriter(json);
         TrainingDatasetLayout layout = new TrainingDatasetLayout(prepared.getAnnotationType(), prepared.getLabels());
-        List<AnnotationImage> eligible = prepared.getSamples().stream().filter(DatasetPartitioner::usable)
+        List<AnnotationImage> eligible = prepared.getSamples().stream().filter(s -> DatasetPartitioner.usable(s, audioProject))
             .filter(s -> annotations.containsKey(s.getId())).collect(Collectors.toList());
-        byte[] buffer = new byte[32768];
+        byte[] buffer = new byte[65536];
         for (AnnotationImage sample : eligible) {
             report.setCheckedImages(report.getCheckedImages() + 1);
             int previousErrorCount = report.getErrors().size();
             try {
+                List<AnnotationInstance> values = annotations.get(sample.getId());
+                if (audioProject) {
+                    java.nio.file.Path temp = java.nio.file.Files.createTempFile("vls-audio-check-", ".tmp");
+                    try {
+                        long size = 0;
+                        try (InputStream input = media.read(sample.getLocalPath()); OutputStream output = java.nio.file.Files.newOutputStream(temp)) {
+                            int count;
+                            while ((count = input.read(buffer)) != -1) {
+                                size += count;
+                                if (size > AudioMedia.LIMIT) throw new ServiceException("音频不能超过 4 GiB");
+                                output.write(buffer, 0, count);
+                            }
+                        }
+                        SampleMediaInspector.Inspection audio = inspector.inspectFile(sample.getOriginalName(), temp);
+                        if (!"audio".equals(audio.getMediaType())) throw new ServiceException("音频项目只支持音频文件");
+                        if ((sample.getFileSize() != null && sample.getFileSize() != size)
+                            || (sample.getContentSha256() != null && !sample.getContentSha256().isEmpty() && !sample.getContentSha256().equalsIgnoreCase(audio.getSha256())))
+                            throw new ServiceException("音频内容或大小与样本记录不一致");
+                        sample.setContentSha256(audio.getSha256());
+                        sample.setFileSize(size);
+                        if (audio.getDurationMs() != null) sample.setMediaDurationMs(audio.getDurationMs());
+                        String ext = sample.getOriginalName().substring(sample.getOriginalName().lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+                        layout.audioPath(sample.getId(), ext, "train");
+                        layout.audioAnnotations(sample.getId(), values, audio.getDurationMs());
+                    } finally {
+                        java.nio.file.Files.deleteIfExists(temp);
+                    }
+                    continue;
+                }
                 byte[] bytes;
                 try (InputStream input = media.read(sample.getLocalPath()); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
                     int count;
@@ -55,7 +85,6 @@ public class DatasetGenerationPreflight {
                     || (sample.getMediaHeight() != null && sample.getMediaHeight() > 0 && sample.getMediaHeight() != image.getHeight()))
                     throw new ServiceException("图片内容、大小或尺寸与样本记录不一致");
                 sample.setContentSha256(image.getSha256()); sample.setMediaWidth(image.getWidth()); sample.setMediaHeight(image.getHeight());
-                List<AnnotationInstance> values = annotations.get(sample.getId());
                 if ("object_detection".equals(prepared.getAnnotationType())) {
                     for (AnnotationInstance instance : values) {
                         try {
@@ -72,7 +101,7 @@ public class DatasetGenerationPreflight {
                 layout.annotations(sample.getId(), "train", values, image.getWidth(), image.getHeight());
             } catch (Exception ex) {
                 if (report.getErrors().size() == previousErrorCount)
-                    report.getErrors().add(issue(sample, null, ex instanceof ServiceException ? ex.getMessage() : "图片读取或解码失败，请检查原始文件", null, null));
+                    report.getErrors().add(issue(sample, null, ex instanceof ServiceException ? ex.getMessage() : (audioProject ? "音频读取或校验失败，请检查原始文件" : "图片读取或解码失败，请检查原始文件"), null, null));
             }
         }
         if (!report.getErrors().isEmpty()) { report.setStatus("BLOCKED"); return report; }
@@ -90,7 +119,7 @@ public class DatasetGenerationPreflight {
             Map<Long, String> classes = new HashMap<>();
             annotations.forEach((imageId, values) -> classes.put(imageId, values.get(0).getLabelId().toString()));
             DataRequests.Split request = new DataRequests.Split();
-            if ("image_classification".equals(prepared.getAnnotationType())) request.setMode("stratified");
+            if ("image_classification".equals(prepared.getAnnotationType()) || taskType.isAudioLabel()) request.setMode("stratified");
             Map<Long, String> partition = DatasetPartitioner.partition(eligible, classes, request);
             eligible.forEach(s -> s.setDatasetSplit(partition.get(s.getId())));
             report.setRepartitioned(true);

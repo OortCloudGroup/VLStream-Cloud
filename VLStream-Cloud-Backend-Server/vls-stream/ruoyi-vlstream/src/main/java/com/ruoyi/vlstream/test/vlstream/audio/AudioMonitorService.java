@@ -151,6 +151,9 @@ public class AudioMonitorService {
         if (candidates.isEmpty() || candidates.get(0).getCategory() == null) throw new ServiceException("请选择有权使用的音频算法");
         Algorithm algorithm = candidates.get(0);
         String task = AudioLocalModelRuntime.task(algorithm.getCategory().getCode());
+        if (!Arrays.asList(AudioLocalModelRuntime.WAKEUP, AudioLocalModelRuntime.CLASSIFICATION, AudioLocalModelRuntime.VOICEPRINT).contains(task)) {
+            throw new ServiceException("实时音频监听仅支持语音唤醒、声音分类和声纹识别");
+        }
         AlgorithmModel model = runtime.requireModel(input.modelId, task);
         ObjectNode snapshot = json.createObjectNode().put("modelId", String.valueOf(model.getId()))
             .put("modelName", model.getModelName()).put("version", model.getVersion()).put("algorithmName", algorithm.getName());

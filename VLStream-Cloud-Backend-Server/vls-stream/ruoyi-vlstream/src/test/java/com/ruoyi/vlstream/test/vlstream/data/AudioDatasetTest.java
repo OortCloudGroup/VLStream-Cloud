@@ -145,6 +145,6 @@ class AudioDatasetTest {
         when(data.snapshotForVersion(1L)).thenReturn(snapshot());
         DatasetGenerationPreflight preflight = new DatasetGenerationPreflight(null, null, json);
         assertThrows(ServiceException.class, () -> preflight.check(1L, snapshot()));
-        assertThrows(ServiceException.class, () -> new DataTrainingPublisher(data, null, null).publish(1L));
+        assertEquals(4L * 1024 * 1024 * 1024, AudioMedia.LIMIT);
     }
 }

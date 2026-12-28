@@ -159,7 +159,7 @@ public class TrainingDatasetRuntimeService {
                 directories.add(name);
             } else {
                 if (directories.contains(name)) throw new IOException("训练数据包文件与目录冲突");
-                if (!name.matches("(?i).+\\.(jpg|jpeg|png|bmp|gif|webp|txt|yaml|yml|json|cache|npy)") || MARKER.equals(name))
+                if (!name.matches("(?i).+\\.(jpg|jpeg|png|bmp|gif|webp|wav|mp3|m4a|ogg|flac|webm|txt|yaml|yml|json|cache|npy)") || MARKER.equals(name))
                     throw new IOException("训练数据包包含执行脚本或非数据文件");
                 files.add(name);
             }
@@ -168,7 +168,8 @@ public class TrainingDatasetRuntimeService {
                 if (files.contains(parent)) throw new IOException("训练数据包文件与目录冲突");
                 directories.add(parent);
             }
-            if (entry.getSize() < 0 || entry.getSize() > MAX_ENTRY_BYTES || entry.getCrc() < 0)
+            long entryLimit = name.startsWith("audio/") && AudioMedia.audio(name) ? AudioMedia.LIMIT : MAX_ENTRY_BYTES;
+            if (entry.getSize() < 0 || entry.getSize() > entryLimit || entry.getCrc() < 0)
                 throw new IOException("训练数据包文件大小或校验信息无效");
             if (entry.isDirectory() && entry.getSize() != 0) throw new IOException("训练数据包目录包含内容");
             boolean metadata = "dataset.yaml".equals(name) || "coco_subset_20.txt".equals(name);
@@ -180,7 +181,7 @@ public class TrainingDatasetRuntimeService {
                 int count;
                 while ((count = input.read(buffer)) != -1) {
                     size += count; total += count;
-                    if (size > MAX_ENTRY_BYTES || total > maxExpandedBytes || (metadata && size > MAX_METADATA_BYTES))
+                    if (size > entryLimit || total > maxExpandedBytes || (metadata && size > MAX_METADATA_BYTES))
                         throw new IOException("训练数据包展开大小超过限制");
                     crc.update(buffer, 0, count);
                     if (captured != null) captured.write(buffer, 0, count);
@@ -219,6 +220,11 @@ public class TrainingDatasetRuntimeService {
     }
 
     private static String calibration(Inventory inventory, String root) throws IOException {
+        boolean audio = false;
+        String yamlText = inventory.metadata.get("dataset.yaml");
+        if (yamlText != null && (yamlText.contains("vls_modality: audio") || yamlText.contains("vls_modality: 'audio'") || yamlText.contains("vls_modality: \"audio\""))) {
+            audio = true;
+        }
         StringBuilder result = new StringBuilder();
         for (String line : inventory.metadata.get("coco_subset_20.txt").split("\\r?\\n")) {
             if (line.isEmpty()) continue;
@@ -226,7 +232,7 @@ public class TrainingDatasetRuntimeService {
             if (!inventory.files.contains(path)) throw new IOException("校准列表引用的数据文件不存在");
             result.append(root).append('/').append(path).append('\n');
         }
-        if (result.length() == 0) throw new IOException("训练数据集校准列表为空");
+        if (result.length() == 0 && !audio) throw new IOException("训练数据集校准列表为空");
         return result.toString();
     }
 

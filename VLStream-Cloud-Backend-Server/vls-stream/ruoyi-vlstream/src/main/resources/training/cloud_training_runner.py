@@ -193,6 +193,11 @@ def validation_metrics(output, kind):
         if report.get('annotationType') != kind:
             return {}
         raw = report.get('metrics', {})
+        if kind in ('sound_classification', 'speech_wakeup', 'voiceprint_recognition',
+                    'speech_recognition', 'speech_translation', 'speech_synthesis'):
+            audio_keys = ('accuracy', 'precision', 'recall', 'f1', 'cer', 'mel_l1', 'val_loss')
+            return {name: float(raw[name]) for name in audio_keys
+                    if type(raw.get(name)) in (int, float) and math.isfinite(raw[name]) and raw[name] >= 0}
         suffix = '(M)' if kind == 'instance_segmentation' else '(B)'
         keys = {'precision': 'metrics/precision' + suffix, 'recall': 'metrics/recall' + suffix,
                 'map50': 'metrics/mAP50' + suffix, 'map': 'metrics/mAP50-95' + suffix}
@@ -206,6 +211,12 @@ def validation_metrics(output, kind):
         return {}
 
 
+AUDIO_TASKS = {
+    'sound_classification', 'speech_wakeup', 'voiceprint_recognition',
+    'speech_recognition', 'speech_translation', 'speech_synthesis',
+}
+
+
 def train(config_path, config):
     root = config_path.parent
     try:
@@ -217,13 +228,56 @@ def train(config_path, config):
         os.environ['YOLO_CONFIG_DIR'] = str(Path(config['workDir']) / 'config/ultralytics')
         os.environ['MPLCONFIGDIR'] = str(Path(config['workDir']) / 'config/matplotlib')
         os.environ['XDG_CACHE_HOME'] = str(Path(config['workDir']) / 'cache')
-        # Expose only the selected GPU so all four training implementations address the same device.
+        # Expose only the selected GPU so all training implementations address the same device.
         os.environ['CUDA_VISIBLE_DEVICES'] = str(config['gpuIndex'])
         if config.get('sharedQueue'):
             import site
             if site.ENABLE_USER_SITE:
                 raise ValueError('共享训练必须禁用Python用户级包，未执行训练')
         import torch
+        kind, model = config['annotationType'], config['model']
+        dataset = str(root / 'dataset/dataset.yaml')
+        if kind in AUDIO_TASKS:
+            if not torch.cuda.is_available():
+                raise ValueError('需要可用 CUDA 运行音频 GPU 训练')
+            if config.get('sharedQueue'):
+                import platform
+                import torchvision
+                import ultralytics
+                proof = config['sharedQueue']['runtime']
+                actual = dict(python=platform.python_version(), torch=torch.__version__, torchvision=torchvision.__version__, cudaVersion=torch.version.cuda, ultralytics=ultralytics.__version__)
+                if actual != proof:
+                    raise ValueError('共享GPU运行环境与本轮已验证快照不一致，未执行训练')
+            from validate_audio_dataset import validate as validate_audio
+            from audio_training_runtime import train as run_audio_training
+            validate_audio(dataset, model, kind, str(config['datasetId']))
+
+            def progress(_stage, epoch, total):
+                write_json(root / 'progress.json', dict(epoch=epoch, progress=min(98, int(epoch * 98 / max(1, total)))))
+
+            output = root / 'output'
+            model_path = Path(run_audio_training(
+                kind, model, dataset, str(output), config['epochs'], config['batchSize'],
+                work_dir=config['workDir'], device='cuda:0', progress_cb=progress,
+            )).resolve()
+            expected_pt = (output / 'weights/best.pt').resolve()
+            expected_onnx = (output / 'weights/best.onnx').resolve()
+            expected_yaml = (output / 'weights/data.yaml').resolve()
+            if model_path != expected_pt or not expected_pt.is_file() or not expected_pt.stat().st_size:
+                raise ValueError('本轮音频 PT 产物不存在或路径不匹配')
+            if not expected_onnx.is_file() or not expected_onnx.stat().st_size:
+                raise ValueError('本轮音频 ONNX 产物不存在或为空')
+            if not expected_yaml.is_file() or not expected_yaml.stat().st_size:
+                raise ValueError('本轮音频类别 YAML 不存在或为空')
+            write_json(root / 'result.json', dict(
+                state='SUCCEEDED', message='音频训练完成，等待模型与 ONNX 回存',
+                sha256=sha256(expected_pt), size=expected_pt.stat().st_size,
+                onnxSha256=sha256(expected_onnx), onnxSize=expected_onnx.stat().st_size,
+                classesSha256=sha256(expected_yaml), classesSize=expected_yaml.stat().st_size,
+                metrics=validation_metrics(output, kind),
+            ))
+            print('Audio training complete', flush=True)
+            return
         import ultralytics
         from four_task_runtime import train as run_training
         if ultralytics.__version__ != '8.3.240' or not torch.cuda.is_available():
@@ -237,8 +291,6 @@ def train(config_path, config):
                 raise ValueError('共享GPU运行环境与本轮已验证快照不一致，未执行训练')
             if any(not Path(module.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()) for module in (torch,torchvision,ultralytics)):
                 raise ValueError('共享训练依赖必须属于所选独立Python环境')
-        dataset = str(root / 'dataset/dataset.yaml')
-        kind, model = config['annotationType'], config['model']
         if model.startswith('@preset/'):
             from check_cloud_environment import cached_weights
             cached_weights(Path(config['workDir']))

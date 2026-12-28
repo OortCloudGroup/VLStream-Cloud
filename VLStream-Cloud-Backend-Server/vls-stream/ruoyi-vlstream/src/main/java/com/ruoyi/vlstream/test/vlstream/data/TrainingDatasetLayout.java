@@ -32,10 +32,19 @@ public final class TrainingDatasetLayout {
     }
 
     public List<String> directories() {
+        if (type.isAudio()) return new ArrayList<>(Arrays.asList("audio/train", "audio/val", "annotations"));
         List<String> result = new ArrayList<>(Arrays.asList("images/train", "images/val", "images/predict", "labels/train", "labels/val", "annotations", "masks"));
         if (type == AnnotationTaskType.CLASSIFICATION) for (String split : Arrays.asList("train", "val"))
             for (int index = 0; index < names.size(); index++) result.add("classification/" + split + "/" + classDirectory(index));
         return result;
+    }
+
+    public String audioPath(Long id, String extension, String split) {
+        if (!type.isAudio() || !Arrays.asList("train", "val").contains(split)
+            || !Arrays.asList("wav", "mp3", "m4a", "ogg", "flac", "webm").contains(extension)) {
+            throw new ServiceException("音频训练文件路径参数无效");
+        }
+        return "audio/" + split + "/" + id + "." + extension;
     }
 
     public String imagePath(Long id, String extension, String split, List<AnnotationInstance> annotations) {
@@ -48,6 +57,7 @@ public final class TrainingDatasetLayout {
     }
 
     public Map<String, byte[]> annotations(Long id, String split, List<AnnotationInstance> annotations, int width, int height) {
+        if (type.isAudio()) return audioAnnotations(id, annotations, null);
         Map<String, byte[]> files = new LinkedHashMap<>();
         if (type == AnnotationTaskType.DETECTION) {
             files.put("labels/" + split + "/" + id + ".txt", detection.labels(annotations, classes, width, height).getBytes(StandardCharsets.UTF_8));
@@ -80,6 +90,24 @@ public final class TrainingDatasetLayout {
         return files;
     }
 
+    public Map<String, byte[]> audioAnnotations(Long id, List<AnnotationInstance> annotations, Long durationMs) {
+        if (!type.isAudio()) throw new ServiceException("当前任务不是音频类型");
+        List<SmartAnnotationRequests.Box> regions = AnnotationPayloads.read(type.getCode(), annotations, json);
+        AnnotationPayloads.validateAudio(type, regions, durationMs);
+        List<Map<String, Object>> targets = new ArrayList<>();
+        for (SmartAnnotationRequests.Box region : regions) {
+            Integer classIndex = classes.get(region.getLabelId());
+            if (classIndex == null) throw new ServiceException("音频标注引用了缺失的类别");
+            Map<String, Object> target = AnnotationPayloads.content(type.getCode(), region);
+            target.put("classIndex", classIndex);
+            target.put("className", names.get(classIndex));
+            target.put("labelId", String.valueOf(region.getLabelId()));
+            if (region.getConfidence() != null) target.put("confidence", region.getConfidence());
+            targets.add(target);
+        }
+        return Collections.singletonMap("annotations/" + id + ".json", encode(targets).getBytes(StandardCharsets.UTF_8));
+    }
+
     public Map<String, Object> sample(Long id, String path, String split, int width, int height, String sha) {
         Map<String, Object> sample = DataManagementService.map("id", id.toString(), "path", path, "split", split, "width", width, "height", height, "sha256", sha);
         if (!"predict".equals(split)) sample.put("target", type == AnnotationTaskType.SEMANTIC_SEGMENTATION ? "masks/" + id + ".png"
@@ -87,14 +115,25 @@ public final class TrainingDatasetLayout {
         return sample;
     }
 
+    public Map<String, Object> audioSample(Long id, String path, String split, Long durationMs, Integer sampleRate, Integer channels, String sha) {
+        Map<String, Object> sample = DataManagementService.map("id", id.toString(), "path", path, "split", split,
+            "durationMs", durationMs, "sampleRate", sampleRate, "channels", channels, "sha256", sha,
+            "target", "annotations/" + id + ".json");
+        return sample;
+    }
+
     public String yaml(String root) {
+        if (type.isAudio()) {
+            return "path: " + encode(root) + "\ntrain: audio/train\nval: audio/val\nnc: " + names.size() + "\nnames: " + encode(names)
+                + "\nannotation_type: " + type.getCode() + "\nvls_modality: audio\nvls_format: 2\n";
+        }
         String prefix = type == AnnotationTaskType.CLASSIFICATION ? "classification" : "images";
         return "path: " + encode(root) + "\ntrain: " + prefix + "/train\nval: " + prefix + "/val\nnc: " + names.size() + "\nnames: " + encode(names)
             + "\nannotation_type: " + type.getCode() + "\nvls_format: 2\n";
     }
 
     public String manifest(Long datasetId, String tenant, List<Map<String, Object>> samples) {
-        return encode(DataManagementService.map("format", 2, "datasetId", datasetId.toString(), "tenantId", tenant, "annotationType", type.getCode(), "names", names, "samples", samples));
+        return encode(DataManagementService.map("format", 2, "modality", type.getModality(), "datasetId", datasetId.toString(), "tenantId", tenant, "annotationType", type.getCode(), "names", names, "samples", samples));
     }
 
     private String classDirectory(int index) { return String.format(Locale.ROOT, "c%06d", index); }

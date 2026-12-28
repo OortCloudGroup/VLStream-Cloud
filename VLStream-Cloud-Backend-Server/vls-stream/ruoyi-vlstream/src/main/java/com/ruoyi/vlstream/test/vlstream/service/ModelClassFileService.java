@@ -2,8 +2,10 @@ package com.ruoyi.vlstream.test.vlstream.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType;
 import com.ruoyi.vlstream.test.vlstream.data.TrainingDatasetArtifact;
 import com.ruoyi.vlstream.test.vlstream.data.TrainingDatasetArtifactService;
+import com.ruoyi.vlstream.test.vlstream.pojo.entity.AlgorithmModel;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.AlgorithmTraining;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -21,6 +23,8 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -45,6 +49,101 @@ public class ModelClassFileService {
 
     public static String storagePath(String ptPath) {
         return ptPath + ".vls-classes.yaml";
+    }
+
+    public static void validateAudioYaml(String content) throws IOException {
+        validate(content);
+    }
+
+    public ClassFile prepareForModel(AlgorithmModel model) throws IOException {
+        if (model == null) throw new IOException("模型不存在");
+        boolean audio = AnnotationTaskType.isAudioCode(model.getAnnotationType());
+        if (model.getTrainingId() != null) {
+            if (audio && model.getOnnxModelPath() != null && !model.getOnnxModelPath().trim().isEmpty()) {
+                String onnxClassPath = storagePath(model.getOnnxModelPath().trim());
+                ModelArtifactObjectStore.StoredArtifact stored = objectStore == null ? null : objectStore.find(onnxClassPath);
+                if (stored != null) {
+                    if (stored.getFileSize() > MAX_BYTES) throw new IOException("类别元数据文件超过 1 MiB");
+                    String content = read(onnxClassPath);
+                    validate(content);
+                    byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+                    if (!sha256(bytes).equals(stored.getSha256())) throw new IOException("MinIO 类别文件校验失败");
+                    return new ClassFile(stored.getFileName(), content, bytes.length, stored.getSha256());
+                }
+            }
+            AlgorithmTraining snapshot = new AlgorithmTraining();
+            snapshot.setId(model.getTrainingId());
+            snapshot.setTenantId(model.getTenantId());
+            snapshot.setAlgorithmId(model.getAlgorithmId());
+            snapshot.setModelOutputPath(model.getModelPath());
+            snapshot.setOnnxModelOutputPath(model.getOnnxModelPath());
+            snapshot.setOmModelOutputPath(model.getOmModelOutputPath());
+            return prepare(snapshot);
+        }
+        if (!audio) throw new IOException("仅音频导入模型支持无训练来源下发");
+        String modelPath = model.getModelPath() == null ? "" : model.getModelPath().trim();
+        ModelArtifactObjectStore.StoredArtifact stored = objectStore == null || modelPath.isEmpty() ? null : objectStore.find(storagePath(modelPath));
+        String content;
+        String fileName = "data.yaml";
+        if (stored != null) {
+            if (stored.getFileSize() > MAX_BYTES) throw new IOException("类别元数据文件超过 1 MiB");
+            String raw = read(storagePath(modelPath));
+            byte[] rawBytes = raw.getBytes(StandardCharsets.UTF_8);
+            if (!sha256(rawBytes).equals(stored.getSha256())) throw new IOException("MinIO 类别文件校验失败");
+            content = normalizeAudioConfig(raw, model);
+        } else {
+            Map<String, Object> minimal = new LinkedHashMap<>();
+            minimal.put("nc", 1);
+            minimal.put("names", Collections.singletonList(model.getModelName() == null || model.getModelName().trim().isEmpty() ? "audio" : model.getModelName().trim()));
+            minimal.put("vls_modality", "audio");
+            minimal.put("vls_task", model.getAnnotationType());
+            DumperOptions dumper = new DumperOptions();
+            dumper.setDefaultFlowStyle(DumperOptions.FlowStyle.BLOCK);
+            dumper.setAllowUnicode(true);
+            content = new Yaml(dumper).dump(minimal);
+        }
+        validate(content);
+        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > MAX_BYTES) throw new IOException("类别元数据文件超过 1 MiB");
+        return new ClassFile(fileName, content, bytes.length, sha256(bytes));
+    }
+
+    private static String normalizeAudioConfig(String raw, AlgorithmModel model) throws IOException {
+        Map<String, Object> map = new LinkedHashMap<>();
+        String trimmed = raw.trim();
+        if (trimmed.startsWith("{")) {
+            JsonNode node = JSON.readTree(trimmed);
+            if (!node.isObject()) throw new IOException("音频配置 JSON 必须是对象");
+            map.putAll(JSON.convertValue(node, Map.class));
+        } else {
+            for (Map.Entry<?, ?> entry : parse(raw).entrySet()) {
+                map.put(String.valueOf(entry.getKey()), entry.getValue());
+            }
+        }
+        if (!map.containsKey("names") && map.containsKey("labels")) {
+            Object labels = map.get("labels");
+            if (labels instanceof List) {
+                map.put("names", new java.util.ArrayList<>((List<?>) labels));
+            } else if (labels instanceof Map) {
+                map.put("names", new LinkedHashMap<>((Map<?, ?>) labels));
+            } else {
+                map.put("names", labels);
+            }
+        }
+        if (!map.containsKey("names")) {
+            map.put("names", Collections.singletonList(model.getModelName() == null || model.getModelName().trim().isEmpty() ? "audio" : model.getModelName().trim()));
+        }
+        if (!map.containsKey("nc")) {
+            Object names = map.get("names");
+            if (names instanceof List) map.put("nc", ((List<?>) names).size());
+            else if (names instanceof Map) map.put("nc", ((Map<?, ?>) names).size());
+        }
+        map.putIfAbsent("vls_modality", "audio");
+        map.putIfAbsent("vls_task", model.getAnnotationType());
+        DumperOptions dumper = new DumperOptions();
+        dumper.setDefaultFlowStyle(DumperOptions.FlowStyle.BLOCK);
+        dumper.setAllowUnicode(true);
+        return new Yaml(dumper).dump(map);
     }
 
     public ClassFile prepare(AlgorithmTraining training) throws IOException {

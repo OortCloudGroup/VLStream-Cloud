@@ -276,7 +276,8 @@ public class CloudTrainingWorker {
                 String classes = archive(job, connection, result, company);
                 boolean autoConfirm = job.isAnnotation() && importAnnotationResults(job, connection, result);
                 JsonNode acknowledgement = company ? sharedQueue.release(connection, node, job, result, ModelArtifactObjectStore.hash(classes)) : null;
-                finish(job, "COMPLETED", "PT 和类别文件已校验并回存平台", job.modelKey(), autoConfirm, deploymentNodeId, acknowledgement, result.path("metrics"));
+                boolean audioJob = com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType.isAudioCode(job.getAnnotationType());
+                finish(job, "COMPLETED", audioJob ? "PT、ONNX 和类别文件已校验并回存平台" : "PT 和类别文件已校验并回存平台", job.modelKey(), autoConfirm, deploymentNodeId, acknowledgement, result.path("metrics"));
             } else if ("FAILED".equals(state) || "CANCELLED".equals(state)) {
                 JsonNode acknowledgement = company ? sharedQueue.release(connection, node, job, result, null) : null;
                 finish(job, state, limited(result.path("message").asText("训练进程结束")), null, false, deploymentNodeId, acknowledgement);
@@ -351,10 +352,7 @@ public class CloudTrainingWorker {
     private String archive(CloudTrainingJob job, ComputeSsh.Connection connection, JsonNode result, boolean shared) throws IOException {
         String sha = result.path("sha256").asText(); long size = result.path("size").asLong();
         if (!sha.matches("[a-f0-9]{64}") || size < 1) throw new IOException("实例产物缺少校验信息");
-        String yaml = new TrainingDatasetLayout(job.getAnnotationType(), data.readSnapshot(job.getSnapshotJson()).getLabels()).yaml(job.getRunDir() + "/dataset");
-        String classPath = ModelClassFileService.storagePath(job.modelKey());
-        byte[] classBytes = yaml.getBytes(StandardCharsets.UTF_8);
-        String classSha = ModelArtifactObjectStore.hash(yaml);
+        boolean audioJob = com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType.isAudioCode(job.getAnnotationType());
         JsonNode options = job.getOptionsJson() == null ? null : json.readTree(job.getOptionsJson());
         StorageTarget target = null;
         if (options != null && options.has("archiveStorage")) {
@@ -362,6 +360,55 @@ public class CloudTrainingWorker {
             target = json.treeToValue(options.get("archiveStorage"), StorageTarget.class);
         }
         boolean verifyOriginal = target != null || shared || job.isAnnotation() || paidArchives != null && paidArchives.hasCheckpoint(job);
+        if (audioJob) {
+            String onnxSha = result.path("onnxSha256").asText(); long onnxSize = result.path("onnxSize").asLong();
+            String classesSha = result.path("classesSha256").asText(); long classesSize = result.path("classesSize").asLong();
+            if (!onnxSha.matches("[a-f0-9]{64}") || onnxSize < 1 || !classesSha.matches("[a-f0-9]{64}") || classesSize < 1 || classesSize > 1024 * 1024) {
+                throw new IOException("音频训练产物缺少有效的 ONNX 或类别文件校验信息");
+            }
+            Path root = Paths.get(tempDir); Files.createDirectories(root);
+            Path localYaml = Files.createTempFile(root, "audio-classes-", ".yaml");
+            String yaml;
+            byte[] classBytes;
+            try {
+                connection.downloadBounded(job.getRunDir() + "/output/weights/data.yaml", localYaml, 1024 * 1024);
+                classBytes = Files.readAllBytes(localYaml);
+                if (classBytes.length != classesSize || !digest(localYaml).equals(classesSha)) {
+                    throw new IOException("音频类别 YAML 从实例取回后校验不一致");
+                }
+                yaml = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(classBytes)).toString();
+                ModelClassFileService.validateAudioYaml(yaml);
+            } finally { Files.deleteIfExists(localYaml); }
+            String ptClassPath = ModelClassFileService.storagePath(job.modelKey());
+            String onnxClassPath = ModelClassFileService.storagePath(job.onnxModelKey());
+            if (verifyOriginal) {
+                requireOriginalStoredArtifact(job.modelKey(), sha, size, false, target);
+                requireOriginalStoredArtifact(job.onnxModelKey(), onnxSha, onnxSize, false, target);
+                requireOriginalStoredArtifact(ptClassPath, classesSha, classBytes.length, false, target);
+                requireOriginalStoredArtifact(onnxClassPath, classesSha, classBytes.length, false, target);
+            }
+            if (!archiveOutput(ptClassPath, "data.yaml", target, file -> Files.write(file, classBytes))) throw new IOException("类别归档等待重试");
+            if (!archiveOutput(onnxClassPath, "data.yaml", target, file -> Files.write(file, classBytes))) throw new IOException("ONNX 类别归档等待重试");
+            if (!archiveOutput(job.modelKey(), "best.pt", target, file -> {
+                connection.download(job.getRunDir() + "/output/weights/best.pt", file);
+                if (Files.size(file) != size || !digest(file).equals(sha)) throw new IOException("PT 从实例取回后校验不一致");
+            })) throw new IOException("PT 归档等待重试");
+            if (!archiveOutput(job.onnxModelKey(), "best.onnx", target, file -> {
+                connection.download(job.getRunDir() + "/output/weights/best.onnx", file);
+                if (Files.size(file) != onnxSize || !digest(file).equals(onnxSha)) throw new IOException("ONNX 从实例取回后校验不一致");
+            })) throw new IOException("ONNX 归档等待重试");
+            if (verifyOriginal) {
+                requireOriginalStoredArtifact(job.modelKey(), sha, size, true, target);
+                requireOriginalStoredArtifact(job.onnxModelKey(), onnxSha, onnxSize, true, target);
+                requireOriginalStoredArtifact(ptClassPath, classesSha, classBytes.length, true, target);
+                requireOriginalStoredArtifact(onnxClassPath, classesSha, classBytes.length, true, target);
+            }
+            return yaml;
+        }
+        String yaml = new TrainingDatasetLayout(job.getAnnotationType(), data.readSnapshot(job.getSnapshotJson()).getLabels()).yaml(job.getRunDir() + "/dataset");
+        String classPath = ModelClassFileService.storagePath(job.modelKey());
+        byte[] classBytes = yaml.getBytes(StandardCharsets.UTF_8);
+        String classSha = ModelArtifactObjectStore.hash(yaml);
         if (verifyOriginal) {
             requireOriginalStoredArtifact(job.modelKey(),sha,size,false,target);
             requireOriginalStoredArtifact(classPath, classSha, classBytes.length, false, target);
@@ -439,9 +486,14 @@ public class CloudTrainingWorker {
     static String validationMetrics(JsonNode raw) {
         if (raw == null || !raw.isObject()) return null;
         com.fasterxml.jackson.databind.node.ObjectNode filtered = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode();
-        for (String name : Arrays.asList("precision", "recall", "map50", "map", "accuracy", "miou")) {
+        for (String name : Arrays.asList("precision", "recall", "map50", "map", "accuracy", "miou", "f1")) {
             JsonNode value = raw.path(name);
-            if (value.isNumber() && value.asDouble() >= 0 && value.asDouble() <= 1)
+            if (value.isNumber() && Double.isFinite(value.asDouble()) && value.asDouble() >= 0 && value.asDouble() <= 1)
+                filtered.put(name, value.asDouble());
+        }
+        for (String name : Arrays.asList("cer", "mel_l1", "val_loss")) {
+            JsonNode value = raw.path(name);
+            if (value.isNumber() && Double.isFinite(value.asDouble()) && value.asDouble() >= 0)
                 filtered.put(name, value.asDouble());
         }
         return filtered.size() == 0 ? null : filtered.toString();
@@ -458,7 +510,22 @@ public class CloudTrainingWorker {
             jdbc.update("UPDATE vls_cloud_training_job SET job_state=?,message=?,progress=CASE WHEN ?='COMPLETED' THEN 100 ELSE progress END,update_time=NOW() WHERE tenant_id=? AND id=?", state, message, state, job.getTenantId(), job.getId());
             jdbc.update("UPDATE vls_container_instance SET instance_status=?,stop_time=NOW(),error_message=? WHERE tenant_id=? AND id=?", success ? "completed" : "CANCELLED".equals(state) ? "cancelled" : "error", success ? null : message, job.getTenantId(), job.getContainerRecordId());
             if (job.isAnnotation()) annotations.finished(job,state,message,autoConfirm);
-            else jdbc.update("UPDATE vls_algorithm_training SET train_status=?,model_output_path=?,progress=CASE WHEN ?='completed' THEN 100 ELSE progress END,error_message=?,end_time=NOW() WHERE tenant_id=? AND id=?", trainingState, model, trainingState, success ? null : message, job.getTenantId(), job.getTrainingId());
+            else if (success && com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType.isAudioCode(job.getAnnotationType())) {
+                java.math.BigDecimal accuracyPct = null;
+                java.math.BigDecimal lossValue = null;
+                if (metrics != null && metrics.isObject()) {
+                    JsonNode acc = metrics.path("accuracy");
+                    if (acc.isNumber() && Double.isFinite(acc.asDouble()) && acc.asDouble() >= 0 && acc.asDouble() <= 1) {
+                        accuracyPct = java.math.BigDecimal.valueOf(acc.asDouble() * 100.0).setScale(2, java.math.RoundingMode.HALF_UP);
+                    }
+                    JsonNode loss = metrics.path("val_loss");
+                    if (loss.isNumber() && Double.isFinite(loss.asDouble()) && loss.asDouble() >= 0) {
+                        lossValue = java.math.BigDecimal.valueOf(Math.min(999.9999, loss.asDouble())).setScale(4, java.math.RoundingMode.HALF_UP);
+                    }
+                }
+                jdbc.update("UPDATE vls_algorithm_training SET train_status=?,model_output_path=?,onnx_model_output_path=?,onnx_conversion_status='completed',om_conversion_status='not_required',accuracy=COALESCE(?,accuracy),loss_value=COALESCE(?,loss_value),progress=100,error_message=NULL,end_time=NOW() WHERE tenant_id=? AND id=?",
+                    trainingState, model, job.onnxModelKey(), accuracyPct, lossValue, job.getTenantId(), job.getTrainingId());
+            } else jdbc.update("UPDATE vls_algorithm_training SET train_status=?,model_output_path=?,progress=CASE WHEN ?='completed' THEN 100 ELSE progress END,error_message=?,end_time=NOW() WHERE tenant_id=? AND id=?", trainingState, model, trainingState, success ? null : message, job.getTenantId(), job.getTrainingId());
             if (acknowledgement != null) workspaceCleanup.enqueue(job, acknowledgement, releasedNodeId);
             return null;
         });

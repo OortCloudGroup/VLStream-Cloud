@@ -50,7 +50,7 @@ public class DatasetUploadService {
         if (request.getFileSize() <= 0 || request.getFileSize() > maxFileBytes()) throw new ServiceException("单文件超过当前容量上限；4 GiB 以上为尽力导入");
         String name = DataTransferService.safeName(request.getFilename());
         AudioMedia.check(data.project(request.getDatasetId()).getAnnotationType(), name, request.getAnnotationFormat());
-        if (AudioMedia.audio(name) && request.getFileSize() > AudioMedia.LIMIT) throw new ServiceException("音频不能超过 25 MiB");
+        if (AudioMedia.audio(name) && request.getFileSize() > AudioMedia.LIMIT) throw new ServiceException("音频不能超过 4 GiB");
         if (!DatasetArchiveImporter.isMedia(name) && !name.toLowerCase(java.util.Locale.ROOT).endsWith(".zip")) throw new ServiceException("不支持此文件格式");
         DatasetImportJob old = jobs.selectOne(new QueryWrapper<DatasetImportJob>().eq("tenant_id", data.tenant()).eq("dataset_id", request.getDatasetId())
             .eq("expected_sha256", request.getSha256()).eq("file_size", request.getFileSize()).eq("annotation_format", request.getAnnotationFormat())

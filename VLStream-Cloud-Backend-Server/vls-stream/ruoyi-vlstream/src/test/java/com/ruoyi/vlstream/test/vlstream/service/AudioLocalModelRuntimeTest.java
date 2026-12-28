@@ -163,6 +163,7 @@ class AudioLocalModelRuntimeTest {
 
     @Test
     void rejectsTraversalSymlinkAndExcessEntries() throws Exception {
+        model.setAnnotationType("speech_wakeup");
         model.setModelPath("imports/model/audio/test.zip");
         for (int scenario = 0; scenario < 3; scenario++) {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();

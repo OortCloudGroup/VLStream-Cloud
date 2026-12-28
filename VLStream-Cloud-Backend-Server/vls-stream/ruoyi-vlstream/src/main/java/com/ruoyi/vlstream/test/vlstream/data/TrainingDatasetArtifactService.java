@@ -230,11 +230,40 @@ public class TrainingDatasetArtifactService {
         List<Map<String, Object>> corrections = new ArrayList<>();
         YoloDatasetWriter detection = new YoloDatasetWriter(json);
         Map<String, String> hashes = new HashMap<>();
-        try (ZipOutputStream zip = new BoundedZipOutputStream(new BufferedOutputStream(Files.newOutputStream(target)))) {
+        boolean audioProject = AnnotationTaskType.isAudioCode(snapshot.getAnnotationType());
+        try (ZipOutputStream zip = new BoundedZipOutputStream(new BufferedOutputStream(Files.newOutputStream(target)), audioProject)) {
             for (String directory : layout.directories()) entry(zip, directory + "/", new byte[0]);
             for (AnnotationImage sample : samples) {
                 renew(tenant, id, owner);
                 try {
+                List<AnnotationInstance> labels = annotations.get(sample.getId());
+                String extension = sample.getOriginalName().substring(sample.getOriginalName().lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+                if (audioProject) {
+                    Path temp = temporary("audio-freeze-", "." + extension);
+                    try {
+                        long size = 0;
+                        try (InputStream input = media.read(sample.getLocalPath()); OutputStream output = Files.newOutputStream(temp)) {
+                            byte[] buffer = new byte[65536]; int count;
+                            while ((count = input.read(buffer)) != -1) {
+                                size += count;
+                                if (size > AudioMedia.LIMIT) throw new IOException("训练音频超过 4 GiB");
+                                output.write(buffer, 0, count);
+                            }
+                        }
+                        SampleMediaInspector.Inspection inspection = inspector.inspectFile(sample.getOriginalName(), temp);
+                        if (!"audio".equals(inspection.getMediaType()) || (sample.getFileSize() != null && sample.getFileSize() != size)
+                            || (hasText(sample.getContentSha256()) && !sample.getContentSha256().equalsIgnoreCase(inspection.getSha256())))
+                            throw new IOException("训练音频内容或大小与冻结版本不一致");
+                        checkHash(hashes, inspection.getSha256(), sample.getDatasetSplit());
+                        String audioPath = layout.audioPath(sample.getId(), extension, sample.getDatasetSplit());
+                        entryStream(zip, audioPath, temp);
+                        for (Map.Entry<String, byte[]> file : layout.audioAnnotations(sample.getId(), labels, inspection.getDurationMs()).entrySet())
+                            entry(zip, file.getKey(), file.getValue());
+                        manifest.add(layout.audioSample(sample.getId(), audioPath, sample.getDatasetSplit(),
+                            inspection.getDurationMs(), inspection.getSampleRate(), inspection.getChannels(), inspection.getSha256()));
+                    } finally { Files.deleteIfExists(temp); }
+                    continue;
+                }
                 byte[] bytes;
                 try (InputStream input = media.read(sample.getLocalPath()); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
                     byte[] buffer = new byte[32768]; int count;
@@ -251,8 +280,6 @@ public class TrainingDatasetArtifactService {
                     || (sample.getMediaHeight() != null && sample.getMediaHeight() > 0 && sample.getMediaHeight() != inspection.getHeight()))
                     throw new IOException("训练图片内容、尺寸或大小与冻结版本不一致");
                 checkHash(hashes, inspection.getSha256(), sample.getDatasetSplit());
-                String extension = sample.getOriginalName().substring(sample.getOriginalName().lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
-                List<AnnotationInstance> labels = annotations.get(sample.getId());
                 if ("object_detection".equals(snapshot.getAnnotationType())) for (AnnotationInstance instance : labels) {
                     double[] original = detection.box(instance, inspection.getWidth(), inspection.getHeight());
                     double[] clipped = YoloDatasetWriter.intersect(original[0], original[1], original[2], original[3], inspection.getWidth(), inspection.getHeight());
@@ -282,9 +309,10 @@ public class TrainingDatasetArtifactService {
 
     private List<AnnotationImage> members(DatasetSnapshot snapshot) {
         if (snapshot == null || snapshot.getSamples() == null || snapshot.getInstances() == null || snapshot.getLabels() == null) throw new ServiceException("训练版本快照不完整");
+        boolean audioProject = AnnotationTaskType.isAudioCode(snapshot.getAnnotationType());
         Set<Long> annotated = snapshot.getInstances().stream().map(AnnotationInstance::getImageId).collect(Collectors.toSet());
-        if (snapshot.getSamples().stream().anyMatch(s -> s == null || s.getId() == null)) throw new ServiceException("训练快照包含无效图片编号");
-        List<AnnotationImage> result = snapshot.getSamples().stream().filter(DatasetPartitioner::usable).filter(s -> annotated.contains(s.getId()))
+        if (snapshot.getSamples().stream().anyMatch(s -> s == null || s.getId() == null)) throw new ServiceException("训练快照包含无效样本编号");
+        List<AnnotationImage> result = snapshot.getSamples().stream().filter(s -> DatasetPartitioner.usable(s, audioProject)).filter(s -> annotated.contains(s.getId()))
             .sorted(Comparator.comparing(AnnotationImage::getId)).collect(Collectors.toList());
         if (result.stream().anyMatch(s -> !Arrays.asList("train", "val").contains(s.getDatasetSplit()))
             || result.stream().noneMatch(s -> "train".equals(s.getDatasetSplit())) || result.stream().noneMatch(s -> "val".equals(s.getDatasetSplit())))
@@ -319,6 +347,14 @@ public class TrainingDatasetArtifactService {
     private static void entry(ZipOutputStream zip, String name, byte[] bytes) throws IOException {
         ZipEntry entry = new ZipEntry(name); entry.setTime(0); zip.putNextEntry(entry); zip.write(bytes); zip.closeEntry();
     }
+    private static void entryStream(ZipOutputStream zip, String name, Path file) throws IOException {
+        ZipEntry entry = new ZipEntry(name); entry.setTime(0); zip.putNextEntry(entry);
+        try (InputStream input = Files.newInputStream(file)) {
+            byte[] buffer = new byte[65536]; int count;
+            while ((count = input.read(buffer)) != -1) zip.write(buffer, 0, count);
+        }
+        zip.closeEntry();
+    }
     private static void text(ZipOutputStream zip, String name, String value) throws IOException { entry(zip, name, value.getBytes(StandardCharsets.UTF_8)); }
     private static void checkHash(Map<String, String> hashes, String sha, String split) {
         if (!hasText(sha)) return;
@@ -352,10 +388,14 @@ public class TrainingDatasetArtifactService {
     }
     /** The same expansion limits are enforced when materializing on a compute instance. */
     private static final class BoundedZipOutputStream extends ZipOutputStream {
+        private final long entryLimit;
         private long total;
         private long current;
         private int entries;
-        private BoundedZipOutputStream(OutputStream out) { super(out); }
+        private BoundedZipOutputStream(OutputStream out, boolean audioMode) {
+            super(out);
+            this.entryLimit = audioMode ? AudioMedia.LIMIT : 128L * 1024 * 1024;
+        }
         @Override public void putNextEntry(ZipEntry entry) throws IOException {
             if (++entries > TrainingDatasetLayout.MAX_ARCHIVE_ENTRIES)
                 throw new IOException("训练数据包条目数超过 " + TrainingDatasetLayout.MAX_ARCHIVE_ENTRIES);
@@ -363,7 +403,8 @@ public class TrainingDatasetArtifactService {
         }
         @Override public void write(byte[] bytes, int offset, int count) throws IOException {
             current += count; total += count;
-            if (current > 128L * 1024 * 1024 || total > 32L * 1024 * 1024 * 1024) throw new IOException("训练数据包单项超过 128 MiB 或展开总量超过 32 GiB");
+            if (current > entryLimit || total > 32L * 1024 * 1024 * 1024)
+                throw new IOException("训练数据包单项超过 " + (entryLimit / (1024 * 1024)) + " MiB 或展开总量超过 32 GiB");
             super.write(bytes, offset, count);
         }
     }

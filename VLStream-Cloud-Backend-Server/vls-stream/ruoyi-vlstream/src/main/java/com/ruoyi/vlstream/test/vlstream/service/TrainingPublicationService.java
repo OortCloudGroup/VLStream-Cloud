@@ -79,7 +79,15 @@ public class TrainingPublicationService {
                 AlgorithmModel model;
                 if(existing.isEmpty()) {
                     AlgorithmModelVO request=new AlgorithmModelVO(); request.setTrainingId(id); request.setAlgorithmId(training.getAlgorithmId());
-                    request.setModelName(training.getTaskName()); request.setModelFormat("pt"); request.setVersion(1); request.setAccuracy(training.getAccuracy());
+                    String format = "pt";
+                    if (training.getConfigParams() != null && !training.getConfigParams().trim().isEmpty()) {
+                        try {
+                            String annotationType = new com.fasterxml.jackson.databind.ObjectMapper()
+                                .readTree(training.getConfigParams()).path("annotationType").asText("");
+                            if (com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType.isAudioCode(annotationType)) format = "onnx";
+                        } catch (java.io.IOException ignored) { }
+                    }
+                    request.setModelName(training.getTaskName()); request.setModelFormat(format); request.setVersion(1); request.setAccuracy(training.getAccuracy());
                     model=modelService.createModel(request);
                 } else model=existing.get(0);
                 jdbc.update("UPDATE vls_training_publication SET publication_state='COMPLETED',model_id=?,model_path=?,error_message=NULL,update_time=NOW() WHERE tenant_id=? AND training_id=?",model.getId(),training.getModelOutputPath(),tenant,id);

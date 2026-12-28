@@ -28,4 +28,5 @@ public class CloudTrainingJob {
     private String message;
     private String logTail;
     public String modelKey() { return "cloud-training/" + nodeId + "/" + id + "/weights/best.pt"; }
+    public String onnxModelKey() { return "cloud-training/" + nodeId + "/" + id + "/weights/best.onnx"; }
 }

@@ -21,8 +21,9 @@ public class CloudTrainingDatasetWriter {
 
     public static List<AnnotationImage> members(DatasetSnapshot snapshot) {
         new TrainingDatasetLayout(snapshot.getAnnotationType(), snapshot.getLabels());
+        boolean audioProject = AnnotationTaskType.isAudioCode(snapshot.getAnnotationType());
         Set<Long> annotated = snapshot.getInstances().stream().map(AnnotationInstance::getImageId).collect(Collectors.toSet());
-        List<AnnotationImage> result = snapshot.getSamples().stream().filter(DatasetPartitioner::usable)
+        List<AnnotationImage> result = snapshot.getSamples().stream().filter(s -> DatasetPartitioner.usable(s, audioProject))
             .filter(image -> annotated.contains(image.getId())).collect(Collectors.toList());
         if (result.stream().anyMatch(image -> !Arrays.asList("train", "val").contains(image.getDatasetSplit()))
             || result.stream().noneMatch(image -> "train".equals(image.getDatasetSplit()))
@@ -58,7 +59,8 @@ public class CloudTrainingDatasetWriter {
         TrainingDatasetArtifact artifact = artifacts.require(job.getDatasetId(), ensureArtifact(job));
         runtime.upload(artifact, job.getRunDir() + "/dataset", connection);
         TrainingDatasetRuntimeService.copyScripts(connection, job.getRunDir(), "four_task_runtime.py",
-            "validate_detection_dataset.py", "validate_typed_dataset.py", "cloud_training_runner.py", "check_cloud_environment.py", "gpu_shared_queue.py");
+            "validate_detection_dataset.py", "validate_typed_dataset.py", "validate_audio_dataset.py",
+            "audio_training_runtime.py", "cloud_training_runner.py", "check_cloud_environment.py", "gpu_shared_queue.py");
         return artifact.getReference();
     }
 }

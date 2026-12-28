@@ -53,7 +53,14 @@ import java.util.concurrent.TimeUnit;
 public class AudioLocalModelRuntime {
     public static final String WAKEUP = AnnotationTaskType.SPEECH_WAKEUP.getCode();
     public static final String CLASSIFICATION = AnnotationTaskType.SOUND_CLASSIFICATION.getCode();
+    public static final String VOICEPRINT = AnnotationTaskType.VOICEPRINT_RECOGNITION.getCode();
+    public static final String ASR = AnnotationTaskType.SPEECH_RECOGNITION.getCode();
+    public static final String TRANSLATION = AnnotationTaskType.SPEECH_TRANSLATION.getCode();
+    public static final String SYNTHESIS = AnnotationTaskType.SPEECH_SYNTHESIS.getCode();
+    private static final List<String> ALL_TASKS = Arrays.asList(
+        CLASSIFICATION, WAKEUP, VOICEPRINT, ASR, TRANSLATION, SYNTHESIS);
     private static final long MODEL_LIMIT = 500L * 1024 * 1024;
+    private static final long TEST_AUDIO_LIMIT = 500L * 1024 * 1024;
     private static final String SCRIPT = "audio_monitor_worker.py";
     private static final ObjectMapper JSON = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     private final AudioMonitorProperties props;
@@ -63,9 +70,13 @@ public class AudioLocalModelRuntime {
     private long probeTime;
 
     public static String task(String category) {
-        if (WAKEUP.equals(category) || "speechWakeup".equals(category)) return WAKEUP;
-        if (CLASSIFICATION.equals(category) || "soundClassification".equals(category)) return CLASSIFICATION;
-        throw new ServiceException("本地音频仅支持语音唤醒和声音分类");
+        if (category == null) throw new ServiceException("不支持的音频任务类型");
+        for (AnnotationTaskType type : AnnotationTaskType.values()) {
+            if (type.isAudio() && (type.getCode().equals(category) || type.getModelTask().equals(category))) {
+                return type.getCode();
+            }
+        }
+        throw new ServiceException("不支持的音频任务类型：" + category);
     }
 
     public Path workDir() throws IOException {
@@ -152,12 +163,27 @@ public class AudioLocalModelRuntime {
         return cachedProbe.deepCopy();
     }
 
+    private static String artifactPath(AlgorithmModel model) {
+        if (model == null) return null;
+        if (model.getTrainingId() != null) {
+            return StringUtils.trimToNull(model.getOnnxModelPath());
+        }
+        return StringUtils.trimToNull(model.getModelPath());
+    }
+
     private static boolean supported(AlgorithmModel model) {
-        String path = model.getModelPath();
-        return path != null && path.matches("imports/[^/\\\\]+/(?:audio/)?[^/\\\\]+\\.(?i:onnx|zip)")
-            && !path.contains("/../") && !path.contains("/./") && model.getTrainingId() == null
-            && (CLASSIFICATION.equals(model.getAnnotationType()) || (WAKEUP.equals(model.getAnnotationType())
-            && path.toLowerCase(Locale.ROOT).endsWith(".zip")));
+        if (model == null || !ALL_TASKS.contains(model.getAnnotationType())) return false;
+        String path = artifactPath(model);
+        if (path == null || path.contains("/../") || path.contains("/./")) return false;
+        if (model.getTrainingId() != null) {
+            return path.matches("cloud-training/[^/\\\\]+/[^/\\\\]+/weights/best\\.onnx");
+        }
+        boolean isZip = path.toLowerCase(Locale.ROOT).endsWith(".zip");
+        if (isZip) {
+            return WAKEUP.equals(model.getAnnotationType())
+                && path.matches("imports/[^/\\\\]+/(?:audio/)?[^/\\\\]+\\.(?i:zip)");
+        }
+        return path.matches("imports/[^/\\\\]+/(?:audio/)?[^/\\\\]+\\.(?i:onnx)");
     }
 
     private static boolean ready(StoredArtifact artifact) {
@@ -170,26 +196,28 @@ public class AudioLocalModelRuntime {
         AlgorithmModel model = id == null ? null : models.selectById(id);
         if (model == null || !tenant.equals(model.getTenantId()) || !Integer.valueOf(0).equals(model.getIsDeleted())
                 || !task(taskType).equals(model.getAnnotationType()) || !supported(model)) {
-            throw new ServiceException("请选择当前租户导入且任务匹配的 ONNX 模型或音频模型包");
+            throw new ServiceException("请选择当前租户已训练或导入且任务匹配的 ONNX 模型或音频模型包");
         }
-        if (!ready(store.find(tenant, model.getModelPath()))) throw new ServiceException("音频模型归档未就绪");
+        if (!ready(store.find(tenant, artifactPath(model)))) throw new ServiceException("音频模型归档未就绪");
         return model;
     }
 
     public List<Map<String, Object>> listLocalModels(String taskType) {
         String tenant = CloudAiService.tenant();
-        List<String> types = StringUtils.isBlank(taskType) ? Arrays.asList(WAKEUP, CLASSIFICATION)
+        List<String> types = StringUtils.isBlank(taskType) ? ALL_TASKS
             : Collections.singletonList(task(taskType));
         List<AlgorithmModel> rows = models.selectList(Wrappers.<AlgorithmModel>lambdaQuery()
             .eq(AlgorithmModel::getTenantId, tenant).eq(AlgorithmModel::getIsDeleted, 0)
-            .isNull(AlgorithmModel::getTrainingId).likeRight(AlgorithmModel::getModelPath, "imports/")
             .in(AlgorithmModel::getAnnotationType, types).orderByDesc(AlgorithmModel::getId));
         List<Map<String, Object>> result = new ArrayList<>();
         JsonNode capabilities = probe().path("capabilities");
         for (AlgorithmModel model : rows) {
             if (!tenant.equals(model.getTenantId()) || !types.contains(model.getAnnotationType())) continue;
-            boolean archived = ready(store.find(tenant, model.getModelPath()));
-            boolean available = capabilities.path(WAKEUP.equals(model.getAnnotationType()) ? "kws" : "onnxClassifier").asBoolean();
+            String path = artifactPath(model);
+            if (path == null || !supported(model)) continue;
+            boolean isZip = path.toLowerCase(Locale.ROOT).endsWith(".zip");
+            boolean archived = ready(store.find(tenant, path));
+            boolean available = capabilities.path(isZip ? "kws" : "onnxClassifier").asBoolean();
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("id", String.valueOf(model.getId()));
             item.put("modelId", String.valueOf(model.getId()));
@@ -197,10 +225,11 @@ public class AudioLocalModelRuntime {
             item.put("modelName", model.getModelName());
             item.put("version", model.getVersion());
             item.put("taskType", model.getAnnotationType());
-            item.put("modelFormat", model.getModelFormat());
+            item.put("modelFormat", model.getTrainingId() != null ? "onnx" : model.getModelFormat());
+            item.put("source", model.getTrainingId() != null ? "trained" : "imported");
             item.put("archived", archived);
-            item.put("ready", archived && supported(model) && available);
-            item.put("message", !supported(model) ? "需要 ONNX 分类模型或唤醒 ZIP 包" : !archived ? "归档未就绪"
+            item.put("ready", archived && available);
+            item.put("message", !archived ? "归档未就绪"
                 : !available ? "缺少 Python 依赖" : "已就绪");
             result.add(item);
         }
@@ -211,9 +240,12 @@ public class AudioLocalModelRuntime {
         if (model == null || !CloudAiService.tenant().equals(tenant) || !tenant.equals(model.getTenantId()) || !supported(model)) {
             throw new ServiceException("音频模型归属或格式无效", 403);
         }
-        String path = model.getModelPath();
+        String path = artifactPath(model);
         StoredArtifact binary = store.find(tenant, path);
         StoredArtifact config = store.find(tenant, ModelClassFileService.storagePath(path));
+        if (config == null && model.getModelPath() != null && !model.getModelPath().equals(path)) {
+            config = store.find(tenant, ModelClassFileService.storagePath(model.getModelPath()));
+        }
         if (!ready(binary) || (config != null && (!ready(config) || config.getFileSize() > 1024 * 1024))) {
             throw new ServiceException("音频模型归档未就绪");
         }
@@ -303,13 +335,13 @@ public class AudioLocalModelRuntime {
     }
 
     public static SampleMediaInspector.Inspection inspect(MultipartFile audio, Path path, SampleMediaInspector inspector) throws IOException {
-        if (audio == null || audio.isEmpty() || audio.getSize() > 25L * 1024 * 1024) {
-            throw new ServiceException("请上传不超过 25 MiB 的音频");
+        if (audio == null || audio.isEmpty() || audio.getSize() > TEST_AUDIO_LIMIT) {
+            throw new ServiceException("请上传不超过 500 MiB 的音频");
         }
         String name = StringUtils.defaultString(audio.getOriginalFilename());
         if (!name.matches("(?i).+\\.(wav|mp3|m4a|ogg|flac|webm)")) throw new ServiceException("请上传支持的音频格式");
         try (InputStream input = audio.getInputStream(); OutputStream output = Files.newOutputStream(path)) {
-            copy(input, output, 25L * 1024 * 1024);
+            copy(input, output, TEST_AUDIO_LIMIT);
         }
         SampleMediaInspector.Inspection meta = inspector.inspectFile(name, path);
         if (!"audio".equals(meta.getMediaType())) throw new ServiceException("只能测试音频文件");
@@ -328,10 +360,23 @@ public class AudioLocalModelRuntime {
         if (StringUtils.isNotBlank(keywordsText)) arguments.add("--keywords-text=" + keywordsText);
         if (targetLabels != null && !targetLabels.isEmpty()) arguments.add("--target-labels-json=" + JSON.writeValueAsString(targetLabels));
         if (clipOut != null) Collections.addAll(arguments, "--clip-out", clipOut.toString());
-        JsonNode result = execute(arguments, 90);
-        if (!result.path("triggered").isBoolean() || !result.path("matches").isArray() || !result.path("durationMs").isIntegralNumber()
-                || result.path("triggered").asBoolean() != (result.path("matches").size() > 0)) {
+        JsonNode result = execute(arguments, 180);
+        if (!result.path("triggered").isBoolean() || !result.path("matches").isArray() || !result.path("durationMs").isIntegralNumber()) {
             throw new ServiceException("音频推理返回格式错误");
+        }
+        return result;
+    }
+
+    public JsonNode runTextSynthesis(AlgorithmModel model, String text, Path wavOut) throws IOException {
+        if (!SYNTHESIS.equals(model.getAnnotationType()) || StringUtils.isBlank(text) || text.length() > 4000) {
+            throw new ServiceException("语音合成模型或文本无效");
+        }
+        Path directory = prepareModelDir(CloudAiService.tenant(), model);
+        List<String> arguments = Arrays.asList("synthesize", "--model-dir", directory.toString(),
+            "--text=" + text.trim(), "--wav-out", wavOut.toString());
+        JsonNode result = execute(arguments, 120);
+        if (!result.path("wavSize").isIntegralNumber() || result.path("wavSize").asLong() <= 0 || !Files.isRegularFile(wavOut)) {
+            throw new ServiceException("语音合成未生成有效 WAV 音频");
         }
         return result;
     }

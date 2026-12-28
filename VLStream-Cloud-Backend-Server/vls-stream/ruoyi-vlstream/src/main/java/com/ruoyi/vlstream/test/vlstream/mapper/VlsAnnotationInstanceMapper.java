@@ -75,7 +75,7 @@ public interface VlsAnnotationInstanceMapper extends BaseMapper<AnnotationInstan
 	@Select("SELECT COUNT(DISTINCT ai.image_id) FROM vls_annotation_instance ai " +
 		"JOIN vls_annotation_image i ON i.id = ai.image_id AND i.annotation_id = ai.annotation_id " +
 		"WHERE ai.annotation_id = #{annotationId} AND ai.is_deleted = 0 AND i.is_deleted = 0 " +
-		"AND i.media_type = 'image' AND i.quality_status != 'excluded'")
+		"AND i.media_type IN ('image', 'audio') AND COALESCE(i.quality_status, '') != 'excluded'")
 	Integer countDistinctAnnotatedImages(@Param("annotationId") Long annotationId);
 
 	/**

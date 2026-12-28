@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 final class AudioMedia {
-    static final int LIMIT = 25 * 1024 * 1024;
+    static final long LIMIT = DatasetFileIO.FOUR_GIB;
 
     static boolean audio(String name) {
         return name != null && name.matches("(?i).+\\.(wav|mp3|m4a|ogg|flac|webm)$");
@@ -31,8 +31,9 @@ final class AudioMedia {
             case "wav":
                 require(input.readInt() == 0x52494646);
                 input.setByteOrder(ByteOrder.LITTLE_ENDIAN);
-                long end = input.readUnsignedInt() + 8;
-                require(end <= size && input.readInt() == 0x45564157);
+                long riffPayload = input.readUnsignedInt();
+                long end = riffPayload == 0xFFFFFFFFL ? size : Math.min(size, riffPayload + 8);
+                require(end >= 12 && end <= size && input.readInt() == 0x45564157);
                 long rate = 0, data = 0;
                 for (long pos = 12; pos < end;) {
                     require(end - pos >= 8);

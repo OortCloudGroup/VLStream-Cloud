@@ -141,7 +141,7 @@ public class SampleMediaInspector {
     }
 
     private Inspection inspectAudio(String ext, long size, Inspection result, byte[] bytes, java.nio.file.Path path) {
-        if (size > AudioMedia.LIMIT) throw new ServiceException("音频不能超过 25 MiB");
+        if (size > AudioMedia.LIMIT) throw new ServiceException("音频不能超过 4 GiB");
         try (ImageInputStream input = bytes == null ? new javax.imageio.stream.FileImageInputStream(path.toFile())
                 : new javax.imageio.stream.MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
             if ("m4a".equals(ext)) {
