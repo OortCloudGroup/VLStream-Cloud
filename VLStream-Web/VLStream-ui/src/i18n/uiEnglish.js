@@ -3478,5 +3478,9 @@ export const uiEnglish = {
   "录音": "Recording",
   "语音唤醒": "Speech wake-up",
   "语音唤醒算法": "Speech wake-up algorithm",
-  "声音分类算法": "Sound classification algorithm"
+  "声音分类算法": "Sound classification algorithm",
+  "，暂无可用 ONNX": ", no available ONNX artifact",
+  "ONNX 模型": "ONNX model",
+  "暂无可用 ONNX 产物": "No available ONNX artifacts",
+  "请选择支持的非空音频文件，最大 500 MiB": "Choose a supported, non-empty audio file up to 500 MiB"
 }

@@ -6786,5 +6786,9 @@ export default {
   "正在查询…": "Checking…",
   "询问当前画面或设置值守": "Ask about this view or set up monitoring",
   "有人离开画面就提醒我": "Alert me when someone leaves the frame",
-  "命中会将抓拍和告警提交到平台。持续分析消耗 OortCloud 额度，抽帧可能漏检。停播或离页即停止。": "Matches send an alert and snapshots to the platform. Checks use OortCloud credits and may miss brief events. Monitoring ends when playback stops or you leave this page."
+  "命中会将抓拍和告警提交到平台。持续分析消耗 OortCloud 额度，抽帧可能漏检。停播或离页即停止。": "Matches send an alert and snapshots to the platform. Checks use OortCloud credits and may miss brief events. Monitoring ends when playback stops or you leave this page.",
+  "，暂无可用 ONNX": ", ရနိုင်သော ONNX မရှိပါ",
+  "ONNX 模型": "ONNX မော်ဒယ်",
+  "暂无可用 ONNX 产物": "ရနိုင်သော ONNX ဖိုင်မရှိပါ",
+  "请选择支持的非空音频文件，最大 500 MiB": "ဖိုင်ရွေးချယ်ရန် · အသံ (0 < ဖိုင်အရွယ်အစား ≤ 500 MiB)"
 }
