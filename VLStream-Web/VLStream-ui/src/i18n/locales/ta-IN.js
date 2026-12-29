@@ -1,7 +1,10 @@
 // Tamil UI translations keyed by the Chinese source phrase.
 // Reviewed TSV entries in catalog.js take precedence. Generated from the
 // multi-language localization guide; edit entries directly when reviewing.
+import { visionEnglish } from '../uiEnglish.js'
+
 export default {
+  ...visionEnglish,
   "数据集与标注": "தரவுத்தொகுப்புகள் மற்றும் குறியிடல்",
   "模型训练": "மாதிரிப் பயிற்சி",
   "登录": "உள்நுழை",

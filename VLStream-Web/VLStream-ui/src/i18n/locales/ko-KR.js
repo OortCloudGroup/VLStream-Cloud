@@ -1,7 +1,10 @@
 // Korean UI translations keyed by the Chinese source phrase.
 // Reviewed TSV entries in catalog.js take precedence. Generated from the
 // multi-language localization guide; edit entries directly when reviewing.
+import { visionEnglish } from '../uiEnglish.js'
+
 export default {
+  ...visionEnglish,
   "数据集与标注": "데이터 세트 및 라벨링",
   "模型训练": "모델 학습",
   "云台": "PTZ",

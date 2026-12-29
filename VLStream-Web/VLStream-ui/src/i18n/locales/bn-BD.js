@@ -1,7 +1,10 @@
 // Bengali UI translations keyed by the Chinese source phrase.
 // Reviewed TSV entries in catalog.js take precedence. Generated from the
 // multi-language localization guide; edit entries directly when reviewing.
+import { visionEnglish } from '../uiEnglish.js'
+
 export default {
+  ...visionEnglish,
   "数据集与标注": "ডেটাসেট ও লেবেলিং",
   "模型训练": "মডেল প্রশিক্ষণ",
   "登录": "সাইন ইন করুন",

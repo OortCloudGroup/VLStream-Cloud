@@ -1,7 +1,10 @@
 // Lingala UI translations keyed by the Chinese source phrase.
 // Reviewed TSV entries in catalog.js take precedence. Generated from the
 // multi-language localization guide; edit entries directly when reviewing.
+import { visionEnglish } from '../uiEnglish.js'
+
 export default {
+  ...visionEnglish,
   "数据集与标注": "Masangá ya ba données mpe botii bilembo",
   "模型训练": "Boteyi ya modèle",
   "登录": "Kɔ́tá",

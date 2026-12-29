@@ -1,7 +1,10 @@
 // Urdu UI translations keyed by the Chinese source phrase.
 // Reviewed TSV entries in catalog.js take precedence. Generated from the
 // multi-language localization guide; edit entries directly when reviewing.
+import { visionEnglish } from '../uiEnglish.js'
+
 export default {
+  ...visionEnglish,
   "数据集与标注": "ڈیٹا سیٹس اور لیبلنگ",
   "模型训练": "ماڈل کی تربیت",
   "登录": "سائن ان کریں",

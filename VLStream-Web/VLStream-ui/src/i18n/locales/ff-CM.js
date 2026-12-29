@@ -1,7 +1,10 @@
 // Fulah UI translations keyed by the Chinese source phrase.
 // Reviewed TSV entries in catalog.js take precedence. Generated from the
 // multi-language localization guide; edit entries directly when reviewing.
+import { visionEnglish } from '../uiEnglish.js'
+
 export default {
+  ...visionEnglish,
   "数据集与标注": "Pelle keɓe e maantagol",
   "模型训练": "Janndingol model",
   "登录": "Nastu",

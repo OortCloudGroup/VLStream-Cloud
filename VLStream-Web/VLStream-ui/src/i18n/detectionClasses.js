@@ -106,3 +106,10 @@ export function detectionClassLabel(label, locale) {
     if (translated) return translated
     return row[0]
 }
+
+// Keep the literal query for user-defined names and also match the displayed YOLO label.
+export function detectionClassForSearch(query, locale) {
+    const term = String(query || '').trim().toLowerCase()
+    if (!term || classesByName.has(term)) return undefined
+    return names.find(([key]) => detectionClassLabel(key, locale).toLowerCase() === term)?.[0]
+}

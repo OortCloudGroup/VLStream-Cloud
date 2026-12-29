@@ -1,7 +1,10 @@
 // Malay UI translations keyed by the Chinese source phrase.
 // Reviewed TSV entries in catalog.js take precedence. Generated from the
 // multi-language localization guide; edit entries directly when reviewing.
+import { visionEnglish } from '../uiEnglish.js'
+
 export default {
+  ...visionEnglish,
   "数据集与标注": "Set data dan pelabelan",
   "模型训练": "Latihan model",
   "登录": "Log masuk",

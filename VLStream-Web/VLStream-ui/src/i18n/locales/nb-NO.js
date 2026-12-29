@@ -1,7 +1,10 @@
 // Norwegian UI translations keyed by the Chinese source phrase.
 // Reviewed TSV entries in catalog.js take precedence. Generated from the
 // multi-language localization guide; edit entries directly when reviewing.
+import { visionEnglish } from '../uiEnglish.js'
+
 export default {
+  ...visionEnglish,
   "数据集与标注": "Datasett og merking",
   "模型训练": "Modelltrening",
   "登录": "Logg inn",
