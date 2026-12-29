@@ -19,7 +19,7 @@ export function hostingSource(device, selected) {
 export const initialHosting = () => ({
   conversationId: uuid(),
   messages: [], draft: '', proposal: null, rule: null, seconds: 10, asking: false, checking: false,
-  status: '', warning: '', speechError: '', model: '', checks: 0, alert: '', unread: 0,
+  visionProvider: false, allowSpeech: false, status: '', warning: '', speechError: '', model: '', checks: 0, alert: '', unread: 0,
 })
 
 function messageFor(error) {
@@ -129,7 +129,7 @@ export function createWindowHosting({ state, source, number, resolveVideo, analy
         state.unread++
         append('alert', '当时窗口 ' + number() + ' · ' + result.text)
         const message = state.messages.at(-1)
-        void announce(result, cycle)
+        if (request.announce) void announce(result, cycle)
         if (report) {
           try {
             if (!result.alertTicket) throw new Error('未取得本次平台告警凭证')
@@ -164,9 +164,9 @@ export function createWindowHosting({ state, source, number, resolveVideo, analy
       const { text, change } = state.rule
       if (change && !previous) state.status = '已记录首帧，等待下一帧比较'
       else {
-        const request = { source, condition: text, frame, change, previous,
+        const request = { source, visionProvider: state.visionProvider, condition: text, frame, change, previous,
           conversationId: !matched && report ? state.conversationId : undefined,
-          announce: !matched && !state.speechError && !speaking }
+          announce: (!state.visionProvider || state.allowSpeech) && !matched && !state.speechError && !speaking }
         const result = await analyze(request, cycle.signal)
         if (!valid(cycle)) return
         await observe(result, cycle, request)
@@ -214,7 +214,7 @@ export function createWindowHosting({ state, source, number, resolveVideo, analy
     }
     pendingQuestion = null
     try {
-      const result = await analyze({ source, question, history: history.slice(-8), frame: capture(binding.video) }, cycle.signal)
+      const result = await analyze({ source, visionProvider: state.visionProvider, question, history: history.slice(-8), frame: capture(binding.video) }, cycle.signal)
       if (!valid(cycle)) return
       state.model = result.model
       if (!['RULE', 'ANSWER'].includes(result.kind)) throw new Error('未收到有效回答')
@@ -246,7 +246,7 @@ export function createWindowHosting({ state, source, number, resolveVideo, analy
     if (state.rule || state.asking) return false
     stop()
     history.length = 0
-    Object.assign(state, initialHosting(), { conversationId: id })
+    Object.assign(state, initialHosting(), { conversationId: id, visionProvider: state.visionProvider })
     for (const item of messages) {
       if (item.eventId) {
         state.messages.push({ kind: 'alert', text: item.answer, eventId: item.eventId, at: new Date(Number(item.createdAt)).toLocaleString() })

@@ -25,9 +25,9 @@ export function planAssistantTurn(data, signal) {
 
 // Older local servers expose the same authorized model through page-plan.
 // The labels here are workflow entry points, never DOM selectors or API paths.
-export function selectAssistantWorkflow(question, labels, previous, signal) {
+export function selectAssistantWorkflow(question, labels, previous, signal, visionProvider = false) {
     return request({url:'/vls/assistant/page-plan',method:'post',signal,silentError:true,data:{
-        page:'业务助手工具目录。根据意图选一个入口；只问数据或方法选常规问答。用途不清用 ask 追问；多个条件不省略。',question,
+        visionProvider, page:'业务助手工具目录。根据意图选一个入口；只问数据或方法选常规问答。用途不清用 ask 追问；多个条件不省略。',question,
         buttons:[...labels,'常规问答'],fields:[],replies:[],history:previous?[previous]:[],
     }})
 }

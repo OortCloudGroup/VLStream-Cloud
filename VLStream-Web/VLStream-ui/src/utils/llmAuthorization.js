@@ -47,23 +47,35 @@ export async function syncLlmAuthorization(tenantMode, { automatic = true, isCur
   if (!platformUserId) throw new Error('OortCloud 用户标识不能为空')
   // A tenant may already hold another account's credential. Only skip when the
   // verified current account (including its latest display name) still matches.
-  if (automatic && status.data?.authorized
-    && String(status.data.platformUserId || '') === String(platformUserId)
-    && String(status.data.platformUserName || '') === String(platformUserName)) {
+  const sameAccount = String(status.data.platformUserId || '') === String(platformUserId)
+    && String(status.data.platformUserName || '') === String(platformUserName)
+  if (automatic && status.data.authorized && sameAccount) {
     finishOortCloudLoginIntent(loginIntent)
     return status.data
   }
-  const tokens = await getOortCloudTokenList(session)
-  if (!current()) return null
-  const selected = tokens.find(token => token.status === 1)
-  if (!selected) throw new Error('当前 OortCloud 账户没有启用的 API 身份，未执行授权')
-  const apiKey = await getOortCloudTokenKey(selected.id, session)
-  if (!current()) return null
-  if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('OortCloud 可用令牌不能为空')
+  let apiKey = ''
+  try {
+    const tokens = await getOortCloudTokenList(session)
+    if (!current()) return null
+    const selected = tokens.find(token => token.status === 1)
+    if (selected) apiKey = await getOortCloudTokenKey(selected.id, session)
+    if (!current()) return null
+    if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('当前 OortCloud 账户没有启用的 API 身份')
+  } catch (error) {
+    if (!current()) return null
+    if (!status.data.visionConfigured) throw error
+    // The server independently verifies this login before granting vision-only access.
+    apiKey = ''
+  }
+  // Rewriting an unchanged grant would invalidate the authorization bound to ongoing annotations.
+  if (automatic && !apiKey && status.data.visionAuthorized && sameAccount) {
+    finishOortCloudLoginIntent(loginIntent)
+    return status.data
+  }
   const saved = await authorizeOortCloudLlm({ platformUserId: String(platformUserId), platformUserName,
     apiKey, automatic: String(background) }, identity, current)
   if (!current()) return null
-  if (Number(saved?.code) !== 200 || (!background && !saved.data?.authorized)) throw new Error('视觉复核授权未确认，请检查授权状态后再试')
+  if (Number(saved?.code) !== 200 || (!background && !saved.data?.authorized && !saved.data?.visionAuthorized)) throw new Error('视觉复核授权未确认，请检查授权状态后再试')
   finishOortCloudLoginIntent(loginIntent)
   notifyAssistantPlatformChange('llmAuthorizationChanged')
   return saved.data

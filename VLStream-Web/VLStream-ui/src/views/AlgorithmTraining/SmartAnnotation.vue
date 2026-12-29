@@ -21,11 +21,11 @@
       </div>
       <el-alert :title="$tp('预标注结果独立保存；确认后才计入已标注图片。不会覆盖已有人工标注。')" type="info" :closable="false" />
       <el-table :data="tasks" row-key="id" :empty-text="$tp(taskListEmptyHint)">
-        <el-table-column prop="taskName" :label="$tp('任务名称')" min-width="160" /><el-table-column v-if="!llmOnly" :label="$tp('模式')" width="110"><template #default="{ row }">{{ modeName(row.mode) }}</template></el-table-column>
-        <el-table-column :label="$tp('标注类型')" width="110"><template #default="{ row }">{{ $tp(typeNames[row.annotationType]) }}</template></el-table-column>
-        <el-table-column prop="modelName" :label="$tp('模型来源')" min-width="170" /><el-table-column :label="$tp('轮次')" width="75"><template #default="{ row }">{{ row.roundNumber }}</template></el-table-column>
-        <el-table-column :label="$tp('状态')" width="120"><template #default="{ row }"><el-tag :type="stateType(row.taskState)">{{ stateName(row.taskState, row.mode) }}</el-tag></template></el-table-column>
-        <el-table-column prop="createTime" :label="$tp('创建时间')" width="170" /><el-table-column :label="$tp('操作')" width="120"><template #default="{ row }"><el-button link type="primary" @click="enter(row.id)">{{ $tp('查看任务') }}</el-button></template></el-table-column>
+        <el-table-column prop="taskName" :label="$tp('任务名称')" min-width="140" /><el-table-column v-if="!llmOnly" :label="$tp('模式')" width="92"><template #default="{ row }">{{ modeName(row.mode) }}</template></el-table-column>
+        <el-table-column :label="$tp('标注类型')" width="92"><template #default="{ row }">{{ $tp(typeNames[row.annotationType]) }}</template></el-table-column>
+        <el-table-column prop="modelName" :label="$tp('模型来源')" min-width="150" /><el-table-column :label="$tp('轮次')" width="64"><template #default="{ row }">{{ row.roundNumber }}</template></el-table-column>
+        <el-table-column :label="$tp('状态')" width="96"><template #default="{ row }"><el-tag :type="stateType(row.taskState)">{{ stateName(row.taskState, row.mode) }}</el-tag></template></el-table-column>
+        <el-table-column prop="createTime" :label="$tp('创建时间')" width="160" /><el-table-column :label="$tp('操作')" width="96" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="enter(row.id)">{{ $tp('查看任务') }}</el-button></template></el-table-column>
       </el-table>
       <el-pagination v-model:current-page="taskPage" :page-size="20" :total="taskTotal"
         :layout="unfilteredTaskPage ? 'prev, pager, next' : 'total, prev, pager, next'" @current-change="refresh" />
@@ -112,7 +112,7 @@
       <details class="round-history"><summary>{{ $tp('轮次与模型记录') }}</summary><el-table :data="detail.rounds" row-key="id"><el-table-column prop="roundNumber" :label="$tp('轮次')" width="70" /><el-table-column prop="versionId" :label="$tp('输入数据集版本 ID')" width="200" /><el-table-column prop="predictedCount" :label="$tp('预测图片')" width="100" /><el-table-column v-if="llmTask" prop="llmFailedCount" :label="$tp('失败图片')" width="100" /><el-table-column v-else prop="modelSha256" :label="$tp('模型校验值')" min-width="220" /><el-table-column :label="$tp('状态')" min-width="110"><template #default="{ row }">{{ stateName(row.roundState, detail.task.mode) }}</template></el-table-column></el-table></details>
     </template>
 
-    <el-dialog v-model="creating" :title="$tp(llmOnly ? '创建大模型标注任务' : '创建智能标注任务')" width="min(660px, calc(100vw - 32px))" :close-on-click-modal="false">
+    <el-dialog v-model="creating" :title="$tp(llmOnly ? '创建大模型标注任务' : '创建智能标注任务')" width="min(660px, calc(100vw - 32px))" :close-on-click-modal="!busy" :close-on-press-escape="!busy" :show-close="!busy">
       <el-form label-width="110px">
         <el-form-item v-if="!llmOnly" :label="$tp('标注方式')">
           <el-radio-group v-model="form.mode" :disabled="busy" @change="changeMode">
@@ -146,7 +146,7 @@
           <el-form-item :label="$tp('大模型提供商')">
             <div class="llm-field">
               <el-select v-model="form.providerId" :aria-label="$tp('大模型提供商')" :loading="llmProvidersLoading" :disabled="busy" :placeholder="$tp('选择已授权的提供商')" @change="changeLlmProvider">
-                <el-option v-for="provider in llmProviders" :key="provider.id" :label="provider.name" :value="String(provider.id)" />
+                <el-option v-for="provider in llmProviders" :key="provider.id" :label="provider.visionProvider ? $tp('内置视觉 · 免费') + ' / ' + provider.modelName : provider.name" :value="String(provider.id)" />
               </el-select>
               <el-button link :disabled="busy || llmProvidersLoading" @click="loadLlmProviders">{{ $tp('刷新') }}</el-button>
               <p v-if="llmProviderError" class="hint llm-field-message" role="status">{{ llmProviderError }}</p>
@@ -199,7 +199,7 @@
       <template v-if="options"><el-alert :title="$tp('{value0}：当前有 {value1} 张未标注图片。{value2}', { value0: $tp(typeNames[options.annotationType]), value1: options.unlabeled, value2: modeHint })" :type="ready ? 'info' : 'warning'" :closable="false" /><div class="label-counts"><el-tag v-for="label in options.labelCounts" :key="label.name">{{ label.name }}：{{ label.count }} {{ $tp(options.countUnit) }}</el-tag></div></template>
       <template #footer><el-button :disabled="busy" @click="creating = false">{{ $tp('取消') }}</el-button><el-button type="primary" :loading="busy" :disabled="!ready" @click="create">{{ $tp(llmQualitySupported && form.llmPilotEnabled ? '开始试标' : '创建并入队') }}</el-button></template>
     </el-dialog>
-    <el-dialog v-model="rerunningPilot" :title="$tp('调整要求再试标')" width="min(540px, calc(100vw - 32px))" :close-on-click-modal="false">
+    <el-dialog v-model="rerunningPilot" :title="$tp('调整要求再试标')" width="min(540px, calc(100vw - 32px))" :close-on-click-modal="!busy" :close-on-press-escape="!busy" :show-close="!busy">
       <el-form label-position="top">
         <el-form-item :label="$tp('标注要求')">
           <el-input v-model="pilotPrompt" type="textarea" :rows="4" :maxlength="2000" show-word-limit :disabled="busy" />
@@ -286,6 +286,7 @@ const modeName = mode => uiText(modeNames[mode] || mode)
 const stateName = (state, mode) => uiText(mode === 'llm' && state === 'QUEUED' ? '等待模型调用' : states[state] || state)
 const stateType = state => ({ COMPLETED: 'success', FAILED: 'danger', REVIEW: 'warning', PILOT_REVIEW: 'warning' }[state] || 'info')
 const llmTask = computed(() => detail.value?.task.mode === 'llm')
+const freeVisionTask = computed(() => llmTask.value && String(detail.value.task.sourceId) === '-1')
 const pilotStage = computed(() => llmTask.value && detail.value?.round.progressStage === 'llm_pilot')
 const pilotReview = computed(() => llmTask.value && detail.value?.task.taskState === 'PILOT_REVIEW')
 const confirming = computed(() => ['CONFIRMING', 'AUTO_CONFIRMING'].includes(detail.value?.task.taskState))
@@ -749,7 +750,9 @@ const rerunPilot = () => run(async () => {
   await refresh()
 })
 const retryLlm = () => run(async () => {
-  await ElMessageBox.confirm(uiText('重试会重新调用当前任务的视觉模型，可能产生调用费用。已保存的标注会保留。'), uiText('重试失败图片'), { type: 'warning' })
+  await ElMessageBox.confirm(uiText(freeVisionTask.value
+    ? '使用内置视觉模型免费重试，已保存的标注会保留。'
+    : '重试会重新调用当前任务的视觉模型，可能产生调用费用。已保存的标注会保留。'), uiText('重试失败图片'), { type: 'warning' })
   await retrySmartTask(detail.value.task.id)
   await refresh()
 })
@@ -770,8 +773,10 @@ const finish = () => run(async () => {
   await refresh()
 })
 const cancel = () => run(async () => {
-  await ElMessageBox.confirm(uiText(llmTask.value
-    ? '取消会停止提交后续图片。已发出的模型请求可能仍会完成并产生费用，已确认标注会保留。'
+  const stopModel = freeVisionTask.value
+    ? '取消会停止提交后续图片，已确认标注会保留。'
+    : '取消会停止提交后续图片。已发出的模型请求可能仍会完成并产生费用，已确认标注会保留。'
+  await ElMessageBox.confirm(uiText(llmTask.value ? stopModel
     : '取消当前智能标注任务，已确认标注保留。运行中的本任务进程将停止，等待节点确认后释放使用权。'), uiText('取消智能标注'), { type: 'warning' })
   await cancelSmartTask(detail.value.task.id)
   await refresh()

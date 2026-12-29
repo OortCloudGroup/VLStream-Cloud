@@ -95,20 +95,37 @@ export function toggleAlgorithmLlmReviewConfig(algorithmId, enabled, expected, m
     params: { enabled, modelName }, data: expected }, authManager.getIdentitySnapshot())
 }
 
+export function suggestReviewPrompt({ name, category }) {
+  return request({ url: '/vlsLlmReview/algorithms/suggested-prompt', method: 'post', data: { name, category }, silentError: true })
+}
+
+export function getReviewOptions(identity) {
+  return requestForIdentity({ url: '/vlsLlmReview/options', method: 'get' }, identity).then(result => {
+    if (!Array.isArray(result?.data)) return result
+    return { ...result, data: result.data.filter(item => ['VIDEO', 'FRAMES'].includes(item.mediaCapability)) }
+  })
+}
+
+export function reviewScopeSettings(type, id, identity, data) {
+  return requestForIdentity({ url: '/vlsLlmReview/scopes/' + type + '/' + encodeURIComponent(id) + '/settings',
+    method: data ? 'put' : 'get', data }, identity)
+}
+
 export function getReviewScope(type, id, identity) {
   return requestForIdentity({ url: `/vlsLlmReview/scopes/${type}/${encodeURIComponent(id)}`, method: 'get' }, identity)
 }
 
-export function setReviewScope(type, id, enabled, identity) {
-  return requestForIdentity({ url: `/vlsLlmReview/scopes/${type}/${encodeURIComponent(id)}`, method: 'put', data: { enabled } }, identity)
+export function setReviewScope(type, id, enabled, identity, providerId) {
+  if (enabled && !providerId) throw Error('请选择模型')
+  return reviewScopeSettings(type, id, identity, enabled ? { enabled, providerId } : { enabled })
 }
 
 export function getLlmReviewTasks(params) {
   return request({ url: '/vlsLlmReview/tasks', method: 'get', params })
 }
 
-export function reviewExistingEvent(eventId) {
-  return request({ url: `/vlsLlmReview/events/${encodeURIComponent(eventId)}/review`, method: 'post', silentError: true })
+export function reviewExistingEvent(eventId, data, identity = authManager.getIdentitySnapshot()) {
+  return requestForIdentity({ url: '/vlsLlmReview/events/' + encodeURIComponent(eventId) + '/review', method: 'post', data }, identity)
 }
 
 export function getLlmReviewTask(id) {

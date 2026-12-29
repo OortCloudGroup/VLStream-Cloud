@@ -22,7 +22,7 @@ function editor(overrides = {}) {
     algorithmEditForm: ref({ name: ' 安全帽 ', category: 'detect', description: '' }),
     algorithmEditFormRef: ref({ validateField: async () => {} }),
     editingAlgorithm: ref(null), imageUploading: ref(false), submitting: ref(false),
-    draftGeneration: ref(null), algorithmImagePreview: ref(''), pendingCover: ref(null),
+    draftVision: ref(false), draftGeneration: ref(null), algorithmImagePreview: ref(''), pendingCover: ref(null),
     currentLocale: ref('zh-CN'), coverSizeLimit: 5 * 1024 * 1024, coverMimeTypes: ['image/png'],
     imageUploadVersion: 1, uiText: text => text, ElMessage: { error: text => messages.push(text) },
     ElMessageBox: { confirm: async () => {} },
@@ -42,7 +42,7 @@ test('generation fills a pending cover file and editable description from the mo
   await generateAlgorithmForm()
   assert.equal(requests.length, 1)
   assert.deepEqual(requests[0], {
-    name: '安全帽', category: 'detect', description: '', language: 'zh-CN', signal: requests[0].signal
+    name: '安全帽', category: 'detect', description: '', language: 'zh-CN', visionProvider: false, signal: requests[0].signal
   })
   assert.equal(state.pendingCover.value.type, 'image/png')
   assert.equal(Buffer.from(await state.pendingCover.value.arrayBuffer()).toString('base64'), generated.imageBase64)
@@ -99,4 +99,10 @@ test('closing an in-flight draft ignores late results after reopening and keeps 
   pending[1].resolve({ code: 200, data: { ...generated, description: '识别烟火。' } })
   await second
   assert.equal(state.algorithmEditForm.value.description, '识别烟火。')
+})
+
+test('explicit free vision choice reaches algorithm generation', async () => {
+  const { generateAlgorithmForm, requests } = editor({ draftVision: {value:true} })
+  await generateAlgorithmForm()
+  assert.equal(requests[0].visionProvider, true)
 })

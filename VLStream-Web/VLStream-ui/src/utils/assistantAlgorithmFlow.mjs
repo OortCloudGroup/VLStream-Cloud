@@ -175,7 +175,7 @@ export function createAssistantAlgorithmFlow(loadApi) {
                     const c=cfg?.data
                     if (idOf(c?.algorithmId)!==id || typeof c.enabled!=='boolean' || !Array.isArray(providers?.data))
                         return done('未能核对当前算法的复核配置。')
-                    const provider=providers.data.find(p=>idOf(p.id) && idOf(p.id)===idOf(c.providerId))
+                    const provider=providers.data.find(p=>p.id != null && String(p.id)===String(c.providerId))
                     const usable=provider?.enabled && provider.apiKeyConfigured && (!provider.systemProvider || provider.authorized)
                     if (op==='reviewToggle') {
                         const action=flow.enabled?'开启':'关闭'
@@ -187,7 +187,7 @@ export function createAssistantAlgorithmFlow(loadApi) {
                         const stamp=JSON.stringify([id,algorithm.name,c.id,c.enabled,settings,provider?.name,provider?.modelName])
                         if (flow.reviewStamp!==stamp || currentInput('toggle')!=='确认'+action) {
                             flow.reviewStamp=stamp
-                            return setStage('toggle','将'+action+title+'的算法级自动复核。'+(flow.enabled?'后续匹配告警的抓拍会发送给 '+provider.name+' / '+provider.modelName+'，可能持续产生用量费用。':'设备、分类和场景规则仍独立生效，已提交的任务不会取消。')+'阈值、提示词及其他参数保持原值。请回复“确认'+action+'”或“取消”。')
+                            return setStage('toggle','将'+action+title+'的算法级自动复核。'+(flow.enabled?'后续匹配告警的抓拍会发送给 '+provider.name+' / '+provider.modelName+(provider.visionProvider?'，视觉分析免费。':'，可能持续产生用量费用。'):'设备、分类和场景规则仍独立生效，已提交的任务不会取消。')+'阈值、提示词及其他参数保持原值。请回复“确认'+action+'”或“取消”。')
                         }
                         flow.stage='writing'
                         await api.toggleAlgorithmLlmReviewConfig(id,flow.enabled,{...settings,enabled:c.enabled,id:c.id,algorithmId:id},provider?.modelName);check()
@@ -269,10 +269,13 @@ export function createAssistantAlgorithmFlow(loadApi) {
                     fields={...fields,name:flow.target,category:flow.category,isSystem:'YES',...getDefaultFormats(flow.category),gpuRequired:0}
                     if (op==='draft') {
                         if (!flow.cover) {
-                            if (!confirm.test(currentInput('generate'))) return setStage('generate','将调用已配置的模型生成「'+flow.target+'」的说明和封面，服务可能计费。请回复“确认生成”或“取消”。')
+                            if (!confirm.test(currentInput('generate')) || flow.draftVision !== !!body.visionProvider) {
+                                flow.draftVision = !!body.visionProvider
+                                return setStage('generate','将调用已配置的模型生成「'+flow.target+'」的说明和封面'+(flow.draftVision?'，内置视觉模型免费。':'，服务可能计费。')+'请回复“确认生成”或“取消”。')
+                            }
                             flow.stage='generating'
                             const language=globalThis.document?.documentElement?.lang || 'zh-CN'
-                            const result=(await api.generateAlgorithmDraft({name:flow.target,category:flow.category,description:'',language},ctx.signal)).data
+                            const result=(await api.generateAlgorithmDraft({name:flow.target,category:flow.category,description:'',language,...(flow.draftVision?{visionProvider:true}:{})},ctx.signal)).data
                             check();flow.cover=draftFile(result);flow.description=result.description.trim()
                             return setStage('save','已生成草稿封面与说明：\n'+flow.description+'\n回复“保存草稿”可将其创建为算法，或回复“取消”。')
                         }

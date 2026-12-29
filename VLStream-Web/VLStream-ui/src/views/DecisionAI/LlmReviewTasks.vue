@@ -23,7 +23,12 @@
       </el-form>
 
       <el-table v-loading="loading" :data="rows" border>
-        <el-table-column prop="deviceEventId" :label="$tp('设备事件 ID')" min-width="180" show-overflow-tooltip />
+        <el-table-column prop="deviceEventId" :label="$tp('设备事件 ID')" min-width="180" show-overflow-tooltip>
+          <template #default="{ row }">
+            <el-tag v-if="row.sourceMessageId?.startsWith('cloud-device:')" size="small">{{ $tp('云端智能') }}</el-tag>
+            {{ row.deviceEventId }}
+          </template>
+        </el-table-column>
         <el-table-column prop="deviceId" :label="$tp('设备 ID')" min-width="160" show-overflow-tooltip />
         <el-table-column prop="algorithmId" :label="$tp('算法 ID')" min-width="130" />
         <el-table-column :label="$tp('状态')" width="110">
@@ -48,9 +53,29 @@
     <el-drawer v-model="detailVisible" :title="$tp('复核详情')" size="560px">
       <div v-loading="detailLoading" class="detail-content">
         <el-button v-if="detail" :loading="detailLoading" @click="openDetail(detail)">{{ $tp('刷新复核结果') }}</el-button>
-        <el-image v-if="mediaUrl" :src="mediaUrl" fit="contain" class="event-image" :preview-src-list="[mediaUrl]" />
+        <video v-if="mediaUrl && snapshot.videoOnly" :src="mediaUrl" controls muted playsinline class="event-image" />
+        <el-image v-else-if="mediaUrl" :src="mediaUrl" fit="contain" class="event-image" :preview-src-list="[mediaUrl]" />
         <el-descriptions v-if="detail" :column="1" border>
+          <el-descriptions-item v-if="detail.sourceMessageId?.startsWith('cloud-device:')" :label="$tp('云端智能')">
+            {{ $tp('YOLO 检测') }} → {{ $tp('大模型复核') }}
+          </el-descriptions-item>
           <el-descriptions-item :label="$tp('复核状态')">{{ statusLabel(detail.reviewStatus) }}</el-descriptions-item>
+          <el-descriptions-item v-if="snapshot.deviceModelId" :label="$tp('设备模型 ID')">
+            <span data-i18n-ignore>{{ snapshot.deviceModelId }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="snapshot.modelName" :label="$tp('复核模型')">
+            <span data-i18n-ignore>{{ snapshot.providerName }} / {{ snapshot.modelName }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="snapshot.evidenceMode" :label="$tp('复核依据')">
+            {{ $tp(({ IMAGE: '抓拍图片', FRAMES: '多帧对比', VIDEO: '短视频', TRACK_FRAMES: '跟踪与多帧', TRACK_VIDEO: '跟踪与短视频' })[snapshot.evidenceMode]) }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="snapshot.decisionThreshold != null" :label="$tp('复核置信度阈值')">
+            {{ Number((snapshot.decisionThreshold * 100).toFixed(2)) }}%
+          </el-descriptions-item>
+          <el-descriptions-item v-if="snapshot.maxRetries != null" :label="$tp('失败重试次数')">{{ snapshot.maxRetries }}</el-descriptions-item>
+          <el-descriptions-item v-if="snapshot.reviewPrompt" :label="$tp('提示词')">
+            <details><summary>{{ $tp('查看实际提示词') }}</summary><pre data-i18n-ignore>{{ snapshot.reviewPrompt }}</pre></details>
+          </el-descriptions-item>
           <el-descriptions-item :label="$tp('模型结论')">{{ detail.decision || '-' }}</el-descriptions-item>
           <el-descriptions-item :label="$tp('置信度')">{{ detail.confidence ?? '-' }}</el-descriptions-item>
           <el-descriptions-item :label="$tp('判断原因')">{{ detail.reason || '-' }}</el-descriptions-item>
@@ -70,7 +95,7 @@
 <script setup>
 import { translatePhrase as uiText } from '@/i18n'
 
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -97,6 +122,9 @@ const loading = ref(false)
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref(null)
+const snapshot = computed(() => {
+  try { return JSON.parse(detail.value?.configSnapshotJson || '{}') || {} } catch { return {} }
+})
 const mediaUrl = ref('')
 
 const statusLabel = status => statusOptions.find(item => item.value === status)?.label || status

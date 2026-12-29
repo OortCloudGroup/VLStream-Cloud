@@ -365,3 +365,18 @@ test('the shared speaker serializes clips, skips aborted entries and reports rea
   }
   await assert.rejects(createSpeaker()({ mime: 'audio/mpeg', data: 'sample' }, a.signal, () => true), /浏览器阻止/)
 })
+
+test('vision choice applies to questions and monitoring without starting paid speech', async () => {
+  const f = fixture({ replies: [() => ({kind:'ANSWER', text:'木门'}), () => hit] })
+  f.state.visionProvider = true
+  f.state.draft = '图中有什么？'
+  await f.ask()
+  f.start()
+  await f.advance(0)
+  assert.deepEqual(f.calls.map(c => c.visionProvider), [true, true])
+  assert.equal(f.calls[1].announce, false)
+  assert.equal(f.spoken.length, 0)
+  assert.equal(f.state.speechError, '')
+  assert.equal(f.state.alert, hit.text)
+  f.stop()
+})

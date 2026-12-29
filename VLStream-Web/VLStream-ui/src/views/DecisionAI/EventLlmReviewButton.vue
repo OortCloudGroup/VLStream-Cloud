@@ -5,38 +5,26 @@
     <el-icon><Loading v-if="submitting" class="is-loading" /><ChatDotRound v-else /></el-icon>
     <span>{{ $tp('大模型复核') }}</span>
   </button>
+  <LlmReviewSettingsDialog v-if="canReview && submitting" :key="eventId" type="EVENT" :target-id="eventId"
+    :label="$tp('事件') + ' · ' + eventId" @close="submitting = false" @submitted="showTask" />
 </template>
 
 <script setup>
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
 import { ChatDotRound, Loading } from '@element-plus/icons-vue'
-import { reviewExistingEvent } from '@/api/llmReview'
-import { authManager } from '@/utils/auth'
+import LlmReviewSettingsDialog from '@/components/LlmReviewSettingsDialog.vue'
 import { canAccessPage } from '@/utils/menuAccess.mjs'
 import { menuPermissions } from '@/utils/menuAccessState'
-import { translatePhrase as uiText } from '@/i18n'
 
-const props = defineProps({ eventId: { type: [String, Number], required: true } })
+defineProps({ eventId: { type: [String, Number], required: true } })
 const router = useRouter()
 const submitting = ref(false)
 const canReview = computed(() => Array.isArray(menuPermissions.value) && canAccessPage('/llm-review-tasks', menuPermissions.value))
 
-async function review() {
-  if (submitting.value) return
-  const identity = authManager.getIdentitySnapshot()
-  submitting.value = true
-  try {
-    const response = await reviewExistingEvent(String(props.eventId))
-    if (!authManager.isIdentityCurrent(identity)) return
-    if (response.code !== 200 || !response.data?.id) throw new Error(response.message || '复核任务提交失败')
-    await router.push({ path: '/llm-review-tasks', query: { taskId: String(response.data.id) } })
-  } catch (error) {
-    if (authManager.isIdentityCurrent(identity)) ElMessage.error(error?.message || uiText('复核任务提交失败'))
-  } finally {
-    submitting.value = false
-  }
+function review() { submitting.value = true }
+function showTask(taskId) {
+  router.push({ path: '/llm-review-tasks', query: { taskId } })
 }
 </script>
 

@@ -103,6 +103,25 @@ test('preset cards can dispatch and publish without allowing edits or deletion',
  assert.deepEqual(actions, ['deploy', 'publish', 'edit', 'test'])
 })
 
+function reviewGuard(source) {
+ const usable = source.slice(source.indexOf('const isUsable ='), source.indexOf('const availableLlmProviders ='))
+ return usable + source.slice(source.indexOf('function reviewValid()'), source.indexOf('const handleAlgorithmAddConfirm ='))
+}
+
+test('algorithm review accepts an authorized free vision provider and blocks a revoked grant', () => {
+ const source = readFileSync(new URL('../src/views/AlgorithmWarehouse/AlgorithmManagement.vue', import.meta.url), 'utf8')
+ const provider = {id:'-1', enabled:true, systemProvider:true, visionProvider:true, apiKeyConfigured:true, authorized:true}
+ const warnings = []
+ const valid = runInNewContext(reviewGuard(source)+'\nreviewValid', {
+  audioForm:{value:false},llmReviewConfigLoaded:{value:true},llmReviewForm:{value:{enabled:true,providerId:'-1'}},
+  selectedLlmProvider:{value:provider},ElMessage:{warning:msg=>warnings.push(msg)},uiText:x=>x
+ })
+ assert.equal(valid(),true)
+ provider.authorized = false
+ assert.equal(valid(),false)
+ assert.equal(warnings.length,1)
+})
+
 for (const loaded of [false, true]) {
  test(`algorithm save ${loaded ? 'saves loaded review' : 'preserves unloaded review without a write'}`, async () => {
   const source=readFileSync(new URL('../src/views/AlgorithmWarehouse/AlgorithmManagement.vue',import.meta.url),'utf8')
@@ -110,7 +129,7 @@ for (const loaded of [false, true]) {
   const end=source.indexOf('const handleAlgorithmEditCancel =',start)
   const calls=[]
   const context={
-   getDefaultFormats, audioForm: { value: false },
+   getDefaultFormats, audioForm: { value: false }, suggesting: {value:false},
    imageUploading:{value:false},algorithmEditFormRef:{value:{validate:async()=>{}}},submitting:{value:false},
    algorithmEditForm:{value:{repositoryId:'2',name:'fire',imageUrl:''}},editingAlgorithm:{value:{id:'9007199254740993'}},
    updateAlgorithm:async(id,data)=>{calls.push(['algorithm',id,data.repositoryId]);return {code:200}},
@@ -119,7 +138,7 @@ for (const loaded of [false, true]) {
    ElMessage:{success:()=>{},error:message=>{throw new Error(message)}},uiText:x=>x,
    showAlgorithmEditDialog:{value:true},loadAlgorithmsByRepository:async()=>{},console
   }
-  await runInNewContext(source.slice(start,end)+'\nhandleAlgorithmEditConfirm()',context)
+  await runInNewContext(reviewGuard(source)+source.slice(start,end)+'\nhandleAlgorithmEditConfirm()',context)
   assert.equal(calls.filter(call=>call[0]==='algorithm').length,1)
   assert.equal(calls.filter(call=>call[0]==='review').length,loaded?1:0)
   assert.equal(calls[0][1],'9007199254740993')
@@ -131,15 +150,17 @@ for (const loaded of [false, true]) {
 for (const isSystem of ['YES', 'NO']) {
  test(`create ${isSystem} forwards cover and review and omits hidden draft paths`, async () => {
   const source = readFileSync(new URL('../src/views/AlgorithmWarehouse/AlgorithmManagement.vue', import.meta.url), 'utf8')
-  const handler = source.slice(source.indexOf('const handleAlgorithmAddConfirm ='), source.indexOf('const handleAlgorithmEditConfirm ='))
+  const handler = reviewGuard(source) + source.slice(source.indexOf('const handleAlgorithmAddConfirm ='), source.indexOf('const handleAlgorithmEditConfirm ='))
   const pendingCover = { name: 'cover.png' }
-  const review = { enabled: true, providerId: '42' }
+  const review = { enabled: true, providerId: '-1', promptTemplate: '排除灯光和反射' }
   const calls = []
   const context = {
-   getDefaultFormats, audioForm: { value: false },
+   getDefaultFormats, audioForm: { value: false }, suggesting: {value:false},
    imageUploading: {value:false}, submitting: {value:false}, draftGeneration: {value:null}, algorithmEditFormRef: {value:{validate:async () => {}}},
    algorithmEditForm: {value:{name:'fire', repositoryId:'100', isSystem, ptModelFilePath:'/models/base.pt', onnxModelFilePath:'/models/base.onnx'}},
    pendingCover: {value:pendingCover}, llmReviewForm: {value:review}, showAlgorithmEditDialog: {value:true},
+   llmReviewConfigLoaded: {value:true},
+   selectedLlmProvider: {value:{id:'-1',enabled:true,systemProvider:true,visionProvider:true,apiKeyConfigured:true,authorized:true}},
    createAlgorithm: async (...args) => { calls.push(args); return {code:200} },
    loadAlgorithmsByRepository: async () => {}, catalogRef:{value:null}, uiText:key => key,
    ElMessage: {success:() => {}, error:message => assert.fail(message)}

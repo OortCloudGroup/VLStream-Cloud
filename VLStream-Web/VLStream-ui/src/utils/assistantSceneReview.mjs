@@ -1,3 +1,4 @@
+import { reviewModel } from './assistantReviewModel.mjs'
 import { manualPatrolRequest, manualPatrol, manualFollowup } from './assistantManualPatrol.mjs'
 import { scenePlanRequest, readScenePlans, createPlanRequest, createScenePlan } from './assistantScenePlans.mjs'
 import { asksRunEvents, asksRunEventHandling, asksRunEventDetail, readRunEvents } from './assistantRunEvents.mjs'
@@ -213,13 +214,16 @@ export function createSceneReview(load) {
             const state=await read()
             const outcome=enabled=>label+' 的自动复核已'+(enabled?'开启':'关闭')+'。'
             if (f.desired===null || f.desired===state) return finish(outcome(state))
-            if (!f.confirm) {
-                f.confirm=true
+            const model = f.desired ? await reviewModel(api,ctx.identity,body.visionProvider) : null
+            check()
+            const confirmation = JSON.stringify([scope,f.id,f.desired,model])
+            if (f.confirm !== confirmation) {
+                f.confirm=confirmation
                 return result('将'+(f.desired?'开启':'关闭')+label+' 的自动复核。'+(category?'按设备上报时的实际归属，包含子节点。其他设备、分类和算法的开关仍独立生效。':'仅影响此场景云端任务的新告警。')+
-                    (f.desired?'后续匹配告警的抓拍可能发送给视觉模型并产生费用。':'已进入复核队列的任务不受影响。')+'回复“确认执行”或“取消”。')
+                    (f.desired?model.description:'将移除此处的模型和补充提示词，已进入复核队列的任务不受影响。')+'回复“确认执行”或“取消”。')
             }
             pending=null
-            const saved=await api.setReviewScope(scope,f.id,f.desired,ctx.identity)
+            const saved=await api.setReviewScope(scope,f.id,f.desired,ctx.identity,model?.providerId)
             if (!ctx.current() || !f.owner() || !ctx.allowed(page) || !ctx.allowed('/llm-review-tasks') ||
                 saved?.code!==200 || saved.data!==f.desired) throw Error('未核实'+noun+'复核保存结果，请重新查询。')
             const verified=await api.getReviewScope(scope,f.id,ctx.identity)

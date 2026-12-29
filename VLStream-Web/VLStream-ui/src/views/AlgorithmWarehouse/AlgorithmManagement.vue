@@ -211,7 +211,7 @@
         v-model="showAddDialog"
         :title="editingRepository ? $tp('编辑算法库') : $tp('新增算法库')"
         width="30%"
-        :close-on-click-modal="false"
+        :close-on-click-modal="!submitting"
     >
       <el-form :model="addForm" :rules="addFormRules" ref="addFormRef" label-width="80px" class="add-form">
         <el-form-item :label="$tp('名称')" prop="name" required>
@@ -272,7 +272,7 @@
         top="5vh"
         :close-on-press-escape="!submitting"
         :show-close="!submitting"
-        :close-on-click-modal="false"
+        :close-on-click-modal="!submitting"
         @close="handleAlgorithmImageClose" destroy-on-close
     >
       <el-form :model="algorithmEditForm" :rules="algorithmEditFormRules" ref="algorithmEditFormRef" label-width="auto" class="add-form algorithm-form" :disabled="submitting || !!draftGeneration">
@@ -285,6 +285,7 @@
         <el-form-item :label="$tp('算法名称')" prop="name" required>
           <el-input
               v-model="algorithmEditForm.name"
+              @change="refreshRecommendedPrompt"
               :placeholder="$tp('请输入算法名称')"
               clearable
           />
@@ -292,6 +293,7 @@
         <el-form-item :label="editingAlgorithm ? $tp('算法分类') : $tp('算法类型')" prop="category" required>
           <el-select
               v-model="algorithmEditForm.category"
+              @change="refreshRecommendedPrompt"
               :placeholder="$tp('请选择算法类型')"
               style="width: 100%">
             <el-option-group v-for="group in editGroups" :key="group.key" :label="$tp(group.label)">
@@ -339,11 +341,16 @@
               </div>
             </el-upload>
             <div v-if="!editingAlgorithm || algorithmEditForm.imageUrl" class="algorithm-image-actions">
+              <el-select v-if="!editingAlgorithm && builtinOptions.length" v-model="draftVision" size="small"
+                :disabled="!!draftGeneration" :aria-label="$tp('生成模型')" style="width: 148px">
+                <el-option v-for="p in builtinOptions" :key="p.id" :value="!!p.visionProvider"
+                  :label="p.visionProvider ? $tp('内置视觉 · 免费') : 'OortCloud LLM'" :disabled="!p.authorized" />
+              </el-select>
               <el-button
                   v-if="!editingAlgorithm"
                   class="algorithm-generate-button" type="primary" :icon="MagicStick"
                   :loading="!!draftGeneration" :disabled="imageUploading || submitting"
-                  :title="$tp('使用 OortCloud 根据算法名称和类型生成场景插画和描述')"
+                  :title="$tp('根据算法名称和类型生成场景插画和描述')"
                   @click="generateAlgorithmForm"
               >{{ $tp(draftGeneration ? 'OortCloud 生成中…' : '一键生成') }}</el-button>
               <el-button
@@ -371,19 +378,22 @@
         <el-alert v-if="!llmReviewConfigLoaded && !reviewLoading" :title="editingAlgorithm ? $tp('复核配置未加载，保存仅更新算法信息，原复核设置保持不变；重新打开编辑可重试。') : $tp('大模型复核配置加载失败，可稍后重试')" type="warning" :closable="false" show-icon />
         <el-form-item :label="$tp('开启复核')" label-width="100px">
           <el-switch v-model="llmReviewForm.enabled" :disabled="!llmReviewConfigLoaded" @change="handleLlmReviewToggle" />
-          <span class="llm-review-tip">{{ $tp('关闭时保持原有 YOLO 事件流程') }}</span>
+          <span class="llm-review-tip">{{ $tp('关闭此规则不影响设备和分类复核') }}</span>
         </el-form-item>
         <template v-if="llmReviewForm.enabled">
-          <el-form-item :label="$tp('视觉大模型')" label-width="100px">
+          <el-form-item :label="$tp('复核模型')" label-width="100px">
             <el-select v-model="llmReviewForm.providerId" :placeholder="$tp('请选择视觉大模型')" style="width: 100%">
-              <el-option v-for="provider in availableLlmProviders" :key="provider.id" :label="providerOptionLabel(provider)" :value="provider.id" />
+              <el-option v-for="provider in availableLlmProviders" :key="provider.id" :label="providerOptionLabel(provider)" :value="provider.id" :disabled="!isUsable(provider)" />
             </el-select>
-            <el-alert v-if="selectedLlmProvider?.systemProvider && !llmAuthorized" :title="$tp('内置 OortCloud 需先点击页面顶部“登录 OortCloud”完成授权')" type="warning" :closable="false" show-icon />
-            <span v-else-if="selectedLlmProvider?.systemProvider" class="llm-review-tip">{{ $tp('内置 OortCloud 无需手工填写地址、模型或 API Key') }}</span>
-            <span v-else class="llm-review-tip">{{ $tp('外部中转站使用“大模型管理”中保存的配置') }}</span>
+            <el-alert v-if="!isUsable(selectedLlmProvider)" :title="$tp('当前模型不可用，请切换模型或在大模型管理中检查授权。')" type="warning" :closable="false" show-icon />
+            <span v-else class="llm-review-tip">{{ $tp(selectedLlmProvider.visionProvider ? '免费调用，不消耗 OortCloud 额度。' : '画面将发送给所选模型，可能产生用量费用。') }}</span>
           </el-form-item>
           <el-form-item :label="$tp('提示词')" label-width="100px">
-            <el-input v-model="llmReviewForm.promptTemplate" :placeholder="$tp('留空使用系统默认提示词')" type="textarea" :rows="5" />
+            <el-input v-model="llmReviewForm.promptTemplate" :placeholder="$tp('留空使用系统默认提示词')" type="textarea" :rows="4" maxlength="8000" show-word-limit />
+            <div class="prompt-tools">
+              <span>{{ $tp('可修改判断依据，证据不足时转人工复核。') }}</span>
+              <el-button link type="primary" :loading="suggesting" @click="restorePrompt(true)">{{ $tp('恢复推荐提示词') }}</el-button>
+            </div>
           </el-form-item>
           <el-form-item :label="$tp('确认阈值')" label-width="100px">
             <el-input-number v-model="llmReviewForm.decisionThreshold" :min="0" :max="1" :step="0.05" :precision="2" />
@@ -537,6 +547,7 @@ import {dispatchAlgorithmToDevices} from '@/api/device'
 import {getMqttDevicePage} from '@/api/vlstreamMqttDevice'
 import {
   getAlgorithmLlmReviewConfig,
+  suggestReviewPrompt,
   getLlmProviders,
   saveAlgorithmLlmReviewConfig
 } from '@/api/llmReview'
@@ -626,9 +637,12 @@ const pendingCover = ref(null)
 const draftGeneration = shallowRef(null)
 const reviewLoading = ref(false)
 const llmProviders = ref([])
-const llmAuthorized = computed(() => Boolean(builtInLlmProvider.value?.authorized))
-const builtInLlmProvider = computed(() => llmProviders.value.find((provider) => provider.systemProvider) || null)
-const availableLlmProviders = computed(() => llmProviders.value.filter((provider) => provider.enabled && provider.apiKeyConfigured))
+const builtinOptions = computed(() => llmProviders.value.filter(p => p.systemProvider))
+const draftVision = ref(false)
+const isUsable = p => Boolean(p?.enabled && p.apiKeyConfigured && (!p.systemProvider || p.authorized) &&
+  (p.visionProvider || ['VIDEO', 'FRAMES'].includes(p.mediaCapability)))
+const availableLlmProviders = computed(() => llmProviders.value.filter(p => p.systemProvider || p.enabled || String(p.id) === String(llmReviewForm.value.providerId)))
+const suggesting = ref(false)
 const defaultLlmReviewForm = () => ({
   enabled: false,
   providerId: null,
@@ -642,22 +656,44 @@ const llmReviewForm = ref(defaultLlmReviewForm())
 const llmReviewConfigLoaded = ref(false)
 const selectedLlmProvider = computed(() => llmProviders.value.find((provider) => String(provider.id) === String(llmReviewForm.value.providerId)) || null)
 
-const handleLlmReviewToggle = (enabled) => {
-  if (!enabled) return
-  const usable = availableLlmProviders.value.filter(provider => !provider.systemProvider || provider.authorized)
-  if (!usable.some(provider => String(provider.id) === String(llmReviewForm.value.providerId))) {
-    llmReviewForm.value.providerId = usable[0]?.id || null
-  }
-  if (!selectedLlmProvider.value) {
-    llmReviewForm.value.enabled = false
-    ElMessage.warning(uiText('请先选择一个已启用且已配置 API Key 的视觉大模型'))
-  } else if (selectedLlmProvider.value.systemProvider && !llmAuthorized.value) {
-    llmReviewForm.value.enabled = false
-    ElMessage.warning(uiText('请在大模型管理中授权 OortCloud 后再使用'))
+let suggestionVersion = 0
+let lastRecommendedPrompt = ''
+function refreshRecommendedPrompt() {
+  const form = llmReviewForm.value
+  if (form.enabled && !audioForm.value && form.promptTemplate === lastRecommendedPrompt) void restorePrompt()
+}
+
+async function restorePrompt(confirm = false) {
+  const form = llmReviewForm.value
+  const { name, category } = algorithmEditForm.value
+  const previous = form.promptTemplate
+  const version = ++suggestionVersion
+  suggesting.value = true
+  try {
+    if (confirm && previous?.trim()) await ElMessageBox.confirm(uiText('用当前算法的推荐提示词替换已填写的内容？'), uiText('恢复推荐提示词'))
+    const response = await suggestReviewPrompt({ name, category })
+    if (version !== suggestionVersion || form !== llmReviewForm.value || form.promptTemplate !== previous
+        || name !== algorithmEditForm.value.name || category !== algorithmEditForm.value.category) return
+    if (response.code !== 200 || !response.data) throw Error()
+    lastRecommendedPrompt = response.data
+    form.promptTemplate = response.data
+  } catch (e) {
+    if (version === suggestionVersion && !['cancel', 'close'].includes(e)) ElMessage.warning(uiText('未能加载推荐提示词，原内容已保留。'))
+  } finally {
+    if (version === suggestionVersion) suggesting.value = false
   }
 }
 
-const providerOptionLabel = (provider) => `${provider.systemProvider ? uiText('内置 · ') : ''}${provider.name} / ${provider.modelName}`
+const handleLlmReviewToggle = (enabled) => {
+  if (!enabled) return
+  if (!llmReviewForm.value.providerId || (!llmReviewForm.value.id && !isUsable(selectedLlmProvider.value))) {
+    llmReviewForm.value.providerId = availableLlmProviders.value.find(isUsable)?.id ?? null
+  }
+  if (!llmReviewForm.value.promptTemplate?.trim() || llmReviewForm.value.promptTemplate === lastRecommendedPrompt) void restorePrompt()
+}
+
+const providerOptionLabel = provider => (provider.visionProvider ? uiText('内置视觉 · 免费') : provider.systemProvider ? 'OortCloud LLM' : provider.name)
+  + ' / ' + provider.modelName + (isUsable(provider) ? '' : ' · ' + uiText('不可用'))
 
 // form
 const addFormRules = ref({
@@ -984,6 +1020,10 @@ const openAlgorithmForm = async () => {
   llmReviewForm.value = defaultLlmReviewForm()
   llmReviewConfigLoaded.value = false
   llmProviders.value = []
+  draftVision.value = false
+  suggestionVersion++
+  lastRecommendedPrompt = ''
+  suggesting.value = false
   reviewLoading.value = true
   showAlgorithmEditDialog.value = true
   try {
@@ -993,7 +1033,11 @@ const openAlgorithmForm = async () => {
     if (version !== imageUploadVersion) return
     if (providers.code !== 200 || (algorithmId && (config?.code !== 200 || !config.data))) throw new Error()
     llmProviders.value = providers.data || []
-    if (config && !audioForm.value) llmReviewForm.value = { ...defaultLlmReviewForm(), ...config.data }
+    draftVision.value = Boolean(builtinOptions.value.find(isUsable)?.visionProvider)
+    if (config && !audioForm.value) {
+      llmReviewForm.value = { ...defaultLlmReviewForm(), ...config.data }
+      if (!config.data.id) lastRecommendedPrompt = config.data.promptTemplate || ''
+    }
     llmReviewConfigLoaded.value = true
   } catch {
     if (version === imageUploadVersion) ElMessage.warning(uiText('大模型复核配置加载失败，可稍后重试'))
@@ -1134,7 +1178,7 @@ const generateAlgorithmForm = async () => {
     }
     if (controller.signal.aborted) return
     const response = await generateAlgorithmDraft({
-      name: name.trim(), category, description: description.trim(), language: currentLocale.value
+      name: name.trim(), category, description: description.trim(), language: currentLocale.value, visionProvider: draftVision.value
     }, controller.signal)
     if (controller.signal.aborted) return
     const { description: draft, imageBase64, imageMimeType } = response?.data || {}
@@ -1503,8 +1547,15 @@ const handleAddCancel = () => {
   }
 }
 
-// algorithm dialogProcess method
+function reviewValid() {
+  if (audioForm.value || !llmReviewConfigLoaded.value || !llmReviewForm.value.enabled) return true
+  if (isUsable(selectedLlmProvider.value)) return true
+  ElMessage.warning(uiText('当前模型不可用，请切换模型或在大模型管理中检查授权。'))
+  return false
+}
+
 const handleAlgorithmAddConfirm = async () => {
+  if (!reviewValid() || suggesting.value) return
   if (imageUploading.value || submitting.value || draftGeneration.value) return
   submitting.value = true
   try {
@@ -1531,6 +1582,7 @@ const handleAlgorithmAddConfirm = async () => {
 }
 
 const handleAlgorithmEditConfirm = async () => {
+  if (!reviewValid() || suggesting.value) return
   if (imageUploading.value) return
   let algorithmSaved = false
   try {
@@ -1957,29 +2009,29 @@ const handleAlgorithmEditCancel = () => {
 }
 
 /* operationbutton to */
-.table-action-buttons :deep(.el-button--primary.is-text) {
-  color: #1A53FF !important;
+.table-action-buttons :deep(.el-button--primary.is-text:not(.is-disabled)) {
+  color: var(--el-color-primary) !important;
   background: transparent !important;
   border: none !important;
   padding: 2px 8px !important;
 }
 
-.table-action-buttons :deep(.el-button--primary.is-text:hover) {
-  color: #3d70ff !important;
-  background: transparent !important;
+.table-action-buttons :deep(.el-button--primary.is-text:not(.is-disabled):hover) {
+  color: var(--el-color-primary-dark-2) !important;
+  background: var(--el-color-primary-hb) !important;
   border: none !important;
 }
 
-.table-action-buttons :deep(.el-button--danger.is-text) {
-  color: #f56c6c !important;
+.table-action-buttons :deep(.el-button--danger.is-text:not(.is-disabled)) {
+  color: var(--el-color-danger) !important;
   background: transparent !important;
   border: none !important;
   padding: 2px 8px !important;
 }
 
-.table-action-buttons :deep(.el-button--danger.is-text:hover) {
-  color: #f78989 !important;
-  background: transparent !important;
+.table-action-buttons :deep(.el-button--danger.is-text:not(.is-disabled):hover) {
+  color: #dc2626 !important;
+  background: var(--el-color-danger-light-9) !important;
   border: none !important;
 }
 
@@ -2124,17 +2176,6 @@ const handleAlgorithmEditCancel = () => {
   pointer-events: none;
 }
 
-/* main new */
-:deep(.el-button--primary) {
-  background-color: #1A53FF;
-  border-color: #1A53FF;
-}
-
-:deep(.el-button--primary:hover) {
-  background-color: #3d70ff;
-  border-color: #3d70ff;
-}
-
 /* table */
 :deep(.el-table) {
   border: 1px solid #ebeef5;
@@ -2172,33 +2213,6 @@ const handleAlgorithmEditCancel = () => {
   gap: 8px;
 }
 
-/* operationbutton to */
-.table-action-buttons :deep(.el-button--primary.is-text) {
-  color: #1A53FF !important;
-  background: transparent !important;
-  border: none !important;
-  padding: 2px 8px !important;
-}
-
-.table-action-buttons :deep(.el-button--primary.is-text:hover) {
-  color: #3d70ff !important;
-  background: transparent !important;
-  border: none !important;
-}
-
-.table-action-buttons :deep(.el-button--danger.is-text) {
-  color: #f56c6c !important;
-  background: transparent !important;
-  border: none !important;
-  padding: 2px 8px !important;
-}
-
-.table-action-buttons :deep(.el-button--danger.is-text:hover) {
-  color: #f78989 !important;
-  background: transparent !important;
-  border: none !important;
-}
-
 /* Add */
 .add-form {
   padding: 20px 0;
@@ -2232,4 +2246,7 @@ const handleAlgorithmEditCancel = () => {
   box-sizing: border-box;
 }
 
+.prompt-tools { width: 100%; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-top: 6px; font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.6; }
+.prompt-tools .el-button { flex-shrink: 0; font-size: 12px; color: var(--el-color-primary); }
+.prompt-tools .el-button:hover { text-decoration: underline; }
 </style>

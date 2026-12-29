@@ -3,22 +3,35 @@
   <div class="llm-provider-page tenant_Page">
     <div class="page-card">
       <div class="page-header">
-        <div><h2>{{ $tp('大模型管理') }}</h2><p>{{ $tp('内置 OortCloud 开箱即用，也可配置其他 OpenAI 兼容中转站。') }}</p></div>
+        <div><h2>{{ $tp('大模型管理') }}</h2><p>{{ $tp('内置语言与视觉模型共用 OortCloud 授权，也可接入外部模型。') }}</p></div>
         <el-button type="primary" @click="openEditor()">{{ $tp('新增外部大模型') }}</el-button>
       </div>
       <el-alert class="authorization-alert" :title="authorizationTitle" :type="authorized ? 'success' : 'warning'" :closable="false" show-icon>
         <template #default>
-          <span v-if="authorized">{{ $tp('平台登录令牌过期后，已保存的模型授权仍可供后台复核使用。') }}</span>
+          <span v-if="authorized">{{ $tp('视觉模型免费，语言模型按账号额度计费。取消授权将同时停用两个内置模型。') }}</span>
           <span v-else-if="authorization.revoked">{{ $tp('已取消授权，刷新页面不会恢复；主动登录 OortCloud 或点击下方授权可恢复。') }}</span>
           <span v-else>{{ $tp('登录 OortCloud 后默认授权，也可在下方点击授权。') }}</span>
         </template>
       </el-alert>
       <el-table v-loading="loading" :data="providers" border>
-        <el-table-column :label="$tp('名称')" min-width="130"><template #default="scope"><span>{{ scope.row.name }}</span><el-tag v-if="scope.row.systemProvider" class="provider-tag" type="primary" size="small">{{ $tp('内置') }}</el-tag></template></el-table-column>
-        <el-table-column prop="baseUrl" :label="$tp('接口地址')" min-width="160" show-overflow-tooltip />
-        <el-table-column :label="$tp('模型')" min-width="156">
+        <el-table-column :label="$tp('名称')" min-width="175">
           <template #default="{ row }">
-            <el-select v-if="row.systemProvider" :model-value="row.modelName" filterable :disabled="!row.authorized || modelSaving" :loading="modelsLoading" :aria-label="$tp('选择模型')" @visible-change="visible => visible && loadModels(row)" @change="value => changeSystemModel(row, value)">
+            <div v-if="row.systemProvider" class="builtin">
+              <el-icon :class="['provider-icon', { vision: row.visionProvider }]" aria-hidden="true">
+                <View v-if="row.visionProvider" /><ChatDotRound v-else />
+              </el-icon>
+              <div>
+                <strong>{{ row.visionProvider ? $tp('OortCloud 视觉') : 'OortCloud LLM' }}</strong>
+                <span>{{ $tp(row.visionProvider ? '内置视觉 · 免费' : '内置语言模型') }}</span>
+              </div>
+            </div>
+            <span v-else data-i18n-ignore>{{ row.name }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="baseUrl" :label="$tp('接口地址')" min-width="160" show-overflow-tooltip />
+        <el-table-column :label="$tp('模型')" min-width="177">
+          <template #default="{ row }">
+            <el-select v-if="row.systemProvider && !row.visionProvider" :model-value="row.modelName" filterable :disabled="!row.authorized || modelSaving" :loading="modelsLoading" :aria-label="$tp('选择模型')" @visible-change="visible => visible && loadModels(row)" @change="value => changeSystemModel(row, value)">
               <el-option v-if="row.modelName && !modelCatalogues[row.id]?.includes(row.modelName)"
                 :value="row.modelName" :label="row.modelName" disabled>
                 {{ row.modelName }} · {{ $tp(Array.isArray(modelCatalogues[row.id]) ? '已配置，当前目录未列出' : '已配置，目录尚未确认') }}
@@ -30,15 +43,20 @@
         </el-table-column>
         <el-table-column label="API Key" width="78"><template #default="scope"><el-tag :type="scope.row.apiKeyConfigured ? 'success' : 'danger'">{{ scope.row.apiKeyConfigured ? $tp('已配置') : $tp('未配置') }}</el-tag></template></el-table-column>
         <el-table-column prop="timeoutSeconds" :label="$tp('超时（秒）')" width="82" />
-        <el-table-column :label="$tp('状态')" width="68"><template #default="scope"><el-tag :type="scope.row.enabled ? 'success' : 'info'">{{ scope.row.enabled ? $tp('启用') : $tp('停用') }}</el-tag></template></el-table-column>
-        <el-table-column :label="$tp('操作')" width="190" fixed="right">
+        <el-table-column :label="$tp('状态')" width="89">
+          <template #default="{ row }">
+            <el-tag v-if="row.systemProvider && !row.authorized" type="warning">{{ $tp(row.visionProvider && !row.apiKeyConfigured ? '待配置' : '未授权') }}</el-tag>
+            <el-tag v-else :type="row.enabled ? 'success' : 'info'">{{ $tp(row.enabled ? '启用' : '停用') }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$tp('操作')" width="153" fixed="right">
           <template #default="scope">
             <div class="provider-actions">
               <template v-if="scope.row.systemProvider">
-                <el-button link type="primary" disabled>{{ $tp('编辑') }}</el-button>
                 <el-button link type="success" :disabled="!scope.row.authorized" @click="openTest(scope.row)">{{ $tp('测试') }}</el-button>
-                <el-button link type="danger" disabled>{{ $tp('删除') }}</el-button>
-                <el-button link :type="scope.row.authorized ? 'warning' : 'primary'" :loading="authorizationSaving" @click="changeAuthorization(scope.row)">{{ scope.row.authorized ? $tp('取消授权') : $tp('授权') }}</el-button>
+                <el-button v-if="!scope.row.visionProvider" link :type="authorized ? 'warning' : 'primary'"
+                  :loading="authorizationSaving" @click="changeAuthorization">{{ $tp(authorized ? '取消授权' : '授权') }}</el-button>
+                <span v-else class="shared-grant">{{ $tp('共用授权') }}</span>
               </template>
               <template v-else>
                 <el-button link type="primary" @click="openEditor(scope.row)">{{ $tp('编辑') }}</el-button>
@@ -63,19 +81,28 @@
       <template #footer><el-button @click="editorVisible = false">{{ $tp('取消') }}</el-button><el-button type="primary" :loading="saving" @click="save">{{ $tp('保存') }}</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="testVisible" :title="$tp('测试视觉模型')" width="600px">
+    <el-dialog v-model="testVisible" destroy-on-close :close-on-click-modal="!testing" :close-on-press-escape="!testing" :show-close="!testing" :title="$tp('测试视觉模型')" width="600px">
       <el-form label-width="90px">
-        <el-form-item :label="$tp('测试模型')"><span>{{ testingProvider?.name }} / {{ testingProvider?.modelName }}</span></el-form-item>
-        <el-form-item :label="$tp('提示词')"><el-input v-model="testForm.prompt" type="textarea" :rows="3" :placeholder="$tp('可直接询问图片内容；留空则执行结构化连通性测试')" /></el-form-item>
-        <el-form-item :label="$tp('测试图片')" required><el-upload :auto-upload="false" :limit="1" accept="image/*" :on-change="onTestImageChange" :on-remove="onTestImageRemove"><el-button>{{ $tp('选择图片') }}</el-button></el-upload></el-form-item>
+        <el-form-item :label="$tp('测试模型')"><span>{{ testingProvider?.visionProvider ? $tp('内置视觉 · 免费') : testingProvider?.name }} / {{ testingProvider?.modelName }}</span></el-form-item>
+        <el-form-item :label="$tp('提示词')"><el-input v-model="testForm.prompt" type="textarea" :rows="3" :disabled="testing" @input="testResult = null" :placeholder="$tp(testingProvider?.visionProvider ? '可询问图片或视频内容，例如画面中有什么变化？' : '可直接询问图片内容；留空则执行结构化连通性测试')" /></el-form-item>
+        <el-form-item :label="$tp(testingProvider?.visionProvider ? '测试文件' : '测试图片')" required>
+          <el-upload :auto-upload="false" :limit="1" :accept="testingProvider?.visionProvider ? 'image/*,video/mp4' : 'image/*'"
+            :on-change="onTestImageChange" :on-remove="onTestImageRemove" :disabled="testing">
+            <el-button>{{ $tp(testingProvider?.visionProvider ? '选择图片或 MP4' : '选择图片') }}</el-button>
+            <template v-if="testingProvider?.visionProvider" #tip>
+              <div class="el-upload__tip">{{ $tp('建议使用 4–6 秒的 H.264 短片，视频最大 8 MiB。') }}</div>
+            </template>
+          </el-upload>
+        </el-form-item>
         <el-form-item v-if="testResult" :label="$tp('测试结果')"><el-descriptions :column="1" border class="test-result"><el-descriptions-item :label="$tp('结论')">{{ testResult.decision === 'CONNECTED' ? $tp('连通成功') : testResult.decision }}</el-descriptions-item><el-descriptions-item v-if="testResult.confidence !== null && testResult.confidence !== undefined" :label="$tp('置信度')">{{ testResult.confidence }}</el-descriptions-item><el-descriptions-item :label="$tp('模型回复')">{{ testResult.reason }}</el-descriptions-item></el-descriptions></el-form-item>
       </el-form>
-      <template #footer><el-button @click="testVisible = false">{{ $tp('关闭') }}</el-button><el-button type="primary" :loading="testing" @click="runTest">{{ $tp('开始测试') }}</el-button></template>
+      <template #footer><el-button :disabled="testing" @click="testVisible = false">{{ $tp('关闭') }}</el-button><el-button type="primary" :loading="testing" @click="runTest">{{ $tp('开始测试') }}</el-button></template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
+import { ChatDotRound, View } from '@element-plus/icons-vue'
 import { translatePhrase as uiText } from '@/i18n'
 
 import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
@@ -114,7 +141,7 @@ async function loadModels(row) {
 }
 
 async function changeSystemModel(row, modelName) {
-  if (!row.systemProvider || !row.authorized || modelSaving.value || modelsLoading.value || modelName === row.modelName ||
+  if (!row.systemProvider || row.visionProvider || !row.authorized || modelSaving.value || modelsLoading.value || modelName === row.modelName ||
       !modelCatalogues.value[row.id]?.includes(modelName) || !authManager.isIdentityCurrent(catalogueIdentities.get(row.id))) return
   const identity = authManager.getIdentitySnapshot()
   modelSaving.value = true
@@ -127,13 +154,13 @@ async function changeSystemModel(row, modelName) {
   } catch { if (active && authManager.isIdentityCurrent(identity)) ElMessage.error(uiText('保存失败')) } finally { modelSaving.value = false }
 }
 
-async function changeAuthorization(row) {
+async function changeAuthorization() {
   if (authorizationSaving.value) return
   const identity = authManager.getIdentitySnapshot()
   const current = () => active && authManager.isIdentityCurrent(identity)
   authorizationSaving.value = true
   try {
-    if (row.authorized) {
+    if (authorized.value) {
       const response = await revokeOortCloudLlm()
       if (!current()) return
       if (Number(response.code) !== 200) throw new Error('Revoke failed')
@@ -144,7 +171,7 @@ async function changeAuthorization(row) {
       if (!current()) return
       const state = await syncLlmAuthorization(mode, { automatic: false, isCurrent: current })
       if (!current()) return
-      if (!state?.authorized) throw new Error('Authorization unavailable')
+      if (!state?.authorized && !state?.visionAuthorized) throw new Error('Authorization unavailable')
     }
     await load()
   } catch { if (current()) ElMessage.error(uiText('授权状态更新失败，请确认已登录 OortCloud 后重试')) }
@@ -168,8 +195,8 @@ const testVisible = ref(false)
 const testing = ref(false)
 const testingProvider = ref(null)
 const testResult = ref(null)
-const testForm = reactive({ prompt: '', imageBase64: '' })
-const authorized = computed(() => Boolean(authorization.value.authorized))
+const testForm = reactive({ prompt: '', imageBase64: '', videoBase64: '' })
+const authorized = computed(() => Boolean(authorization.value.authorized || authorization.value.visionAuthorized))
 const authorizationTitle = computed(() => authorized.value ? uiText('OortCloud 已授权{value0}', { value0: authorization.value.platformUserName ? `：${authorization.value.platformUserName}` : '' }) : uiText('OortCloud 尚未授权'))
 
 const responseMessage = (response, fallback) => response?.msg || response?.message || fallback
@@ -226,28 +253,45 @@ async function remove(row) {
 
 function openTest(row) {
   if (row.systemProvider && !row.authorized) return ElMessage.warning(uiText('请在大模型管理中授权 OortCloud 后再使用'))
+  onTestImageRemove()
   testingProvider.value = row
-  Object.assign(testForm, { prompt: '', imageBase64: '' })
+  Object.assign(testForm, { prompt: '', imageBase64: '', videoBase64: '' })
   testResult.value = null
   testVisible.value = true
 }
 
+let reader
+function onTestImageRemove() {
+  reader?.abort()
+  testForm.imageBase64 = testForm.videoBase64 = ''
+  testResult.value = null
+}
 function onTestImageChange(file) {
-  const reader = new FileReader()
-  reader.onload = () => { testForm.imageBase64 = reader.result }
+  onTestImageRemove()
+  const video = file.raw.type === 'video/mp4'
+  if (video && (!testingProvider.value?.visionProvider || file.raw.size > 8 * 1024 * 1024)) {
+    ElMessage.warning(uiText('请上传不超过 8 MiB 的 MP4 视频'))
+    return
+  }
+  reader = new FileReader()
+  reader.onload = () => { testForm[video ? 'videoBase64' : 'imageBase64'] = reader.result }
   reader.readAsDataURL(file.raw)
 }
-const onTestImageRemove = () => { testForm.imageBase64 = '' }
 
 async function runTest() {
-  if (!testForm.imageBase64) return ElMessage.warning(uiText('请先选择测试图片'))
+  if (!testForm.imageBase64 && !testForm.videoBase64) return ElMessage.warning(uiText('请先选择测试文件'))
+  const identity = authManager.getIdentitySnapshot()
+  testResult.value = null
   testing.value = true
   try {
-    const response = await testLlmProvider(testingProvider.value.id, testForm)
+    const response = await testLlmProvider(testingProvider.value.id, { ...testForm })
+    if (!active || !authManager.isIdentityCurrent(identity)) return
     if (response.code !== 200) throw new Error(responseMessage(response, '测试失败'))
     testResult.value = response.data
     ElMessage.success(uiText('模型调用成功'))
-  } catch (error) { ElMessage.error(errorMessage(error, uiText('测试失败'))) } finally { testing.value = false }
+  } catch (error) {
+    if (active && authManager.isIdentityCurrent(identity)) ElMessage.error(errorMessage(error, uiText('测试失败')))
+  } finally { testing.value = false }
 }
 
 let stopWatchingAuthorization
@@ -257,6 +301,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   active = false
+  reader?.abort()
   stopWatchingAuthorization?.()
 })
 </script>
@@ -272,6 +317,16 @@ onBeforeUnmount(() => {
 .llm-provider-page :deep(.el-table .cell) { padding: 0 8px; }
 .provider-actions { display: flex; align-items: center; gap: 2px; flex-wrap: nowrap; }
 .provider-actions :deep(.el-button.is-link) { margin: 0 !important; padding: 0 4px !important; height: 26px; font-size: 13px; }
-.provider-tag { margin-left: 8px; }
+.builtin { display: flex; gap: 8px; align-items: center; padding: 2px 0; line-height: 19px; }
+.builtin strong, .builtin span { display: block; }
+.builtin strong { font-size: 13px; font-weight: 600; color: var(--el-text-color-primary); }
+.builtin span, .shared-grant { font-size: 12px; color: var(--el-text-color-secondary); }
+.shared-grant { margin-left: 4px; }
+.provider-icon { flex: none; width: 27px; height: 27px; font-size: 17px; border-radius: 7px; color: #2369db; background: #eaf2ff; }
+.provider-icon.vision { color: #087b68; background: #e1f6f1; }
+@media (max-width: 1450px) {
+  .page-card { padding-inline: 14px; }
+  .llm-provider-page :deep(.el-table .cell) { padding-inline: 6px; }
+}
 .test-result { width: 100%; }
 </style>

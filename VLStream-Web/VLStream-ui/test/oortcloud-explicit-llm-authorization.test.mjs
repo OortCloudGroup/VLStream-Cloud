@@ -160,3 +160,26 @@ test('unavailable or malformed authorization status never triggers a credential 
     assert.deepEqual([h.calls.list, h.calls.key, h.calls.post], [0, 0, 0])
   }
 })
+
+test('configured vision service can grant platform access without a paid token', async () => {
+  for (const mode of ['single','multi']) {
+    const h = harness({ multi:mode === 'multi', state:{authorized:false,visionConfigured:true}, list:() => [] })
+    await h.sync(mode)
+    assert.equal(h.calls.post, 1)
+    assert.equal(h.calls.data.platformUserId, 'fixture-user')
+    assert.equal(h.calls.data.apiKey, '')
+    assert.equal(h.calls.key, 0)
+  }
+})
+
+test('unchanged vision-only grant keeps its authorization time and can acquire a paid model later', async () => {
+  const state = { authorized: false, visionConfigured: true, visionAuthorized: true,
+    platformUserId: 'fixture-user', platformUserName: 'Fixture' }
+  const h = harness({ state, list: () => [] })
+  assert.equal((await h.sync('single')).visionAuthorized, true)
+  assert.equal(h.calls.post, 0)
+  assert.equal(h.calls.events, 0)
+  const upgraded = harness({ state })
+  assert.equal((await upgraded.sync('single')).authorized, true)
+  assert.equal(upgraded.calls.post, 1)
+})

@@ -47,7 +47,7 @@ function previewVision(f) {
         ? (q.llmPilotSize ? '先试标最多 ' + q.llmPilotSize + ' 张，等待复查' : '直接处理全部可用未标图片') + '；正式阶段抽检 ' + q.llmReviewPercent + '%。'
         : '此服务会处理所有可用未标图片。'
     return reply('为「' + f.dataset + '」创建「' + f.name + '」。将图片交给「' + f.provider.name + '」的 ' +
-        f.model.name + ' 进行标注，使用租户模型额度。预测阈值 ' + q.confidence + '。' + bounds +
+        f.model.name + (f.provider.visionProvider ? ' 进行免费视觉标注。预测阈值 ' : ' 进行标注，使用租户模型额度。预测阈值 ') + q.confidence + '。' + bounds +
         (f.prompt ? '标注要求「' + f.prompt + '」。' : '') + '回复“确认执行”继续。')
 }
 function computeOptions(text, previous = {confidence:0.25,epochs:20,reviewSize:50}) {
@@ -127,7 +127,7 @@ function summary(detail) {
 function pilotPreview(f) {
     f.stage = 'confirm'
     return reply('大模型标注任务「' + f.taskName + '」 #' + f.taskId + ' 第 ' + f.target.roundNumber +
-        ' 轮将对原试标图片重新调用模型，使用租户模型额度。' + (f.prompt ? '标注要求「' + f.prompt + '」。' : '使用默认标注要求。') +
+        (f.visionProvider ? ' 轮将使用内置视觉模型免费重试原试标图片。' : ' 轮将对原试标图片重新调用模型，使用租户模型额度。') + (f.prompt ? '标注要求「' + f.prompt + '」。' : '使用默认标注要求。') +
         '试标结果供检查。回复“确认执行”继续。')
 }
 async function failedImageSummary(api, target, signal) {
@@ -242,7 +242,7 @@ export function createAssistantAnnotationFlow(loadApi) {
                 if (f.requestedQuality && !opts.llmQualitySupported) { active = null; return reply('当前服务无法核实指定的标注质检参数，任务未提交。') }
                 const providers = await api.listSmartLlmProviders()
                 check()
-                return choose(f,'provider',providers.map(p => ({key:id(p.id),name:p.name})), '请选择已授权的视觉模型提供商。')
+                return choose(f,'provider',providers.map(p => ({key:id(p.id),name:p.name,visionProvider:p.visionProvider})), '请选择已授权的视觉模型提供商。')
             }
             const sources = (opts.sources || []).filter(s=> f.mode === 'active' || s.type !== 'algorithm')
                 .map(s=>({key:s.type + ':' + s.id,name:s.name || '系统基础模型',type:s.type,sourceId:id(s.id),
@@ -330,6 +330,7 @@ export function createAssistantAnnotationFlow(loadApi) {
             f.taskState = detail.task.taskState
             f.roundNumber = detail.task.roundNumber
             f.target = target
+            f.visionProvider = detail.task.mode === 'llm' && id(detail.task.sourceId) === '-1'
             f.taskName = detail.task.taskName
             if (f.action === 'finish') {
                 if (f.taskState !== 'REVIEW' || !target || !/^[a-f0-9]{64}$/.test(detail.finishReviewRevision || '')) {
@@ -394,12 +395,12 @@ export function createAssistantAnnotationFlow(loadApi) {
                 const remaining = detail.counts?.DEFERRED ?? (detail.counts && !Object.hasOwn(detail.counts,'DEFERRED') ? 0 : null)
                 const scope = Number.isSafeInteger(remaining) && remaining >= 0
                     ? '未试标图片还有 ' + remaining + ' 张。' : '未能核实剩余图片数量。'
-                return reply(summary(detail) + '\n' + scope + '继续后进入正式处理。剩余图片可能消耗模型额度，符合条件且未抽中的预测可自动写入正式标注；试标、低置信度和待抽检图片仍需复查。回复“确认执行”继续。')
+                return reply(summary(detail) + '\n' + scope + '继续后进入正式处理。' + (f.visionProvider ? '内置视觉模型免费，' : '剩余图片可能消耗模型额度，') + '符合条件且未抽中的预测可自动写入正式标注；试标、低置信度和待抽检图片仍需复查。回复“确认执行”继续。')
             }
             const impact = f.action === 'finish' && Number(detail.counts?.PENDING) > 0
                 ? '还有 ' + detail.counts.PENDING + ' 张候选待审核。这些预测不会写入正式标注，完成后不能再在此任务中审核。' : ''
             const scope = f.action === 'finish' ? '版本会保留当前数据集工作集中的样本和已有正式标注。跳过图片不会新增标注。' : ''
-            return reply(summary(detail) + '\n将' + descriptions[f.action] + '。' + scope + impact + '回复“确认执行”继续。')
+            return reply(summary(detail) + '\n将' + (f.visionProvider && f.action === 'retry' ? '使用内置视觉模型免费重试失败图片' : descriptions[f.action]) + '。' + scope + impact + '回复“确认执行”继续。')
         }
         if (f.stage === 'prompt') {
             f.prompt = text === '沿用原要求' ? f.oldPrompt : (promptField.exec(text)?.[1] ?? text).trim()

@@ -11,7 +11,7 @@
         <span>{{ $tp('已检查') }} {{ state.checks }} {{ $tp('次') }}</span>
         <button type="button" class="stop" @click="entry.session.stop()">{{ $tp('停止值守') }}</button>
       </div>
-      <p data-i18n-ignore>{{ $tp(state.rule.change ? '前后变化' : '当前状态') }} · {{ state.rule.text }}</p>
+      <p data-i18n-ignore>{{ state.rule.text }}</p>
       <p class="muted" data-i18n-ignore>{{ state.checking ? $tp('正在分析画面…') : state.status }}</p>
     </div>
   </div>
@@ -31,24 +31,34 @@
     <p v-if="state.asking" class="muted">{{ $tp('正在查看最新画面…') }}</p>
     <p v-if="state.warning" role="alert" class="warn" data-i18n-ignore>{{ state.warning }}</p>
     <p v-if="state.speechError && state.rule" class="warn" data-i18n-ignore>{{ $tp('仅文字提醒') }} · {{ state.speechError }}</p>
+    <CloudVisionRules v-if="canHost && entry.source" ref="cloudRules" :source="entry.source" />
     <div v-if="state.proposal && !state.rule" class="proposal">
+      <el-radio-group v-if="canHost" v-model="hostingMode" size="small" :disabled="submitting">
+        <el-radio-button value="cloud">{{ $tp('后台值守') }}</el-radio-button>
+        <el-radio-button value="window">{{ $tp('仅当前窗口') }}</el-radio-button>
+      </el-radio-group>
+      <template v-if="canHost && hostingMode === 'cloud'">
+        <p>{{ $tp('关闭页面后继续检测，可在云端智能的「已配置算法」中启停。') }}</p>
+        <el-alert v-if="streamError" type="error" :closable="false" :title="streamError" />
+        <el-select v-if="streams.length > 1" v-model="target.stream" :disabled="submitting" :placeholder="$tp('选择视频源')">
+          <el-option v-for="stream in streams" :key="stream.streamId || 'main'" :value="stream.streamId || 'main'" :label="stream.name || $tp('主码流')" />
+        </el-select>
+        <CloudVisionEditor v-if="target" square :targets="[target]"
+          :initial="{ prompt: state.proposal.text, visionProvider: state.visionProvider }"
+          @busy="submitting = $event" @saved="saved" />
+        <el-button link :disabled="submitting" @click="state.proposal = null">{{ $tp('取消') }}</el-button>
+      </template>
+      <template v-else>
       <label>{{ $tp('告警条件') }}
         <input v-model="state.proposal.text" maxlength="400" :aria-label="$tp('告警条件')" @keydown.enter.prevent />
       </label>
-      <div class="watch-line">
-        <span>{{ $tp('判断方式') }}</span>
-        <button type="button" :aria-pressed="!state.proposal.change" @click="state.proposal.change = false">{{ $tp('当前状态') }}</button>
-        <button type="button" :aria-pressed="state.proposal.change" @click="state.proposal.change = true">{{ $tp('前后变化') }}</button>
-      </div>
-      <div class="watch-line">
-        <span>{{ $tp('检查间隔') }}</span>
-        <button v-for="n in [5, 10, 30]" :key="n" type="button" :aria-pressed="state.seconds === n" @click="state.seconds = n">{{ n }} {{ $tp('秒') }}</button>
-      </div>
-      <p>{{ $tp('命中会将抓拍和告警提交到平台。持续分析消耗 OortCloud 额度，抽帧可能漏检。停播或离页即停止。') }}</p>
+      <p>{{ $tp(state.visionProvider ? '视觉分析免费。命中将上报告警和抓拍，抽帧可能漏检。停播或离页即停止。' : '命中会将抓拍和告警提交到平台。持续分析消耗 OortCloud 额度，抽帧可能漏检。停播或离页即停止。') }}</p>
+      <el-checkbox v-if="state.visionProvider" v-model="state.allowSpeech">{{ $tp('使用 OortCloud 语音播报（可能计费）') }}</el-checkbox>
       <div class="watch-line actions">
         <button type="button" @click="state.proposal = null">{{ $tp('取消') }}</button>
-        <button type="button" class="start" :disabled="state.asking || !state.proposal.text.trim()" @click="entry.session.start()">{{ $tp('开始值守') }}</button>
+        <button type="button" class="start" :disabled="state.asking || !state.proposal.text.trim()" @click="state.seconds = 2; entry.session.start()">{{ $tp('开始值守') }}</button>
       </div>
+      </template>
     </div>
     <p v-else-if="state.proposal" class="muted">{{ $tp('请先停止当前值守，再确认新条件。') }}</p>
   </div>
@@ -56,10 +66,42 @@
 
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
+import { cloudAi, cloudError } from '@/api/cloudAi'
+import { canAccessPage } from '@/utils/menuAccess.mjs'
+import { menuPermissions } from '@/utils/menuAccessState'
+import { translatePhrase } from '@/i18n'
+import CloudVisionEditor from '@/views/DecisionAI/cloudAi/CloudVisionEditor.vue'
+import CloudVisionRules from '@/views/DecisionAI/cloudAi/CloudVisionRules.vue'
 import AssistantEventLink from './AssistantEventLink.vue'
 const props = defineProps({ entry: { type: Object, required: true }, canViewEvents: Boolean, multi: Boolean })
 defineEmits(['fill', 'leave'])
 const state = computed(() => props.entry.state)
+const canHost = computed(() => !!props.entry.source && Array.isArray(menuPermissions.value) &&
+  ['/cloud-algorithm-config', '/llm-review-tasks'].every(path => canAccessPage(path, menuPermissions.value)))
+const hostingMode = ref('cloud'), cloudRules = ref(null), submitting = ref(false)
+const streams = ref([]), streamError = ref(''), target = ref(null)
+let generation = 0
+watch([() => state.value.proposal, hostingMode, canHost], async ([proposal, mode, allowed]) => {
+  const seq = ++generation
+  streamError.value = ''
+  streams.value = []
+  target.value = null
+  if (!allowed || !proposal || mode !== 'cloud') return
+  const { protocol, rowId } = props.entry.source
+  try {
+    const items = await cloudAi.streams(protocol, rowId)
+    if (seq !== generation) return
+    streams.value = items.filter(item => item.supported)
+    if (!streams.value.length) throw Error(translatePhrase('无可用视频源'))
+    target.value = { protocol, id: rowId, stream: streams.value.length === 1 ? streams.value[0].streamId || 'main' : null }
+  } catch (e) {
+    if (seq === generation) streamError.value = cloudError(e)
+  }
+}, { immediate: true })
+function saved() {
+  state.value.proposal = null
+  cloudRules.value?.load()
+}
 const examples = ['画面里现在有几个人？', '有人离开画面就提醒我']
 const feed = ref(null)
 watch(() => [state.value.messages.at(-1), state.value.messages.at(-1)?.eventId, state.value.asking, state.value.proposal, state.value.warning, state.value.speechError],
@@ -93,7 +135,7 @@ button:disabled { opacity:.55; cursor:default; }
 .muted, .notice { font-size:13px; color:#626978; }
 .warn, .alert { border-radius:10px; background:#fff5e5; padding:10px 14px; color:#884407; font-size:13px; }
 .proposal { border:1px solid #dbe4f5; border-radius:14px; padding:13px 16px; background:#f8faff; font-size:13px; }
-.proposal input { display:block; margin-top:5px; width:100%; box-sizing:border-box; padding:8px; border-radius:7px; border:1px solid #d5deef; color:inherit; background:white; font:inherit; }
+.proposal input:not([type=checkbox]) { display:block; margin-top:5px; width:100%; box-sizing:border-box; padding:8px; border-radius:7px; border:1px solid #d5deef; color:inherit; background:white; font:inherit; }
 .proposal .watch-line { margin-top:10px; }
 .proposal button[aria-pressed=true] { background:#eaf1ff; color:#254db6; border-color:#8eacf1; }
 .proposal p { margin:10px 0; color:#626978; }

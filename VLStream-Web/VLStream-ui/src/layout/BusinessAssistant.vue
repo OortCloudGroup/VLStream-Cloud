@@ -185,8 +185,22 @@
                     <button class="send-button" type="submit" :disabled="sending || !draft.trim() || (video && !video.source)"
                         :aria-label="tp('发送问题')" :title="tp('发送问题')"><el-icon><Top /></el-icon></button>
                 </form>
-                <p v-if="video" class="composer-hint">OortCloud {{ video.state.model }} · {{ tp('发送画面将消耗额度') }}</p>
-                <p v-else class="composer-hint">{{ tp('Enter 发送 · Shift + Enter 换行') }}</p>
+                <div class="assistant-model-bar" :class="{ 'has-picker': showModelPicker }">
+                    <AssistantModelPicker
+                        v-if="showModelPicker"
+                        ref="modelPickerRef"
+                        v-model="useVision"
+                        :models="assistantModels"
+                        :disabled="sending || !!video?.state.rule || pending"
+                        :locked="Boolean(video?.state.rule)"
+                    />
+                    <span v-if="video" class="model-bar-note" :class="useVision ? 'is-free' : 'is-metered'">
+                        <span class="model-bar-dot" aria-hidden="true"></span>
+                        <span v-if="video.state.model" data-i18n-ignore>{{ video.state.model }} · </span>
+                        <span>{{ tp(useVision ? '视觉分析免费' : '发送画面将消耗额度') }}</span>
+                    </span>
+                    <span v-else class="composer-hint">{{ tp('Enter 发送 · Shift + Enter 换行') }}</span>
+                </div>
             </footer>
             </template>
         </section>
@@ -202,6 +216,7 @@ import { assistantKey } from '@/utils/assistantConversation.mjs'
 import { loadAssistantHistory, saveAssistantTurn } from '@/api/businessAssistant'
 import AssistantHistory from './AssistantHistory.vue'
 import AssistantHostingThread from './AssistantHostingThread.vue'
+import AssistantModelPicker from './AssistantModelPicker.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ClickOutside as vClickOutside, ElMessage } from 'element-plus'
 import { ArrowDown, Bell, Clock, Cpu, DataAnalysis, EditPen, Files, Minus, Plus, Pointer, Right, Top, VideoCamera } from '@element-plus/icons-vue'
@@ -339,7 +354,7 @@ const videoFlows = createAssistantVideoFlows(async () => {
     return { sharePermissions:async (token,signal) => (await (await import('@/api/auth')).getUserInfo(token,{signal,silentError:true}))?.data?.permissions,
         catalog: catalog.getVideoDeviceCatalog, recording: recordings.platformRecording, inspect: inspectRecordingClip, previewFrame: readPreviewFrame,
         detail: devices.getMqttDeviceDetail, upgrade: devices.deployMqttDeviceFirmware, sharing: shares.deviceSharingApi,
-        getReviewScope:review.getReviewScope, setReviewScope:review.setReviewScope,
+        getReviewOptions:review.getReviewOptions, reviewScopeSettings:review.reviewScopeSettings,
         matches:videoTools.matchesVideoDevice, canPreview:videoTools.canPreviewVideoSource, ipcStatus:tunnels.getIpcTunnelStatus }
 })
 let pageTask, nextStepId = 0
@@ -366,7 +381,7 @@ const nativeDomains = [
     { id:'reschedule', starts:startsReschedule, run:createReschedule(async () => (await import('@/api/cloudAi')).cloudAi) },
     { id:'scene-review', starts:startsSceneReview, continues:continuesSceneRun, run:createSceneReview(async () => {
         const [{cloudAi}, review]=await Promise.all([import('@/api/cloudAi'),import('@/api/llmReview')])
-        return {cloudAi,getClassificationTree:async(...args)=>(await import('@/api/device/classification')).getClassificationTree(...args),getReviewScope:review.getReviewScope,setReviewScope:review.setReviewScope}
+        return {cloudAi,getClassificationTree:async(...args)=>(await import('@/api/device/classification')).getClassificationTree(...args),getReviewOptions:review.getReviewOptions, getReviewScope:review.getReviewScope,setReviewScope:review.setReviewScope}
     }) },
     { id:'scene-undo', starts:startsSceneUndo, run:createSceneUndo(() => import('@/api/videoSquareScenes'), () => props.sceneMode,
         mode => window.dispatchEvent(new CustomEvent('vls-personal-scene-restored',{detail:mode}))) },
@@ -483,11 +498,11 @@ async function queryOrNavigate(body, signal) {
         current: () => pageTask === task && props.visible && route.fullPath === from && authManager.isIdentityCurrent(identity),
         async plan(context, activeSignal) {
             const deepReasoning = context.history.length >= 2 || /再|然后|随后|分别|排查|分析|诊断|全流程|并且|并提交|investigate|and then/i.test(context.question)
-            if (deepReasoning && !capabilities) {
+            if (deepReasoning && !body.visionProvider && !capabilities) {
                 const { getAssistantHighReasoningModels } = await import('@/api/oortCloudAccount.js')
                 capabilities = await getAssistantHighReasoningModels(props.tenantMode, activeSignal)
             }
-            return planPageStep({ ...context, deepReasoning, highReasoningModels: capabilities }, activeSignal)
+            return planPageStep({ ...context, visionProvider: body.visionProvider, deepReasoning, highReasoningModels: capabilities || [] }, activeSignal)
         },
     })
     pageTask = task
@@ -498,6 +513,7 @@ const approvalReply = /^(确认(?:执行|办理)?|同意(?:执行)?|confirm|yes)
 const cancelReply = /^(取消(?:本次(?:办理|操作)?)?|停止办理|算了|cancel|no)[。.!！]?$/i
 const catalogHref = key => platformCatalogLink(key,import.meta.env.VITE_PLATFORM_LOGIN_URL || getPlatformOrigin()+'/bus/apaas-web/loginPage/index.html')
 async function queryWithPageTask(body, signal) {
+    body = { ...body, visionProvider: businessVision.value }
     const identityBeforePlan = authManager.getIdentitySnapshot()
     const pageBeforePlan = route.fullPath
     const previous = turns.value.at(-2)
@@ -520,7 +536,7 @@ async function queryWithPageTask(body, signal) {
     }
     const workflowTools = !naming?.pendingField && !body.clarificationId && (!previous?.result?.nativeFlow || startsNewAssistantRequest(body.question)) &&
         (!pageTask || pageTask.phase==='done') ? [...toolCatalog().keys()] : []
-    const decision = await planAssistantTurn({ workflowTools, question:body.question, previousDatasetName:priorName, activeSceneMode, orderHistoryCandidate:orderCandidate,
+    const decision = await planAssistantTurn({ visionProvider: body.visionProvider, workflowTools, question:body.question, previousDatasetName:priorName, activeSceneMode, orderHistoryCandidate:orderCandidate,
         previousDatasetVersions:Boolean(previous?.result?.versionRefs?.length),
         previousPrediction:previous?.result?.nativeFlow==='predictions',
         previousSharedApplicationCount:previous?.result?.sharedApplicationRefs?.length || 0,
@@ -546,7 +562,7 @@ async function queryWithPageTask(body, signal) {
     // On older deployments use its authenticated model planner for unmatched turns.
     if (!chosen && workflowTools.length && !decision.data?.workflowCatalogConsidered &&
         ['workflow','query'].includes(decision.data?.kind) && !nativeDomains.some(d=>d.starts(body.question))) {
-        const proposal=(await selectAssistantWorkflow(body.question,workflowTools,previousTurnSummary(previous,body.question).slice(0,300),signal))?.data
+        const proposal=(await selectAssistantWorkflow(body.question,workflowTools,previousTurnSummary(previous,body.question).slice(0,300),signal,body.visionProvider))?.data
         if (signal.aborted || syncSession() || route.fullPath!==pageBeforePlan || !authManager.isIdentityCurrent(identityBeforePlan)) throw Error('会话已变化。')
         if (proposal?.kind==='ask' && proposal.label) return {data:{answer:proposal.label,tools:[]}}
         if (proposal?.kind==='click') {
@@ -701,6 +717,23 @@ async function queryWithPageTask(body, signal) {
 }
 const { hosting } = inject(assistantKey)
 const video = hosting.active
+const assistantModels = ref({})
+const businessVision = ref(false)
+const modelPickerRef = ref(null)
+const showModelPicker = computed(() => Boolean(accessReady.value && (assistantModels.value.vision || useVision.value)))
+const useVision = computed({
+    get: () => video.value ? video.value.state.visionProvider : businessVision.value,
+    set: value => {
+        if (video.value) {
+            if (video.value.state.rule || video.value.state.asking) return
+            video.value.state.visionProvider = value
+            video.value.state.model = ''
+        } else businessVision.value = value
+    }
+})
+watch([video, assistantModels], () => {
+    if (assistantModels.value.vision && !assistantModels.value.llm) useVision.value = true
+})
 const videoEntries = computed(() => [...hosting.windows.values()].sort((a,b) => a.number - b.number))
 const browsingHistory = ref(false)
 const { pending, turns, syncIdentity, syncScope, clear, send, restore, resume, currentId, newConversation: startConversation } = createAssistantConversation({
@@ -774,6 +807,7 @@ const historyEntries = computed(() => turns.value.map((turn, index) => ({questio
     .filter(entry => !entry.continuation).reverse())
 function closeHistory() { historyOpen.value = false }
 function escapePanel() {
+    if (modelPickerRef.value?.isOpen) { modelPickerRef.value.close(true); return }
     if (browsingHistory.value) { browsingHistory.value = false; return }
     if (!historyOpen.value) return emit('close')
     closeHistory()
@@ -786,7 +820,10 @@ function jumpToTurn(index) {
     thread.value.scrollTop += article.getBoundingClientRect().top - thread.value.getBoundingClientRect().top - 16
     article.focus({preventScroll:true})
 }
-watch(() => props.visible, closeHistory)
+watch(() => props.visible, () => {
+    closeHistory()
+    modelPickerRef.value?.close(false)
+})
 watch([video, hosting.openRevision, () => props.visible], () => {
     browsingHistory.value = false
     closeHistory()
@@ -913,6 +950,8 @@ function syncSession(recheck = true) {
     if (!localChange) syncScope()
     ++accessCheck
     accessReady.value = false
+    assistantModels.value = {}
+    businessVision.value = false
     modelImportTurn.value = null
     if (props.visible && recheck !== false) void refreshAccess()
     currentDraftCover = null
@@ -958,6 +997,10 @@ async function submit(question, resumed = false, displayQuestion = '') {
         }
     }
     if (selected !== video.value || browsingHistory.value) return
+    if (useVision.value && !assistantModels.value.vision) {
+        ElMessage.warning(tp('当前模型不可用，请切换模型或在大模型管理中检查授权。'))
+        return
+    }
     if (selected) {
         if (selected.source && !resumed) {
             selected.state.draft = question
@@ -1115,9 +1158,10 @@ async function refreshAccess() {
     }
     accessNotice.value = '正在检查平台授权…'
     try {
-        const result = await request({url:'/vls/assistant/access', method:'get', silentError:true})
+        const result = await request({url:'/vls/assistant/models', method:'get', silentError:true})
         if (revision!==accessCheck || session.accessToken!==getOortCloudSession(props.tenantMode).accessToken) return false
-        if (result?.data !== true) throw Error('未能确认平台授权。')
+        if (!result?.data?.llm && !result?.data?.vision) throw Error('未能确认平台授权。')
+        assistantModels.value = result.data
         accessReady.value = true
         return true
     } catch (e) {
@@ -1333,7 +1377,12 @@ onBeforeUnmount(() => {
 .send-button:hover:not(:disabled) { transform: scale(1.04); background: #2c3fc0; }
 .send-button .el-icon { font-size: 20px; }
 .send-button:disabled { cursor: default; background: var(--el-fill-color-light, #f1f4f7); color: #9099a8; }
-.composer-hint { margin: 7px 0 0; text-align: center; color: var(--quiet); font-size: 11px; line-height: 1.5; }
+.assistant-model-bar { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 9px; padding-top: 8px; border-top: 1px solid rgba(231, 232, 237, 0.78); color: var(--quiet); font-size: 12px; }
+.assistant-model-bar.has-picker { justify-content: space-between; }
+.model-bar-note { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--quiet); line-height: 1.4; }
+.model-bar-note.is-free { color: #059669; }
+.model-bar-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: currentColor; opacity: 0.85; }
+.composer-hint { margin: 0; text-align: end; color: var(--quiet); font-size: 11.5px; line-height: 1.5; }
 .vls-assistant-panel-enter-active {
     transition:
         opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1),
@@ -1364,6 +1413,8 @@ onBeforeUnmount(() => {
 }
 html.dark .business-assistant { --surface: rgb(29 32 41 / 97%); --text: #f1f3fa; --muted: #bdc3d1; --quiet: #a3adbe; --hairline: #393d48; --hover: #333845; }
 html.dark .assistant-question { background: #2c3957; color: #e5ecff; }
+html.dark .assistant-model-bar { border-top-color: rgba(71, 79, 98, 0.72); }
+html.dark .model-bar-note.is-free { color: #34d399; }
 html.dark .assistant-operation { background: var(--hover); }
 html.dark .assistant-access-banner { background: linear-gradient(90deg, #252c3f 0%, #2a273c 100%); color: #cbd5e1; }
 html.dark .assistant-access-action { border-color: #3e4e73; background: #1e2433; color: #93b4ff; }

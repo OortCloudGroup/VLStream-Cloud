@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { computed, reactive, ref } from 'vue'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
@@ -61,4 +62,40 @@ test('global loading polish, App root probe, and OortCloudPopover optimizations 
   const statsIndex = popover.indexOf('getOortCloudAccountStats')
   const awaitUserIndex = popover.indexOf('await userInfoPromise')
   assert.ok(statsIndex > 0 && awaitUserIndex > statsIndex, 'account stats must start before awaiting userInfoPromise')
+})
+
+test('a restored single-tenant login lights the entry before hover and tracks other tabs independently of account data', async () => {
+  const script = readFileSync(new URL('../src/layout/OortCloudPopover.vue', import.meta.url), 'utf8')
+    .split('<script setup>')[1].split('</script>')[0].replace(/^import .*$/gm, '')
+  let accessToken = 'signed-in', loads = 0, unmount
+  const events = new EventTarget()
+  const deps = {
+    window: events, computed, reactive, ref, watch() {}, defineProps: () => ({ tenantMode: 'single' }),
+    onMounted: fn => fn(), onBeforeUnmount: fn => { unmount = fn },
+    getOortCloudSession: () => ({ accessToken, tenantId: 'a', usesPlatformSession: false }),
+    resolvePopoverRefreshAction, shouldRefreshStaticCatalog, isLoginFailureResponse: r => r.data.code === 401,
+    getModelHubUserInfo: async () => { loads++; return { code: 401 } },
+    getOortCloudAccountStats() {}, getOortCloudSubscriptions() {}, getOortCloudSubscriptionPlans() {}, getOortCloudQuotaConfig() {},
+    clearModelHubAuth() { accessToken = ''; events.dispatchEvent(new Event('modelHubAuthChanged')) },
+    ElMessage: { warning() {} }, uiText: s => s
+  }
+  const vm = new Function(...Object.keys(deps), script + '\nreturn {isLoggedIn, authVerified, handlePopoverShow}')(...Object.values(deps))
+  assert.equal(vm.isLoggedIn.value, true)
+  assert.equal(vm.authVerified.value, false)
+  events.dispatchEvent(new Event('modelHubAuthChanged'))
+  events.dispatchEvent(new Event('pageshow'))
+  assert.equal(vm.isLoggedIn.value, true)
+  assert.equal(loads, 0)
+  accessToken = ''
+  events.dispatchEvent(Object.assign(new Event('storage'), { key: 'modelHubAccessToken' }))
+  assert.equal(vm.isLoggedIn.value, false)
+  accessToken = 'new-login'
+  events.dispatchEvent(new Event('modelHubAuthChanged'))
+  assert.equal(vm.isLoggedIn.value, true)
+  await vm.handlePopoverShow()
+  assert.equal(vm.isLoggedIn.value, false)
+  unmount()
+  accessToken = 'another-login'
+  events.dispatchEvent(new Event('modelHubAuthChanged'))
+  assert.equal(vm.isLoggedIn.value, false)
 })

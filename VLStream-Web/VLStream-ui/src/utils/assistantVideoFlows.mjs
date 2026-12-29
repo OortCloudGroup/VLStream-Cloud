@@ -1,3 +1,4 @@
+import { reviewModel } from './assistantReviewModel.mjs'
 import { shareRequestLabels } from './videoSquareSharing.mjs'
 import { isSharedPagePreview, pageSelection, previewSharedDevice, browseSharedDevices, requestSharedAccess, decideSharedAccess } from './assistantShareDecisions.mjs'
 import { configureRecording } from './assistantRecordingSettings.mjs'
@@ -439,23 +440,46 @@ export function createAssistantVideoFlows(loadApi) {
                     flow.reviewId=id
                     flow.ownerCurrent ||= identityCurrent
                     const guard=()=>{check();if(!allowed('/llm-review-tasks')) throw Error('大模型复核权限已变化。')}
-                    const read=async()=>{guard();const r=await api.getReviewScope('DEVICE',id,identity);guard()
-                        if (r?.code!==200 || typeof r.data!=='boolean') throw Error('未取得设备复核设置。')
-                        return r.data}
+                    const read=async()=>{
+                        guard()
+                        const result=await api.reviewScopeSettings('DEVICE',id,identity)
+                        guard()
+                        const rule=result?.data
+                        if (result?.code!==200 || typeof rule?.enabled!=='boolean' || rule.revision==null ||
+                            !Array.isArray(rule.algorithms)) throw Error('未取得设备复核设置。')
+                        return rule
+                    }
                     const old=await read(), next=op==='deviceReviewOn'
                     const label=device.deviceName+'（'+id+'）'
-                    const outcome=enabled=>label+' 的设备级自动复核已'+(enabled?'开启':'关闭')+'。算法、分类的开关仍独立生效。'
-                    const report=enabled=>{
+                    const report=rule=>{
                         flow.stage='reviewed'
                         flow.expires=Date.now()+300000
-                        return {data:{...response(outcome(enabled)).data,deviceReviewResult:true}}
+                        const status={
+                            SELECTED:'已开启，仅复核所选的 '+rule.algorithms.filter(row=>row.selected).length+' 个算法。',
+                            ALL:'已开启，包含后续新增的算法。',
+                            OFF:'已关闭，新告警跳过算法和分类复核。'
+                        }[rule.mode] || '尚未单独设置，按算法和分类规则处理。'
+                        return {data:{...response(label+' 的设备级自动复核'+status).data,deviceReviewResult:true}}
                     }
-                    if (op==='deviceReview' || old===next) return report(old)
-                    if (!approve(JSON.stringify([rowId,id,old,next]),'将'+(next?'开启':'关闭')+label+'的设备级自动复核。'+
-                        (next?'此后该设备新上报的结构化告警可能发送抓拍给视觉模型，并产生用量费用。':'不会取消已有任务。算法和分类的复核规则仍独立生效。'))) return response(flow.prompt)
-                    guard();const saved=await api.setReviewScope('DEVICE',id,next,identity);guard()
-                    if (saved?.code!==200 || saved.data!==next || await read()!==next) throw Error('未核实设备复核开关的保存结果，请先查询。')
-                    return report(next)
+                    if (op==='deviceReview' || (old.mode && old.enabled===next)) return report(old)
+                    const model=next ? await reviewModel(api,identity,body.visionProvider,old.algorithms) : null
+                    guard()
+                    const impact=next ? '所有算法都将开启复核，包括后续新增的算法。'+model.description+'保留原有的提示词。'
+                        : '本机新告警将跳过算法和分类复核，保留模型和提示词，已在复核的告警不受影响。'
+                    if (!approve(JSON.stringify([rowId,id,old.revision,next,model]),'将'+(next?'开启':'关闭')+label+'的设备级自动复核。'+impact)) return response(flow.prompt)
+                    const change={enabled:next,mode:next?'ALL':'OFF',revision:old.revision}
+                    if (next) {
+                        Object.assign(change,{providerId:model.providerId,promptTemplate:old.promptTemplate || '',algorithms:old.algorithms})
+                        if (old.decisionThreshold!=null) change.decisionThreshold=old.decisionThreshold
+                        if (old.maxRetries!=null) change.maxRetries=old.maxRetries
+                    }
+                    const saved=await api.reviewScopeSettings('DEVICE',id,identity,change)
+                    guard()
+                    if (saved?.code!==200 || saved.data!==next) throw Error('未核实设备复核开关的保存结果，请先查询。')
+                    const actual=await read()
+                    if (actual.mode!==change.mode || actual.enabled!==next || (next && String(actual.providerId)!==model.providerId))
+                        throw Error('未核实设备复核开关的保存结果，请先查询。')
+                    return report(actual)
                 }
                 if (op === 'ipc' || op === 'ipcOpen') {
                     const id = detail.device.deviceId

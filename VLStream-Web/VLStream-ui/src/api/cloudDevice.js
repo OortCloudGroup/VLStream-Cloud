@@ -11,16 +11,41 @@ const call = async (client, config) => {
   check(); return result?.data ?? result
 }
 export const cloudDevice = {
+  visionRules: () => call(request, { url: '/cloud-device/vision' }),
+  saveVision: data => call(request, { url: '/cloud-device/vision', method: 'post', data }),
+  changeVision: (row, data) => call(request, { url: '/cloud-device/vision/' + encodeURIComponent(row.id),
+    method: 'put', data: { ...data, revision: row.revision } }),
+  cameras: () => call(request, { url: '/cloud-device/cameras' }),
+  cameraDetails: (protocol, ids) => call(wvpRequest, {
+    url: '/video/cloud-ai/devices/' + encodeURIComponent(protocol) + '/selected', params: { ids: ids.join(',') }
+  }),
+  addCameras: rows => call(request, { url: '/cloud-device/cameras', method: 'post',
+    data: rows.map(({ protocol, id }) => ({ protocol, id: String(id) })) }),
+  removeCamera: ({ protocol, id }) => call(request, {
+    url: '/cloud-device/cameras/' + encodeURIComponent(protocol) + '/' + encodeURIComponent(id), method: 'delete'
+  }),
   nodes: () => call(request, { url: '/cloud-device/nodes' }),
+  environment: id => call(request, {
+    url: '/cloud-device/nodes/' + encodeURIComponent(id) + '/environment', method: 'post', timeout: 240000
+  }),
   models: nodeId => call(request, { url: '/cloud-device/models', params: { nodeId } }),
   list: params => call(request, { url: '/cloud-device/bindings', params }),
   events: params => call(request, { url: '/cloud-device/events', params }),
   event: id => call(request, { url: `/cloud-device/events/${encodeURIComponent(id)}` }),
+  openPreview: data => call(wvpRequest, { url: '/video/cloud-ai/previews', method: 'post', data, timeout: 55000 }),
+  renewPreview: (id, data) => call(wvpRequest, { url: '/video/cloud-ai/previews/' + encodeURIComponent(id), method: 'put', data }),
+  closePreview: (id, data) => call(wvpRequest, { url: '/video/cloud-ai/previews/' + encodeURIComponent(id), method: 'delete', data }),
+  latestEvent: (engine, id) => call(request, {
+    url: '/cloud-device/' + (engine === 'vision' ? 'vision' : 'bindings') + '/' + encodeURIComponent(id) + '/latest-event'
+  }),
   calibration: id => call(request, { url: `/cloud-device/bindings/${encodeURIComponent(id)}/calibration` }),
   setLineCrossing: (id, revision, lineCrossing) => call(request, {
     url: `/cloud-device/bindings/${encodeURIComponent(id)}/${lineCrossing?.zones?.length ? 'passage-rules' : 'line-crossing'}`,
     method: 'put',
     data: { revision, lineCrossing }
+  }),
+  setReviews: (revisions, review) => call(request, {
+    url: '/cloud-device/bindings/review', method: 'put', data: { revisions, review }
   }),
   passageReport: day => call(request, { url: '/cloud-device/passage-report', params: { day } }),
   save: data => call(request, { url: '/cloud-device/bindings', method: 'post', data }),

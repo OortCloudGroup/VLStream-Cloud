@@ -88,7 +88,7 @@
                 <div class="device-actions">
                   <el-button link type="primary" @click="openDetail(row)">{{ $tp('详情') }}</el-button>
                   <el-button link type="primary" :disabled="row.online !== true" @click="openPreview(row)">{{ $tp('播放') }}</el-button>
-                  <LlmReviewScopeButton type="DEVICE" :target-id="row.deviceId" :label="row.deviceName || row.deviceId" />
+                  <LlmReviewScopeButton type="DEVICE" :row-id="row.id" :target-id="row.deviceId" :label="row.deviceName || row.deviceId" />
                   <PlatformRecordingActions protocol="VLSTREAM" :row-id="row.id" :online="row.online === true" />
                 </div>
               </template>

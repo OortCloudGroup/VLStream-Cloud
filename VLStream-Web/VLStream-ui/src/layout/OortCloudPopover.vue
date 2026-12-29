@@ -42,7 +42,8 @@
         <el-button class="login-button" type="primary" round @click="handleLogin">{{ $tp('登录 OortCloud') }}</el-button>
       </template>
 
-      <template v-else>
+      <el-button v-else-if="!authVerified && !loading" @click="handleRefreshClick">{{ $tp('重试') }}</el-button>
+      <template v-else-if="authVerified">
         <div class="welcome-row">
           <strong>{{ $tp('欢迎') }}</strong>
           <el-avatar :size="36" :src="account.photo">{{ accountInitial }}</el-avatar>
@@ -170,14 +171,8 @@ sevenDaysAgo.setHours(0, 0, 0, 0)
 const dateRange = ref([sevenDaysAgo, today])
 
 const account = reactive({ userId: '', userName: '', photo: '', totalCredits: 0, usedCredits: 0, remainingCredits: 0 })
-// Multi-tenant mode always rides the platform session, so the entry must stay lit
-// whenever that session exists, not only after the popover has loaded the account.
-const sessionRevision = ref(0)
-const hasPlatformSession = computed(() => {
-  void sessionRevision.value
-  return usesPlatformSession.value && !!currentSession().accessToken
-})
-const isLoggedIn = computed(() => authVerified.value || hasPlatformSession.value)
+// The session owns the header indicator. Hover only loads the account details.
+const isLoggedIn = ref(Boolean(currentSession().accessToken))
 const accountInitial = computed(() => (account.userName || 'O').slice(0, 1))
 const planMap = computed(() => new Map(plans.value.map((plan) => [Number(plan.id), plan])))
 const accountBadge = computed(() => {
@@ -302,6 +297,7 @@ const loadUsageRecords = async (page = 1) => {
 
 const loadAccount = async ({ force = false } = {}) => {
   const session = currentSession()
+  isLoggedIn.value = Boolean(session.accessToken)
   const sameSession = !!loadedSession && isCurrentSession(loadedSession)
   if (!sameSession) resetAccountState()
   if (!session.accessToken) return
@@ -391,17 +387,18 @@ const loadAccount = async ({ force = false } = {}) => {
   }
 }
 
-const handlePopoverShow = async () => {
-  sessionRevision.value++
-  await loadAccount()
-}
+const handlePopoverShow = () => loadAccount()
 const handleRefreshClick = () => {
   void loadAccount({ force: true })
 }
 const handleAuthChanged = () => {
-  sessionRevision.value++
+  isLoggedIn.value = Boolean(currentSession().accessToken)
+  if (loadedSession && isCurrentSession(loadedSession)) return
   resetAccountState()
-  if (popoverVisible.value) void loadAccount()
+  if (popoverVisible.value && isLoggedIn.value) void loadAccount()
+}
+const handleStorage = event => {
+  if (event.key === null || event.key === 'modelHubAccessToken' || event.key === 'modelHubTenantId') handleAuthChanged()
 }
 const handleVisitOortCloud = () => openOortCloudModelHub(getPlatformAccessToken())
 const handleUpgrade = () => openOortCodexPricing(getPlatformAccessToken())
@@ -448,12 +445,16 @@ const handleLogin = async () => {
 }
 
 onMounted(() => {
-  sessionRevision.value++
+  handleAuthChanged()
   window.addEventListener('modelHubAuthChanged', handleAuthChanged)
+  window.addEventListener('storage', handleStorage)
+  window.addEventListener('pageshow', handleAuthChanged)
 })
 watch(() => props.tenantMode, handleAuthChanged)
 onBeforeUnmount(() => {
   window.removeEventListener('modelHubAuthChanged', handleAuthChanged)
+  window.removeEventListener('storage', handleStorage)
+  window.removeEventListener('pageshow', handleAuthChanged)
   accountRequestId++
   recordsRequestId++
 })

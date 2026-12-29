@@ -246,7 +246,8 @@ authRequest.interceptors.request.use(
 //
 request.interceptors.request.use(
   config => {
-    if (/^\/vls\/assistant\//.test(config.url) && isTrustedApiRequest(config)) {
+    if ((/^\/vls\/assistant\//.test(config.url)
+        || (config.url === '/vlsLlmReview/oortcloud-authorization' && config.method === 'post')) && isTrustedApiRequest(config)) {
       const proof = isMultiTenantMode() ? getPlatformAccessToken() : getModelHubAccessToken()
       if (!proof) throw new Error('请先点击右上角 OortCloud 登录并授权大模型，再使用 VLS 助手。')
       config.headers['X-VLS-Assistant-Platform'] = proof

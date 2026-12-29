@@ -135,14 +135,17 @@ function fixture() {
     const device = { id:'camera-east',deviceId:'SN-17',deviceName:'东门',sources:[{...source}] }
     const records = [{id:'src-9',stream_id:'',source:{name:'主码流'},manual_enabled:0,state:'IDLE'}]
     const writes = []
-    const api = {catalog:async()=>({devices:[device]}),recording:{
+    const api = {getReviewOptions:async()=>({code:200,data:[
+        {id:'321',systemProvider:true,visionProvider:false,available:true,modelName:'glm-test'},
+        {id:'-1',systemProvider:true,visionProvider:true,available:true,modelName:'qwen-test'}
+    ]}),catalog:async()=>({devices:[device]}),recording:{
         sources:async()=>records,choices:async()=>[{streamId:null,supported:true,name:'主码流'}],runtime:async()=>({ready:true}),
         bind:async args=>{writes.push(['bind',args]);return {id:records[0].id}},
         manual:async(id,enabled)=>{writes.push(['manual',id,enabled]);records[0].manual_enabled=Number(enabled)},
         segments:async (id,date)=>{assert.equal(id,'src-9');assert.equal(date,'2026-11-30');return [{id:'clip',size_bytes:2048}]},
     }}
     const handle=createAssistantVideoFlows(async()=>api)
-    const ask=async(question,options={},resume=true)=>(await handle({question,conversationId:'cid',resume},
+    const ask=async(question,options={},resume=true)=>(await handle({question,conversationId:'cid',resume,visionProvider:options.visionProvider},
         {current:()=>true,allowed:()=>true,...options}))?.data?.answer
     return {ask,device,writes,api,records}
 }
@@ -394,10 +397,19 @@ test('a shared preview follows the displayed ordinal and returns only an authori
 test('device review uses the verified business id and caller identity; only a confirmed change is written and read back',async()=>{
     const {ask,api,writes}=fixture()
     const identity={tenant:'test'}, ctx={identity}
-    let enabled=false,reads=0
+    let reads=0
     api.detail=async id=>({data:{device:{id,deviceId:'SN-17'}}})
-    api.getReviewScope=async(...args)=>{assert.deepEqual(args,['DEVICE','SN-17',identity]);reads++;return {code:200,data:enabled}}
-    api.setReviewScope=async(...args)=>{writes.push(args); enabled=args[2]; return {code:200,data:enabled}}
+    const initial={enabled:false,mode:'OFF',revision:'7',algorithms:[],promptTemplate:'侧门'}
+    api.reviewScopeSettings=async(type,id,user,change)=>{
+        assert.deepEqual([type,id,user],['DEVICE','SN-17',identity])
+        if (change) {
+            writes.push(change)
+            if (change.enabled) Object.assign(initial,change,{revision:'8'})
+            return {code:200,data:change.enabled}
+        }
+        reads++
+        return {code:200,data:{...initial}}
+    }
     assert.match(await ask('查询设备自动复核状态',ctx),/请选择设备/)
     assert.match(await ask('第一台',ctx),/SN-17[^]*关闭/)
     assert.match(await ask('帮我看看设备「东门」的自动复核开着吗？',ctx),/SN-17[^]*关闭/)
@@ -408,10 +420,9 @@ test('device review uses the verified business id and caller identity; only a co
     const before=reads
     assert.match(await ask('确认执行',ctx),/已开启/)
     assert.equal(reads,before+2)
-    assert.deepEqual(writes,[['DEVICE','SN-17',true,identity]])
+    assert.deepEqual(writes,[{enabled:true,mode:'ALL',providerId:'321',revision:'7',promptTemplate:'侧门',algorithms:[]}])
     assert.equal(await ask('确认执行',ctx),undefined)
     await ask('关闭设备「东门」的自动复核',ctx)
-    api.setReviewScope=async()=>({code:200,data:false})
     await assert.rejects(()=>ask('确认执行',ctx),/无法核实执行结果/)
 })
 
@@ -425,10 +436,15 @@ test('device review refuses missing permission, ambiguous write questions and mi
 
 test('device review follow-up stays with the just displayed account, conversation, source and business id',async()=>{
     const {api,device}=fixture()
-    let alive=true,enabled=false,writes=0,last
+    let alive=true,writes=0,last
     api.detail=async id=>({data:{device:{id,deviceId:device.deviceId}}})
-    api.getReviewScope=async()=>({code:200,data:enabled})
-    api.setReviewScope=async(type,id,on)=>{writes++;assert.equal(id,'SN-17');enabled=on;return {code:200,data:on}}
+    const rule={enabled:false,revision:0,algorithms:[]}
+    api.reviewScopeSettings=async(type,id,user,change)=>{
+        if (!change) return {code:200,data:{...rule}}
+        writes++;assert.equal(id,'SN-17')
+        Object.assign(rule,change,{revision:rule.revision+1})
+        return {code:200,data:rule.enabled}
+    }
     const router=createNativeRouter([{id:'video',starts:startsVideoFlow,continues:continuesVideoSelection,run:createAssistantVideoFlows(async()=>api)}])
     const ask=async(question,conversationId='one')=>(last=(await router({question,conversationId},last,
         {allowed:()=>true,current:()=>true,identityCurrent:()=>alive}))?.data)?.answer
@@ -550,4 +566,59 @@ test('a shared application follow-up rechecks live access without starting a pla
     let checks=0
     await assert.rejects(ask(1,()=>++checks===1),/权限已变化/)
     assert.deepEqual(reads,[refs[1],refs[1],refs[0]])
+})
+
+test('a device review requested with built-in vision requires confirmation for this model', async()=>{
+    const {ask,api,writes}=fixture()
+    const identity={tenant:'test'}, ctx={identity,visionProvider:true}
+    const rule={enabled:false,revision:0,algorithms:[]}
+    api.detail=async id=>({data:{device:{id,deviceId:'SN-17'}}})
+    api.reviewScopeSettings=async(type,id,user,change)=>{
+        if (!change) return {code:200,data:{...rule}}
+        writes.push(change)
+        Object.assign(rule,change,{revision:1})
+        return {code:200,data:rule.enabled}
+    }
+    assert.match(await ask('开启设备「东门」的自动复核',ctx),/qwen-test[^]*免费[^]*确认执行/)
+    assert.equal(writes.length,0)
+    assert.match(await ask('确认执行',ctx),/已开启/)
+    assert.deepEqual(writes,[{enabled:true,mode:'ALL',revision:0,providerId:'-1',promptTemplate:'',algorithms:[]}])
+})
+
+test('device review requires a new confirmation after the LLM model name changes',async()=>{
+    const {ask,api,writes}=fixture()
+    api.detail=async id=>({data:{device:{id,deviceId:'SN-17'}}})
+    api.reviewScopeSettings=async(type,id,user,change)=>{
+        if (change) writes.push(change)
+        return {code:200,data:{enabled:false,revision:0,algorithms:[]}}
+    }
+    assert.match(await ask('开启设备「东门」的自动复核'),/glm-test[^]*费用/)
+    api.getReviewOptions=async()=>({code:200,data:[{id:'321',systemProvider:true,available:true,modelName:'new-model'}]})
+    assert.match(await ask('确认执行'),/new-model[^]*确认执行/)
+    api.getReviewOptions=async()=>({code:200,data:[]})
+    await assert.rejects(ask('确认执行'),/不可用/)
+    assert.deepEqual(writes,[])
+})
+
+test('selective review is preserved on read, explicit off is versioned, and enabling discloses overrides',async()=>{
+    const {ask,api,writes}=fixture()
+    const rule={mode:'SELECTED',revision:2,enabled:true,algorithms:[{modelId:'helmet',selected:true,providerId:'321'}]}
+    api.detail=async id=>({data:{device:{id,deviceId:'SN-17'}}})
+    api.reviewScopeSettings=async(type,id,user,change)=>{
+        if (!change) return {code:200,data:{...rule}}
+        writes.push(change)
+        Object.assign(rule,change,{revision:rule.revision+1})
+        return {code:200,data:rule.enabled}
+    }
+    assert.match(await ask('查询设备「SN-17」的自动复核状态'),/仅复核所选的 1 个算法/)
+    assert.match(await ask('关闭设备「东门」的自动复核'),/跳过算法和分类复核/)
+    rule.revision++
+    assert.match(await ask('确认执行'),/确认执行/)
+    assert.equal(writes.length,0)
+    assert.match(await ask('确认执行'),/已关闭/)
+    assert.deepEqual(writes,[{mode:'OFF',enabled:false,revision:3}])
+    const ctx={visionProvider:true}
+    assert.match(await ask('开启设备「东门」的自动复核',ctx),/免费[^]*单独设置[^]*glm-test[^]*费用/)
+    assert.match(await ask('确认执行',ctx),/已开启/)
+    assert.equal(writes[1].algorithms[0].providerId,'321')
 })

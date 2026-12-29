@@ -2,15 +2,19 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createSceneReview, startsSceneReview} from '../src/utils/assistantSceneReview.mjs'
 
+const getReviewOptions=async()=>({code:200,data:[
+    {id:'222',systemProvider:true,available:true,modelName:'glm-test'},
+    {id:'-1',systemProvider:true,available:true,modelName:'qwen-test',visionProvider:true}
+]})
 function setup() {
     const rows=Array.from({length:12},(_,i)=>({id:'s'+i,name:i<2?'夜巡':'场景'+i}))
     const env={enabled:false,current:true,allowed:true,owner:true,persist:true,writes:[]}
     const ctx={identity:{tenant:'a'},identityCurrent:()=>env.owner,current:()=>env.current,allowed:()=>env.allowed}
-    const api={cloudAi:{list:async(_,p)=>{const all=rows.filter(r=>r.name.includes(p.search));return {total:all.length,records:all.slice((p.page-1)*p.size,p.page*p.size)}},
+    const api={getReviewOptions,cloudAi:{list:async(_,p)=>{const all=rows.filter(r=>r.name.includes(p.search));return {total:all.length,records:all.slice((p.page-1)*p.size,p.page*p.size)}},
         get:async(_,id)=>rows.find(r=>r.id===id)},getReviewScope:async()=>({code:200,data:env.enabled}),
         setReviewScope:async(...args)=>{env.writes.push(args);if(env.persist) env.enabled=args[2];return {code:200,data:args[2]}}}
     const run=createSceneReview(async()=>api)
-    const ask=async(question,conversationId='one')=>(await run({question,conversationId,resume:true},ctx))?.data.answer
+    const ask=async(question,conversationId='one')=>(await run({question,conversationId,resume:true,visionProvider:env.vision},ctx))?.data.answer
     return {rows,env,ask,ctx}
 }
 test('review resolves duplicate scene names with stable displayed ids and reads back confirmed state',async()=>{
@@ -20,7 +24,7 @@ test('review resolves duplicate scene names with stable displayed ids and reads 
     assert.match(await ask('选第二个'),/#s1[^]*费用/)
     assert.equal(env.writes.length,0)
     assert.match(await ask('确认执行'),/#s1 的自动复核已开启/)
-    assert.deepEqual(env.writes,[['SCENE','s1',true,ctx.identity]])
+    assert.deepEqual(env.writes,[['SCENE','s1',true,ctx.identity,'222']])
     assert.equal(await ask('确认执行'),undefined)
 })
 test('paging, empty results, cancellation and mismatched readback never imply success',async()=>{
@@ -54,6 +58,7 @@ test('device category selection preserves type, displayed tree path and ordinal 
     const writes=[],ctx={current:()=>true,identityCurrent:()=>true,allowed:p=>p!=='/scene-governance',identity:{}}
     let enabled=false
     const run=createSceneReview(async()=>({
+        getReviewOptions,
         getClassificationTree:async(type,protocol)=>{assert.equal(type,'GROUP');assert.equal(protocol,'VLSTREAM');return {data:{tree:rows}}},
         getReviewScope:async(type,id)=>{assert.equal(type,'GROUP');assert.equal(id,'4');return {code:200,data:enabled}},
         setReviewScope:async(...args)=>{writes.push(args);enabled=args[2];return {code:200,data:enabled}}
@@ -65,7 +70,7 @@ test('device category selection preserves type, displayed tree path and ordinal 
     assert.match(await ask('选第二个'),/西区 \/ 门岗[^]*子节点[^]*费用/)
     assert.equal(writes.length,0)
     assert.match(await ask('确认执行'),/已开启/)
-    assert.deepEqual(writes,[['GROUP','4',true,ctx.identity]])
+    assert.deepEqual(writes,[['GROUP','4',true,ctx.identity,'222']])
     assert.match(await ask('把「西区 / 门岗」分组的自动复核关闭'),/确认执行/)
     rows[0].categoryName='南区'
     assert.match(await ask('确认执行'),/已变化/)
@@ -370,4 +375,14 @@ test('patrol enablement is bound to permission, revision and explicit confirmati
     allow=true;await ask('帮我把巡检计划「门岗」停用');assert.match(await ask('取消'),/取消/);assert.equal(calls,0)
     await ask('停用巡检计划「门岗」');assert.match(await ask('确认执行'),/已停用/);assert.equal(calls,1)
     assert.match(await ask('停用巡检计划「门岗」'),/无需修改/);assert.equal(calls,1)
+})
+
+test('changing to vision in a pending scene review asks again and selects the free model',async()=>{
+    const {ask,env,ctx}=setup()
+    assert.match(await ask('开启场景#s1的自动复核'),/费用/)
+    env.vision=true
+    assert.match(await ask('确认执行'),/免费/)
+    assert.equal(env.writes.length,0)
+    assert.match(await ask('确认执行'),/已开启/)
+    assert.deepEqual(env.writes,[['SCENE','s1',true,ctx.identity,'-1']])
 })
