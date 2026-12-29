@@ -39,9 +39,18 @@ class AssistantPlatformAccessTest {
         when(platform.verifyToken("proof",gateway)).thenReturn(identity);
         LlmProvider provider = new LlmProvider();
         provider.setPlatformUserId("alice");
-        when(providers.requireAuthorized()).thenReturn(provider);
+        when(providers.requireGrant()).thenReturn(provider);
     }
     @AfterEach void clear() { TenantContextHolder.clear(); }
+    @Test void verifiesGrantBeforeAnExistingProviderBindingIsRequired() {
+        req.setRequestURI("/vlsLlmReview/oortcloud-authorization");
+        req.setMethod("POST");
+        assertTrue(gate.preHandle(req, null, null));
+        assertEquals("alice", req.getAttribute("vls.assistant.verifiedPlatformId"));
+        verify(providers, never()).requireGrant();
+        req.removeHeader("X-VLS-Assistant-Platform");
+        assertThrows(ServiceException.class, () -> gate.preHandle(req, null, null));
+    }
     @Test void acceptsBoundUserAndTenant() {
         assertTrue(gate.preHandle(req,null,null));
         assertEquals("Alice",req.getAttribute("vls.assistant.verifiedPlatformName"));
@@ -50,7 +59,7 @@ class AssistantPlatformAccessTest {
     @Test void rejectsDifferentUserEvenInSameTenantWithAuthorizedProvider() {
         bound.setPlatformUserId("bob");
         assertThrows(ServiceException.class, () -> gate.preHandle(req,null,null));
-        verify(providers,never()).requireAuthorized();
+        verify(providers,never()).requireGrant();
     }
     @Test void rejectsReplacementPlatformCredentialBeforeVerification() {
         bound.setPlatformAccessToken("replaced");

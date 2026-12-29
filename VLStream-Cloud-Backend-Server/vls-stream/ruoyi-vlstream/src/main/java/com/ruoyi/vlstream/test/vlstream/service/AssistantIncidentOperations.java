@@ -69,7 +69,7 @@ public class AssistantIncidentOperations {
             requireReview();
             String seen = request.getReferenceSnapshots() == null ? null : request.getReferenceSnapshots().get("event_list");
             String id = memory.resolve(request.getConversationId(), "event_list", request.getEventReviewCheckOrdinal(), seen);
-            return inspectReview(id, true, "列表中第 " + request.getEventReviewCheckOrdinal() + " 条告警");
+            return inspectReview(id, true, request.isVisionProvider(), "列表中第 " + request.getEventReviewCheckOrdinal() + " 条告警");
         }
         if (request.getReviewResultOrdinal() != null) {
             StpUtil.checkPermission("vls:menu:llm-review-tasks");
@@ -187,7 +187,7 @@ public class AssistantIncidentOperations {
             return receipt;
         }
         if (command.kind == AssistantIncidentCommand.Kind.REVIEW || command.kind == AssistantIncidentCommand.Kind.REVIEW_CHECK) {
-            return inspectReview(command.id, command.kind == AssistantIncidentCommand.Kind.REVIEW_CHECK);
+            return inspectReview(command.id, command.kind == AssistantIncidentCommand.Kind.REVIEW_CHECK, request.isVisionProvider());
         }
         if (command.kind == AssistantIncidentCommand.Kind.DECISION) {
             StpUtil.checkPermission("vls:menu:llm-review-tasks");
@@ -342,8 +342,10 @@ public class AssistantIncidentOperations {
         } else {
             requireReview();
             String[] args = target.split("\n", -1);
-            if (args.length != 3 || !"event".equals(args[0])) throw new ServiceException("复核预览已失效，请重新核对。", 409);
-            task = reviews.reviewExistingEvent(args[1], args[2]);
+            boolean vision = "event-vision".equals(args[0]);
+            if (args.length != 3 || (!vision && !"event".equals(args[0]))) throw new ServiceException("复核预览已失效，请重新核对。", 409);
+            task = vision ? reviews.reviewExistingEvent(args[1], args[2], LlmSystemProviderService.VISION_ID, null)
+                : reviews.reviewExistingEvent(args[1], args[2]);
         }
         return new VlsAssistantActionService.Result(reviewReceipt(task), String.valueOf(task.getId()));
     }
@@ -401,23 +403,24 @@ public class AssistantIncidentOperations {
             + (StringUtils.isBlank(task.getFormalEventId()) ? "" : "\n关联正式事件：" + task.getFormalEventId());
     }
 
-    VlsAssistantService.Answer inspectReview(String eventId, boolean checkOnly) {
-        return inspectReview(eventId, checkOnly, "这条告警");
+    VlsAssistantService.Answer inspectReview(String eventId, boolean checkOnly, boolean vision) {
+        return inspectReview(eventId, checkOnly, vision, "这条告警");
     }
 
-    private VlsAssistantService.Answer inspectReview(String eventId, boolean checkOnly, String label) {
+    private VlsAssistantService.Answer inspectReview(String eventId, boolean checkOnly, boolean vision, String label) {
         requireReview();
-        LlmReviewTaskService.ReviewInput input = reviews.inspectExistingEvent(eventId);
+        LlmReviewTaskService.ReviewInput input = vision
+            ? reviews.inspectExistingEvent(eventId, LlmSystemProviderService.VISION_ID, null) : reviews.inspectExistingEvent(eventId);
         if (input.existing != null) {
             VlsAssistantService.Answer result = answer(reviewReceipt(input.existing), "大模型复核", null);
             result.setReviewTaskId(String.valueOf(input.existing.getId()));
             return result;
         }
         String summary = label + "有与原上报绑定的抓拍，已配置视觉模型 "
-            + input.provider.getModelName() + "。提交后会将图片发送给该模型，可能产生用量费用。";
+            + input.provider.getModelName() + "。提交后会将图片发送给该模型，" + (vision ? "视觉分析免费。" : "可能产生用量费用。");
         if (checkOnly)
             return answer(summary + " 本次仅检查条件，未提交复核。", "大模型复核", null);
-        return reviewPreview("event\n" + eventId + "\n" + input.fingerprint(), summary);
+        return reviewPreview((vision ? "event-vision\n" : "event\n") + eventId + "\n" + input.fingerprint(), summary);
     }
 
     private static void requireReview() {

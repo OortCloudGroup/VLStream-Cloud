@@ -87,6 +87,8 @@ class LlmReviewManagementServiceTest {
 		LlmProvider custom = provider(22L, "External Relay", null);
 		custom.setApiKeyCiphertext("encrypted-secret");
 		when(algorithmMapper.selectOne(any())).thenReturn(new Algorithm());
+		custom.setVisualInput("FRAMES");
+		custom.setVisualSignature(VisionCapabilities.signature(custom));
 		when(providerMapper.selectById(22L)).thenReturn(custom);
 		when(configMapper.selectOne(any())).thenReturn(null);
 

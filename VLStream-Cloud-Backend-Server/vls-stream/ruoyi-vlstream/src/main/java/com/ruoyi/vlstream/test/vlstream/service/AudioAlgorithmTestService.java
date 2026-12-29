@@ -52,7 +52,7 @@ public class AudioAlgorithmTestService {
     }
 
     public List<LlmProvider> listProviders() {
-        return management.listProviders();
+        return management.listProviders().stream().filter(provider -> !provider.isVisionProvider()).collect(Collectors.toList());
     }
 
     public Map<String, Object> localModels(String category) {
@@ -70,6 +70,7 @@ public class AudioAlgorithmTestService {
 
     private LlmProvider provider(Long id) {
         if (id == null) throw new ServiceException("请选择中转服务");
+        if (LlmSystemProviderService.VISION_ID.equals(id)) throw new ServiceException("视觉模型不支持音频输入或语音合成");
         LlmProvider provider = management.getProvider(id);
         if (provider == null || !Boolean.TRUE.equals(provider.getEnabled())) throw new ServiceException("中转服务不存在或未启用");
         if ((system.isSystemProvider(provider) || Boolean.TRUE.equals(provider.getSystemProvider())) && !system.isAuthorized(provider))

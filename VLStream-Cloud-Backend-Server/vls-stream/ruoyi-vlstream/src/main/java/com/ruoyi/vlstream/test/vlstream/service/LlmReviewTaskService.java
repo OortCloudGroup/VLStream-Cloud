@@ -4,6 +4,7 @@ package com.ruoyi.vlstream.test.vlstream.service;
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -69,10 +70,15 @@ public class LlmReviewTaskService {
 
 	@Transactional(rollbackFor = Exception.class)
 	public LlmReviewTask reviewExistingEvent(String eventId, String expected) {
-		ReviewInput input = inspectExistingEvent(eventId);
+		return reviewExistingEvent(eventId, expected, null, null);
+	}
+
+	@Transactional(rollbackFor = Exception.class)
+	public LlmReviewTask reviewExistingEvent(String eventId, String expected, Long providerId, String prompt) {
+		ReviewInput input = inspectExistingEvent(eventId, providerId, prompt);
 		if (input.existing != null) return input.existing;
 		if (expected != null && !expected.equals(input.fingerprint())) {
-			throw new ServiceException("事件类型、图片或视觉复核配置已变化，请重新核对后确认。", 409);
+			throw new ServiceException("事件类型、证据或视觉复核配置已变化，请重新核对后确认。", 409);
 		}
 		return insertTask(input.event, input.config, input.provider.getId(), input.algorithmId(), eventId);
 	}
@@ -92,7 +98,7 @@ public class LlmReviewTaskService {
 		String fingerprint() {
 			return org.apache.commons.codec.digest.DigestUtils.sha256Hex(JSONUtil.toJsonStr(java.util.Arrays.asList(
 				event.getStr("tenantId"), event.getStr("deviceId"), event.getStr("sourceMessageId"),
-				event.getStr("deviceEventId"), event.getStr("mediaId"), provider.getId(),
+				event.getStr("deviceEventId"), event.getStr("mediaId"), event.getStr("deviceVideoId"), provider.getId(),
 				provider.getModelName(), provider.getBaseUrl(), provider.getApiKeyCiphertext(), renderPrompt(config.getPromptTemplate(), event), config.getDecisionThreshold(),
 				config.getMaxRetries(), config.getFailureStrategy(), config.getImageMode())));
 		}
@@ -100,6 +106,10 @@ public class LlmReviewTaskService {
 
 	/** Reuse the same tenant, device, attachment and provider checks for a preview and submission. */
 	ReviewInput inspectExistingEvent(String eventId) {
+		return inspectExistingEvent(eventId, null, null);
+	}
+
+	ReviewInput inspectExistingEvent(String eventId, Long providerId, String prompt) {
 		String tenantId = TenantContextHolder.getTenantId();
 		if (StringUtils.isAnyBlank(eventId, tenantId)) throw new ServiceException("事件编号或可信租户不能为空");
 		JSONObject event = activeSafetyEventReportService.loadReviewSource(eventId, tenantId);
@@ -116,27 +126,36 @@ public class LlmReviewTaskService {
 		if (existing != null) return new ReviewInput(event, null, null, existing);
 		if (StringUtils.isBlank(reviewType(event))) throw new ServiceException("当前事件缺少上报的事件类型，无法进行视觉复核");
 		AlgorithmLlmReviewConfig config = managementService.getEventReviewConfig();
+		if (providerId != null) config.setProviderId(providerId);
+		if (StringUtils.length(prompt) > 2000) throw new ServiceException("复核提示词不能超过 2000 字");
+		if (StringUtils.isNotBlank(prompt)) config.setPromptTemplate(prompt.trim());
 		LlmProvider provider = providerForUse(config.getProviderId(), true);
+		managementService.ensureVisual(provider);
 		List<String> candidates = new ArrayList<String>();
 		candidates.add(event.getStr("mediaId"));
 		cn.hutool.json.JSONArray media = payload == null ? null : payload.getJSONArray("media");
 		if (media != null) {
 			for (int index = 0; index < media.size(); index++) candidates.add(attachmentId(media.get(index)));
 		}
-		DeviceMediaUpload image = null;
+		String image = null, video = null;
 		for (String mediaId : candidates) {
-			DeviceMediaUpload upload = StringUtils.isBlank(mediaId) ? null : mediaUploadService.getByMediaId(mediaId);
-			if (upload != null && tenantId.equals(upload.getTenantId())
-				&& event.getStr("deviceId").equals(upload.getDeviceId())
-				&& event.getStr("sourceMessageId").equals(upload.getBoundEventMessageId())
-				&& "BOUND".equals(upload.getUploadStatus()) && DeviceMediaUploadService.isSupportedImageType(upload.getContentType())) {
-				image = upload;
-				break;
-			}
+			DeviceMediaUpload upload = boundAttachment(event, mediaId);
+			if (upload == null) continue;
+			if (DeviceMediaUploadService.isVideoType(upload.getContentType())) video = mediaId;
+			else if (image == null && DeviceMediaUploadService.isSupportedImageType(upload.getContentType())) image = mediaId;
 		}
-		if (image == null) throw new ServiceException("当前事件缺少本环境已绑定的抓拍图片，无法进行视觉复核");
-		event.set("mediaId", image.getMediaId());
+		if (image == null && video == null) throw new ServiceException("当前事件缺少本环境已绑定的抓拍图片或录像，无法进行视觉复核");
+		event.set("mediaId", image == null ? video : image);
+		if (video != null) event.set("deviceVideoId", video);
 		return new ReviewInput(event, config, provider, null);
+	}
+
+	private DeviceMediaUpload boundAttachment(JSONObject event, String mediaId) {
+		DeviceMediaUpload item = StringUtils.isBlank(mediaId) ? null : mediaUploadService.getByMediaId(mediaId);
+		return item != null && event.getStr("tenantId").equals(item.getTenantId())
+			&& event.getStr("deviceId").equals(item.getDeviceId())
+			&& event.getStr("sourceMessageId").equals(item.getBoundEventMessageId())
+			&& "BOUND".equals(item.getUploadStatus()) ? item : null;
 	}
 
 	private LlmReviewTask existingTask(JSONObject event) {
@@ -156,27 +175,30 @@ public class LlmReviewTaskService {
 		}
 		JSONObject mqttPayload = envelope.getJSONObject("payload");
 		String rawAlgorithmId = mqttPayload == null ? null : mqttPayload.getStr("algorithmId");
+		// Device identifiers may be strings such as builtin-helmet-detection. Preserve the wire ID.
+		String modelId = StringUtils.firstNonBlank(mqttPayload == null ? null : mqttPayload.getStr("modelId"), rawAlgorithmId);
 		Long algorithmId = parseLong(rawAlgorithmId);
 		AlgorithmLlmReviewConfig config = algorithmId == null ? null : configMapper.selectOne(
 			new LambdaQueryWrapper<AlgorithmLlmReviewConfig>()
 				.eq(AlgorithmLlmReviewConfig::getAlgorithmId, algorithmId)
 				.eq(AlgorithmLlmReviewConfig::getEnabled, true).last("limit 1"));
+		LlmReviewScopes.Settings scope = scopes.match(device, config != null, modelId);
+		if ((scope != null && scope.isBypass()) || (scope == null && config == null)) {
+			// Redelivery of an existing review stays on its original path, even after a switch-off.
+			return existingTask(new JSONObject().set("tenantId", device.getTenantId())
+				.set("deviceId", device.getDeviceId()).set("deviceEventId", eventId)) != null;
+		}
 		if (config == null) {
-			if (!scopes.matchesDevice(device)) {
-				// A retransmission after a rule is switched off still belongs to its original task.
-				return existingTask(new JSONObject().set("tenantId", device.getTenantId())
-					.set("deviceId", device.getDeviceId()).set("deviceEventId", eventId)) != null;
-			}
 			config = managementService.getEventReviewConfig();
+		} else {
+			managementService.resolveAlgorithmPrompt(config);
 		}
 		if (upload == null) {
-			throw new ServiceException("当前事件要求图片复核，但媒体属于其他环境，无法在本机读取");
+			throw new ServiceException("当前事件要求视觉复核，未找到本机可读取的录像或抓拍");
 		}
-		if (DeviceMediaUploadService.isVideoType(upload.getContentType())) {
-			throw new ServiceException("当前事件要求图片复核，请同时上报抓拍图片和视频");
-		}
-		if (!DeviceMediaUploadService.isSupportedImageType(upload.getContentType())) throw new ServiceException("抓拍图片类型不受支持，请上传 JPEG、PNG 或 WebP");
-		if (config.getProviderId() == null) throw new ServiceException("当前事件已开启复核，请先配置视觉大模型");
+		boolean videoOnly = DeviceMediaUploadService.isVideoType(upload.getContentType());
+		if (!videoOnly && !DeviceMediaUploadService.isSupportedImageType(upload.getContentType()))
+			throw new ServiceException("请上报 MP4 录像或 JPEG、PNG、WebP 抓拍图片");
 
 		JSONObject event = new JSONObject();
 		event.set("sourceMessageId", envelope.getStr("messageId"));
@@ -193,13 +215,43 @@ public class LlmReviewTaskService {
 		event.set("latitude", device.getLatitude());
 		event.set("mqttPayload", mqttPayload);
 		event.set("tenantId", device.getTenantId());
+		if (modelId != null) event.set("deviceModelId", modelId);
+		if (videoOnly) {
+			event.set("deviceVideoId", upload.getMediaId());
+		} else if (mqttPayload != null && mqttPayload.getJSONArray("media") != null) {
+			for (Object entry : mqttPayload.getJSONArray("media")) {
+				String id = attachmentId(entry);
+				if (StringUtils.equals(id, upload.getMediaId())) continue;
+				DeviceMediaUpload attached = boundAttachment(event, id);
+				if (attached != null && DeviceMediaUploadService.isVideoType(attached.getContentType())) {
+					event.set("deviceVideoId", id);
+					break;
+				}
+			}
+		}
+		applyScope(config, scope, event);
+		if (config.getProviderId() == null) throw new ServiceException("当前事件已开启复核，请先配置视觉大模型");
 		insertTask(event, config, config.getProviderId(), algorithmId, null);
 		return true;
 	}
 
+	private void applyScope(AlgorithmLlmReviewConfig config, LlmReviewScopes.Settings scope, JSONObject event) {
+		if (scope == null) return;
+		if (scope.getProviderId() != null) config.setProviderId(scope.getProviderId());
+		if (scope.getDecisionThreshold() != null) config.setDecisionThreshold(scope.getDecisionThreshold());
+		if (scope.getMaxRetries() != null) config.setMaxRetries(scope.getMaxRetries());
+		if (StringUtils.isNotBlank(scope.getPromptTemplate())) {
+			String criteria = LlmReviewPrompts.isDefault(config.getPromptTemplate())
+				? LlmReviewPrompts.suggest(reviewType(event), null) : config.getPromptTemplate();
+			config.setPromptTemplate(criteria + "\n现场补充：" + scope.getPromptTemplate());
+		}
+	}
+
 	public boolean enqueueSceneIfRequired(String sceneId, EventManagement report, DeviceInfo device, String originalImage,
 										  String confidence) {
-		if (!Boolean.TRUE.equals(properties.getEnabled()) || !scopes.enabled(device.getTenantId(), "SCENE:" + sceneId)) return false;
+		if (!Boolean.TRUE.equals(properties.getEnabled())) return false;
+		LlmReviewScopes.Settings scope = scopes.settings(device.getTenantId(), "SCENE:" + sceneId);
+		if (scope == null) return false;
 		AlgorithmLlmReviewConfig config = managementService.getEventReviewConfig();
 		JSONObject event = new JSONObject()
 			.set("sceneReview", true).set("sceneId", sceneId).set("tenantId", device.getTenantId())
@@ -209,6 +261,7 @@ public class LlmReviewTaskService {
 			.set("eventTime", report.getReportTime().getTime()).set("mediaId", originalImage)
 			.set("cloudEventData", report.getEventData())
 			.set("mqttPayload", new JSONObject().set("type", report.getEventType()).set("worth", confidence));
+		applyScope(config, scope, event);
 		LlmReviewTask created = insertTask(event, config, config.getProviderId(), null, null);
 		if (!report.getMqttMessageId().equals(created.getSourceMessageId())
 				|| !sceneId.equals(safeJson(created.getEventPayloadJson()).getStr("sceneId"))) {
@@ -217,9 +270,92 @@ public class LlmReviewTaskService {
 		return true;
 	}
 
+	/** Continuous GPU detections use only their own binding, never a second device or scene rule. */
+	public Long enqueueCloudDevice(EventManagement report, DeviceInfo device, String original, String archiveDeviceId,
+			JsonNode binding, JsonNode detections, JsonNode zone, Long providerId, String supplement) {
+		if (providerId == null || !("cloud-device:" + report.getDeviceEventId()).equals(report.getMqttMessageId())
+				|| !StringUtils.equals(device.getTenantId(), TenantContextHolder.getTenantId())) {
+			throw new ServiceException("云端复核来源无效");
+		}
+		Long algorithmId = parseLong(binding.path("algorithmId").asText());
+		AlgorithmLlmReviewConfig config = managementService.getAlgorithmConfig(algorithmId);
+		if (!Boolean.TRUE.equals(config.getEnabled())) config = managementService.getEventReviewConfig();
+		config.setProviderId(providerId);
+		String type = report.getEventType();
+		JSONObject payload = new JSONObject().set("type", type);
+		if (!detections.isEmpty()) {
+			JsonNode first = detections.get(0);
+			payload.set("worth", first.path("confidence").asText());
+			JsonNode box = first.path("box");
+			if (zone == null && detections.size() == 1 && box.isArray() && box.size() == 4) {
+				payload.set("left", box.get(0).asInt()).set("top", box.get(1).asInt())
+					.set("right", box.get(2).asInt()).set("bottom", box.get(3).asInt());
+			}
+		}
+		String criteria = config.getPromptTemplate();
+		if (LlmReviewPrompts.isDefault(criteria)) {
+			criteria = LlmReviewPrompts.suggest(binding.path("name").asText() + " · " + type, null);
+		}
+		if (zone != null) {
+			criteria += "\n只核对区域「" + zone.path("name").asText() + "」，区域顶点按原图宽高归一化：" + zone.path("points")
+				+ "。按目标底边中点判断是否在区域内，边界无法确定时转人工。";
+			if (zone.has("minPeople")) criteria += "人数阈值：" + zone.path("minPeople").asInt() + "。";
+			if (zone.path("loiteringTime").asInt() > 0 || detections.isEmpty())
+				criteria += "涉及连续观测或持续时间，单帧无法证实时必须返回 uncertain。";
+		}
+		boolean dwell = zone != null && zone.path("loiteringTime").asInt() > 0;
+		if (dwell) {
+			JSONObject observation = safeJson(report.getEventData()).getJSONObject("observation");
+			long duration = !detections.isEmpty() ? detections.get(0).path("durationMs").asLong()
+				: observation == null ? 0L : observation.getLong("durationMs", 0L);
+			criteria += "\n要求持续 " + zone.path("loiteringTime").asInt() + " 秒，跟踪观测 "
+				+ (duration > 0 ? duration + " 毫秒" : "时长未知") + "，需结合录像核实，计时不能代替画面。";
+		}
+		if (!detections.isEmpty() && detections.get(0).path("trajectory").isArray())
+			criteria += "\n检测轨迹参考（毫秒、归一化横纵坐标）：" + StringUtils.left(detections.get(0).path("trajectory").toString(), 1500);
+		if (StringUtils.isNotBlank(supplement)) criteria += "\n现场补充：" + supplement;
+		config.setPromptTemplate(criteria);
+		JSONObject event = new JSONObject().set("cloudDeviceReview", true).set("bindingId", binding.path("bindingId").asText())
+			.set("algorithmName", binding.path("name").asText()).set("dwell", dwell)
+			.set("tenantId", device.getTenantId()).set("sourceMessageId", report.getMqttMessageId())
+			.set("deviceEventId", report.getDeviceEventId()).set("deviceId", device.getDeviceId())
+			.set("deviceName", device.getDeviceName()).set("address", device.getAddress())
+			.set("eventType", type).set("description", report.getEventDesc()).set("eventTime", report.getReportTime().getTime())
+			.set("mediaId", original).set("archiveDeviceId", archiveDeviceId).set("cloudEventData", report.getEventData())
+			.set("mqttPayload", payload);
+		LlmReviewTask created = insertTask(event, config, providerId, algorithmId, null);
+		if (!report.getMqttMessageId().equals(created.getSourceMessageId())
+				|| !binding.path("bindingId").asText().equals(safeJson(created.getEventPayloadJson()).getStr("bindingId")))
+			throw new ServiceException("云端告警标识已被其他复核任务占用");
+		return created.getId();
+	}
+
+	private static boolean cloudReview(JSONObject event) {
+		return event.getBool("sceneReview", false) || event.getBool("cloudDeviceReview", false);
+	}
+
 	private LlmReviewTask insertTask(JSONObject event, AlgorithmLlmReviewConfig config,
 			Long providerId, Long algorithmId, String formalEventId) {
 		JSONObject snapshot = new JSONObject();
+		LlmProvider selected = LlmSystemProviderService.VISION_ID.equals(providerId)
+			? systemProviderService.vision() : providerMapper.selectById(providerId);
+		if (selected != null) {
+			snapshot.set("providerName", selected.getName());
+			snapshot.set("modelName", selected.getModelName());
+		}
+		if (event.containsKey("deviceModelId")) snapshot.set("deviceModelId", event.getStr("deviceModelId"));
+		if (event.containsKey("deviceVideoId") && event.getStr("deviceVideoId").equals(event.getStr("mediaId")))
+			snapshot.set("videoOnly", true);
+		if (cloudReview(event) || event.containsKey("deviceVideoId")) {
+			String name = event.getStr("algorithmName", safeJson(event.getStr("cloudEventData")).getStr("modelName", ""));
+			String mode = LlmReviewPrompts.evidence(reviewType(event) + " " + name,
+				LlmSystemProviderService.VISION_ID.equals(providerId) || "VIDEO".equals(VisionCapabilities.mode(selected)),
+				event.getBool("dwell", false));
+			event.set("evidenceMode", mode);
+			snapshot.set("evidenceMode", mode);
+		} else {
+			snapshot.set("evidenceMode", "IMAGE");
+		}
 		snapshot.set("promptTemplate", config.getPromptTemplate());
 		snapshot.set("reviewPrompt", renderPrompt(config.getPromptTemplate(), event));
 		snapshot.set("decisionThreshold", config.getDecisionThreshold());
@@ -241,7 +377,9 @@ public class LlmReviewTaskService {
 		task.setFormalEventId(formalEventId);
 		task.setEventPayloadJson(event.toString());
 		task.setConfigSnapshotJson(snapshot.toString());
-		task.setReviewStatus("PENDING");
+		// A globally paused worker must not let reviewed bindings publish unchecked alarms.
+		task.setReviewStatus(event.getBool("cloudDeviceReview", false) && !Boolean.TRUE.equals(properties.getEnabled())
+			? "MANUAL_REVIEW" : "PENDING");
 		task.setAttemptCount(0);
 		task.setNextRetryTime(now);
 		task.setCreateTime(now);
@@ -292,18 +430,56 @@ public class LlmReviewTaskService {
 			}
 			LlmProvider provider = providerForUse(task.getProviderId(), true);
 			JSONObject config = JSONUtil.parseObj(task.getConfigSnapshotJson());
-			byte[] fullImage = mediaUploadService.readBoundImage(task.getMediaId(), task.getTenantId(), task.getDeviceId(), task.getSourceMessageId(),
-				defaultInt(properties.getMaxImageBytes(), 10485760));
-			List<byte[]> images = selectImages(fullImage, event.getJSONObject("mqttPayload"),
-				config.getStr("imageMode"));
+			String selectedModel = config.getStr("modelName");
+			if (StringUtils.isNotBlank(selectedModel)) {
+				if (provider.isVisionProvider() && !selectedModel.equals(provider.getModelName()))
+					throw new ServiceException("内置视觉模型已更换，请人工核实");
+				provider.setModelName(selectedModel);
+			}
+			managementService.ensureVisual(provider);
 			String prompt = config.getStr("reviewPrompt");
 			if (StringUtils.isBlank(prompt)) prompt = renderPrompt(config.getStr("promptTemplate"), event);
-			OpenAiVisionClient.VisionDecision decision = visionClient.review(provider, prompt, images);
+			String mode = config.getStr("evidenceMode", "IMAGE");
+			boolean continuous = event.getBool("cloudDeviceReview", false);
+			String device = continuous ? event.getStr("archiveDeviceId") : task.getDeviceId();
+			String message = continuous ? "cloud-ai:" + task.getDeviceEventId() : task.getSourceMessageId();
+			OpenAiVisionClient.VisionDecision decision;
+			if (!"IMAGE".equals(mode)) {
+				java.util.Map<String,Object> recording;
+				if (cloudReview(event)) {
+					recording = cloudPublisher.recording(task, event);
+				} else {
+					recording = new java.util.HashMap<>();
+					recording.put("media_state", "READY");
+					recording.put("video_media_id", event.getStr("deviceVideoId"));
+					recording.put("center", -1);
+				}
+				if ("PENDING".equals(recording.get("media_state")) && now.getTime() - task.getCreateTime().getTime() < 180000L) {
+					finish(task, workerId, "RETRY", attempt - 1, new Date(now.getTime() + 5000), null, null, null, null,
+						"等待告警录像归档", task.getFormalEventId(), now);
+					return;
+				}
+				if (recording.get("video_media_id") == null || recording.get("center") == null
+					|| !"READY".equals(recording.get("media_state"))) {
+					finish(task, workerId, "MANUAL_REVIEW", attempt, now, null, null, null, null,
+						"告警录像缺失或不完整，无法判断动作过程", task.getFormalEventId(), now);
+					return;
+				}
+				try (java.io.InputStream input = mediaUploadService.readBoundVideo(recording.get("video_media_id").toString(),
+						task.getTenantId(), device, message)) {
+					decision = visionClient.reviewRecording(provider, prompt, input,
+						Double.parseDouble(recording.get("center").toString()), mode.endsWith("VIDEO"));
+				}
+			} else {
+				byte[] fullImage = mediaUploadService.readBoundImage(task.getMediaId(), task.getTenantId(), device, message,
+					defaultInt(properties.getMaxImageBytes(), 10485760));
+				decision = visionClient.review(provider, prompt, selectImages(fullImage, event.getJSONObject("mqttPayload"), config.getStr("imageMode")));
+			}
 			BigDecimal threshold = config.getBigDecimal("decisionThreshold", new BigDecimal("0.8000"));
 			String status = terminalStatus(decision, threshold);
 			String formalEventId = task.getFormalEventId();
 			if ("CONFIRMED".equals(status) && StringUtils.isBlank(formalEventId)) {
-				if (event.getBool("sceneReview", false)) {
+				if (cloudReview(event)) {
 					cloudPublisher.finishConfirmed(task, event, workerId, attempt, decision, now);
 					return;
 				}
@@ -341,7 +517,7 @@ public class LlmReviewTaskService {
 		if (task.getEventSink() != null && !task.getEventSink().equals(reporting.eventSink())) {
 			throw new ServiceException("请在接收告警的运行模式下处理复核");
 		}
-		if (safeJson(task.getEventPayloadJson()).getBool("sceneReview", false)) {
+		if (cloudReview(safeJson(task.getEventPayloadJson()))) {
 			task = taskMapper.findExistingForUpdate(task.getTenantId(), task.getDeviceId(), task.getDeviceEventId());
 		}
 		String normalized = StringUtils.upperCase(StringUtils.trimToEmpty(decision));
@@ -367,7 +543,7 @@ public class LlmReviewTaskService {
 
 	private ActiveSafetyEventReportResult persistFormalEvent(LlmReviewTask task) {
 		JSONObject event = JSONUtil.parseObj(task.getEventPayloadJson());
-		if (event.getBool("sceneReview", false)) {
+		if (cloudReview(event)) {
 			return ActiveSafetyEventReportResult.builder().activeSafetyEventId(cloudPublisher.confirm(task, event)).build();
 		}
 		return activeSafetyEventReportService.report(ActiveSafetyEventReport.builder()
@@ -398,7 +574,7 @@ public class LlmReviewTaskService {
 		List<String> ids = new ArrayList<String>();
 		cn.hutool.json.JSONArray media = payload == null ? null : payload.getJSONArray("media");
 		if (media == null || media.isEmpty()) {
-			if (!video) ids.add(task.getMediaId());
+			if (video == safeJson(task.getConfigSnapshotJson()).getBool("videoOnly", false)) ids.add(task.getMediaId());
 			return ids;
 		}
 		for (int index = 0; index < media.size(); index++) {
@@ -475,15 +651,16 @@ public class LlmReviewTaskService {
 
 	private static String renderPrompt(String customTemplate, JSONObject event) {
 		JSONObject payload = event.getJSONObject("mqttPayload");
-		String template = LlmReviewManagementService.DEFAULT_PROMPT;
-		if (StringUtils.isNotBlank(customTemplate) && !template.equals(customTemplate)) {
-			template += "\n仅用于补充同一上报事件的观察要点：\n" + customTemplate;
-		}
-		return template
+		String label = StringUtils.defaultString(reviewType(event));
+		String template = LlmReviewPrompts.isDefault(customTemplate)
+			? LlmReviewPrompts.suggest(label, null) : customTemplate;
+		String criteria = template
 			.replace("{{objectType}}", payload == null ? "" : StringUtils.defaultString(payload.getStr("type")))
 			.replace("{{yoloConfidence}}", payload == null ? "" : StringUtils.defaultString(payload.getStr("worth")))
 			.replace("{{deviceName}}", StringUtils.defaultString(event.getStr("deviceName")))
-			.replace("{{eventType}}", StringUtils.defaultString(reviewType(event)));
+			.replace("{{eventType}}", label);
+		String mode = event.getStr("evidenceMode", "IMAGE");
+		return "IMAGE".equals(mode) ? LlmReviewPrompts.render(label, criteria) : LlmReviewPrompts.temporal(label, criteria, mode);
 	}
 
 	private String terminalStatus(OpenAiVisionClient.VisionDecision decision, BigDecimal threshold) {
@@ -525,6 +702,7 @@ public class LlmReviewTaskService {
 	}
 
 	private LlmProvider providerForUse(Long providerId, boolean failWhenUnavailable) {
+		if (LlmSystemProviderService.VISION_ID.equals(providerId)) return systemProviderService.requireVision();
 		LlmProvider provider = providerId == null ? null : providerMapper.selectById(providerId);
 		String reason = null;
 		if (provider == null) {

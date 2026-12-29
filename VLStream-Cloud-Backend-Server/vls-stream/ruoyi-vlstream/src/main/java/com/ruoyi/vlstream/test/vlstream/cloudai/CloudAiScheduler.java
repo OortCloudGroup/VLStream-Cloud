@@ -17,6 +17,7 @@ public class CloudAiScheduler {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
     private final CloudAiService service;
+    private final CloudExecutionGuard guard;
     private final ExecutionScopeWatch scopeWatch = new ExecutionScopeWatch("Cloud AI schedule", 60000);
 
     @Scheduled(fixedDelayString = "${vlstream.cloud-ai.schedule-delay-ms:5000}")
@@ -24,7 +25,9 @@ public class CloudAiScheduler {
         String scope = scopeWatch.scope(service::executionScope);
         if (scope == null) return;
         try {
-            List<String> due = jdbc.queryForList("SELECT id FROM vls_cloud_ai_task WHERE JSON_UNQUOTE(JSON_EXTRACT(schedule_json,'$.executionScope'))=? AND enabled=1 AND deleted=0 AND next_start<=? ORDER BY next_start LIMIT 100", String.class, scope, System.currentTimeMillis());
+            List<String> due = jdbc.queryForList("SELECT id FROM vls_cloud_ai_task WHERE JSON_UNQUOTE(JSON_EXTRACT(schedule_json,'$.executionScope'))=?"
+                + " AND enabled=1 AND deleted=0 AND next_start<=?" + guard.scheduleFilter(scope)
+                + " ORDER BY next_start LIMIT 100", String.class, scope, System.currentTimeMillis());
             for (String id : due) {
                 try { transactions.execute(status -> { occurrence(id, System.currentTimeMillis()); return null; }); }
                 catch (RuntimeException error) { log.warn("Cloud AI schedule {} could not advance ({})", id, error.getClass().getSimpleName()); }
@@ -33,7 +36,9 @@ public class CloudAiScheduler {
     }
 
     void occurrence(String id, long now) {
-        List<Map<String,Object>> tasks = jdbc.queryForList("SELECT * FROM vls_cloud_ai_task WHERE id=? AND JSON_UNQUOTE(JSON_EXTRACT(schedule_json,'$.executionScope'))=? AND enabled=1 AND deleted=0 AND next_start<=? FOR UPDATE", id, service.executionScope(), now);
+        String scope = service.executionScope();
+        List<Map<String,Object>> tasks = jdbc.queryForList("SELECT * FROM vls_cloud_ai_task WHERE id=? AND JSON_UNQUOTE(JSON_EXTRACT(schedule_json,'$.executionScope'))=?"
+            + " AND enabled=1 AND deleted=0 AND next_start<=?" + guard.scheduleFilter(scope) + " FOR UPDATE", id, scope, now);
         if (tasks.isEmpty()) return;
         Map<String,Object> task = tasks.get(0);
         List<Map<String,Object>> scenes = jdbc.queryForList("SELECT * FROM vls_cloud_ai_scene WHERE id=? AND tenant_id=? AND actor_id=? FOR UPDATE", task.get("scene_id"), task.get("tenant_id"), task.get("actor_id"));
@@ -41,6 +46,7 @@ public class CloudAiScheduler {
             jdbc.update("UPDATE vls_cloud_ai_task SET enabled=0 WHERE id=?", id); return;
         }
         Map<String,Object> scene = scenes.get(0);
+        if (!guard.allows(scope, service.read(String.valueOf(scene.get("config_json"))))) return;
         long start = ((Number) task.get("next_start")).longValue(), end = ((Number) task.get("next_end")).longValue();
         boolean expired = end <= now, disabled = !CloudAiService.flag(scene.get("enabled")) || CloudAiService.flag(scene.get("deleted"));
         service.createRun(task, scene, Long.toString(start / 1000), start, end, null,

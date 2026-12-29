@@ -19,6 +19,7 @@ public class AssistantTurnPlanner {
     private String tenantMode;
 
     @Data public static class Input {
+        private boolean visionProvider;
         private String question, previous, pendingField, previousDatasetName, activeSceneMode, orderHistoryCandidate;
         private List<String> examples;
         private List<String> workflowTools = Collections.emptyList();
@@ -128,12 +129,12 @@ public class AssistantTurnPlanner {
             schema=tool.toString();
             instructions+="workflowTools 是当前账号可进入的办理工具。根据完整语义、指代和上下文选工具，不要求用户使用工具名。目标单一且明确时优先 select_workflow，workflowTool 必须从目录中选。只查询数字走 query，只问做法或明确否定不办理。场景等有多种合理用途时用 reply 问一个能区分用途的问题。条件或多个步骤不能被单个工具完整表达时，先澄清，不省略条件。已有流程的参数、确认、取消走 workflow 原流程。";
         }
-        if (collectingName) raw = model.planBusinessQuery(providers.requireAuthorized(),instructions,payload,schema,true,false);
+        if (collectingName) raw = model.planBusinessQuery(input.visionProvider ? providers.requireVision() : providers.requireAuthorized(),instructions,payload,schema,true,false);
         else {
-            try { raw = model.planBusinessQuery(providers.requireAuthorized(),instructions,payload,schema); }
+            try { raw = model.planBusinessQuery(input.visionProvider ? providers.requireVision() : providers.requireAuthorized(),instructions,payload,schema); }
             catch (ServiceException truncated) {
                 if (!OpenAiVisionClient.TOOL_PLAN_LENGTH_LIMIT.equals(truncated.getMessage())) throw truncated;
-                raw = model.planBusinessQuery(providers.requireAuthorized(),instructions,payload,schema,true,false);
+                raw = model.planBusinessQuery(input.visionProvider ? providers.requireVision() : providers.requireAuthorized(),instructions,payload,schema,true,false);
             }
         }
         try {

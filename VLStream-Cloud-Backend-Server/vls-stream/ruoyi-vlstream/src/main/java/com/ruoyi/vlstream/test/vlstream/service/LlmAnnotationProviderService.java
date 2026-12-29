@@ -27,10 +27,15 @@ public class LlmAnnotationProviderService {
     private final OpenAiVisionClient vision;
 
     public List<ProviderOption> listProviders(String tenantId) {
-        return providers.selectList(scope(tenantId).eq(LlmProvider::getEnabled, true).orderByAsc(LlmProvider::getName))
+        List<ProviderOption> options = providers.selectList(scope(tenantId).eq(LlmProvider::getEnabled, true).orderByAsc(LlmProvider::getName))
             .stream().filter(provider -> isAvailable(tenantId, provider))
             .map(provider -> new ProviderOption(provider.getId().toString(), provider.getName(), provider.getModelName()))
             .collect(Collectors.toList());
+        LlmProvider visionProvider = systemProvider.vision();
+        if (isAvailable(tenantId, visionProvider)) {
+            options.add(new ProviderOption(visionProvider.getId().toString(), visionProvider.getName(), visionProvider.getModelName()));
+        }
+        return options;
     }
 
     public List<String> listModels(String tenantId, Long providerId) {
@@ -41,7 +46,7 @@ public class LlmAnnotationProviderService {
     public Binding bind(String tenantId, Long providerId, String modelName) {
         LlmProvider provider = requireProvider(tenantId, providerId);
         String model = StringUtils.defaultIfBlank(StringUtils.trim(modelName), provider.getModelName());
-        if (!validModelName(model)) throw new ServiceException("请选择有效的视觉模型");
+        if (!validModelName(model) || (provider.isVisionProvider() && !model.equals(provider.getModelName()))) throw new ServiceException("请选择有效的视觉模型");
         return new Binding(model, fingerprint(provider, model));
     }
 
@@ -55,7 +60,8 @@ public class LlmAnnotationProviderService {
 
     private LlmProvider requireBinding(String tenantId, Long providerId, String modelName, String providerFingerprint) {
         LlmProvider provider = requireProvider(tenantId, providerId);
-        if (!validModelName(modelName) || !StringUtils.equals(providerFingerprint, fingerprint(provider, modelName))) {
+        if ((provider.isVisionProvider() && !StringUtils.equals(modelName, provider.getModelName()))
+            || !validModelName(modelName) || !StringUtils.equals(providerFingerprint, fingerprint(provider, modelName))) {
             throw new ServiceException("大模型连接或授权已变更，请使用当前授权重新创建任务", 409);
         }
         return provider;
@@ -63,7 +69,8 @@ public class LlmAnnotationProviderService {
 
     private LlmProvider requireProvider(String tenantId, Long providerId) {
         if (providerId == null) throw new ServiceException("请选择已授权的大模型提供商");
-        LlmProvider provider = providers.selectOne(scope(tenantId).eq(LlmProvider::getId, providerId));
+        LlmProvider provider = LlmSystemProviderService.VISION_ID.equals(providerId)
+            ? systemProvider.vision() : providers.selectOne(scope(tenantId).eq(LlmProvider::getId, providerId));
         if (!isAvailable(tenantId, provider)) throw new ServiceException("大模型提供商不可用，请检查启用状态和授权", 409);
         return provider;
     }
@@ -109,6 +116,7 @@ public class LlmAnnotationProviderService {
         private final String id;
         private final String name;
         private final String modelName;
+        public boolean isVisionProvider() { return LlmSystemProviderService.VISION_ID.toString().equals(id); }
     }
 
     @Getter

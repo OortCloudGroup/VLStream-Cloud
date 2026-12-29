@@ -210,6 +210,16 @@ class VlsAssistantActionServiceTest {
         assertEquals("复核任务 51：已受理，等待复核。", receipt.getMessage());
         assertThrows(ServiceException.class, () -> incidents.confirmReview(previewId));
         verify(reviews).reviewExistingEvent("alarm-101-1",checked.fingerprint());
+        request.setVisionProvider(true);
+        provider.setId(LlmSystemProviderService.VISION_ID);
+        provider.setVisionProvider(true);
+        when(reviews.inspectExistingEvent("alarm-101-1", -1L, null)).thenReturn(checked);
+        VlsAssistantActionService.Preview freePreview = incidents.handle(request, null).getPreview();
+        assertTrue(freePreview.getSummary().contains("免费"));
+        when(reviews.reviewExistingEvent("alarm-101-1", checked.fingerprint(), -1L, null)).thenReturn(task);
+        request.setVisionProvider(false);
+        assertEquals("51", incidents.confirmReview(freePreview.getId().substring(7)).getResourceId());
+        verify(reviews).reviewExistingEvent("alarm-101-1", checked.fingerprint(), -1L, null);
         when(reviews.inspectExistingEvent("alarm-101-1")).thenReturn(new LlmReviewTaskService.ReviewInput(null,null,null,task));
         VlsAssistantService.Answer existing = incidents.handle(request, null);
         assertNull(existing.getPreview());

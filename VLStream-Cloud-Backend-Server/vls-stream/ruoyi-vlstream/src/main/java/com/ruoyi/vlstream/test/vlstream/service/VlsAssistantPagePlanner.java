@@ -32,6 +32,7 @@ public class VlsAssistantPagePlanner {
 
     @Data
     public static class Input {
+        private boolean visionProvider;
         private String question;
         private String page;
         private List<String> buttons = Collections.emptyList();
@@ -59,9 +60,10 @@ public class VlsAssistantPagePlanner {
             || !input.fields.containsAll(input.choices.keySet())
             || !input.choices.values().stream().allMatch(values -> valid(values, 20, 100)))
             throw new ServiceException("页面操作请求无效", 400);
-        LlmProvider provider = providers.requireAuthorized();
+        LlmProvider provider = input.visionProvider ? providers.requireVision() : providers.requireAuthorized();
         ObjectNode context = VlsAssistantQuery.JSON.valueToTree(input);
         context.remove("highReasoningModels");
+        context.remove("visionProvider");
         String raw = model.planBusinessQuery(provider, INSTRUCTIONS, context.toString(), schema(),
             input.deepReasoning, input.deepReasoning && input.highReasoningModels.contains(provider.getModelName()));
         try {

@@ -48,6 +48,49 @@ class OpenAiVisionClientTest {
 	private final VlsLlmReviewProperties properties = new VlsLlmReviewProperties();
 	private final OpenAiVisionClient client = new OpenAiVisionClient(apiKeyCipher);
 
+    @Test void localVisionPostsOnlyTheServiceKeyAndRequiresFinalContent() throws Exception {
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+            new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        java.util.concurrent.atomic.AtomicReference<String> authorization = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<JSONObject> request = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<String> answer = new java.util.concurrent.atomic.AtomicReference<>(
+            "{\"decision\":\"confirmed\",\"confidence\":0.97,\"reason\":\"可见目标\"}");
+        server.createContext("/v1/chat/completions", exchange -> {
+            authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            request.set(JSONUtil.parseObj(cn.hutool.core.io.IoUtil.read(exchange.getRequestBody(), StandardCharsets.UTF_8)));
+            JSONObject msg = new JSONObject().set("content", answer.get()).set("reasoning_content", "private");
+            byte[] body = new JSONObject().set("choices", Collections.singletonList(new JSONObject().set("message", msg)))
+                .toString().getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (java.io.OutputStream output = exchange.getResponseBody()) { output.write(body); }
+        });
+        server.start();
+        try {
+            LlmProvider provider = new LlmProvider();
+            provider.setVisionProvider(true);
+            provider.setAuthorized(true);
+            provider.setEnabled(true);
+            provider.setApiKeyCiphertext("local");
+            provider.setModelName("Qwen3-VL-4B-Instruct");
+            provider.setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/v1");
+            when(apiKeyCipher.decrypt("local")).thenReturn("vision-test-key");
+            assertEquals(Collections.singletonList(provider.getModelName()), client.listAnnotationModels(provider));
+            ByteArrayOutputStream image = new ByteArrayOutputStream();
+            ImageIO.write(new BufferedImage(32, 32, BufferedImage.TYPE_INT_RGB), "jpg", image);
+            byte[] jpg = image.toByteArray();
+            OpenAiVisionClient.VisionDecision result = client.review(provider, "check", Arrays.asList(jpg, jpg));
+            assertEquals("CONFIRMED", result.getDecision());
+            assertFalse(result.getRawResponse().contains("private"));
+            assertEquals("Bearer vision-test-key", authorization.get());
+            assertEquals(provider.getModelName(), request.get().getStr("model"));
+            assertEquals(3, request.get().getJSONArray("messages").getJSONObject(0).getJSONArray("content").size());
+            assertEquals(1024, request.get().getInt("max_tokens").intValue());
+            answer.set("");
+            assertThrows(ServiceException.class, () -> client.test(provider, "test", Collections.singletonList(jpg)));
+            assertThrows(ServiceException.class, () -> client.testVideo(provider, "test", jpg));
+        } finally { server.stop(0); }
+    }
+
 	@Test
 	void readsRealCataloguePathWithStoredKeyAndDeduplicatesModels() throws Exception {
 		com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(

@@ -19,6 +19,7 @@ import javax.servlet.http.HttpServletResponse;
 @RequiredArgsConstructor
 @RequestMapping("/vls/assistant")
 public class VlsAssistantController {
+    private final com.ruoyi.vlstream.test.vlstream.service.LlmSystemProviderService providers;
     private final VlsAssistantEntryService assistant;
     private final VlsAssistantPagePlanner pagePlanner;
 
@@ -30,13 +31,23 @@ public class VlsAssistantController {
         return R.data(true);
     }
 
+    @org.springframework.web.bind.annotation.GetMapping("/models")
+    public R<java.util.Map<String,String>> models(HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        java.util.Map<String,String> options = new java.util.LinkedHashMap<>();
+        com.ruoyi.vlstream.test.vlstream.pojo.entity.LlmProvider cloud = providers.requireGrant();
+        if (providers.isAuthorized(cloud)) options.put("llm", cloud.getModelName());
+        if (providers.visionConfigured()) options.put("vision", providers.requireVision().getModelName());
+        return R.data(options);
+    }
+
     @PostMapping("/turn")
     public R<java.util.Map<String,String>> turn(@RequestBody com.ruoyi.vlstream.test.vlstream.service.AssistantTurnPlanner.Input input, HttpServletResponse response) {
         response.setHeader("Cache-Control", "no-store");
         java.util.Map<String,String> plan = turns.plan(input);
         if (plan.containsKey("checkReviewEvent")) {
             CloudAiService.tenant();
-            return R.data(java.util.Collections.singletonMap("answer",assistant.checkReviewEligibility(plan.get("checkReviewEvent"))));
+            return R.data(java.util.Collections.singletonMap("answer",assistant.checkReviewEligibility(plan.get("checkReviewEvent"), input.isVisionProvider())));
         }
         return R.data(plan);
     }

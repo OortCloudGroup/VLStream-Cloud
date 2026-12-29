@@ -52,6 +52,42 @@ class LlmSystemProviderServiceTest {
 		org.mockito.Mockito.verify(providerMapper, org.mockito.Mockito.never()).update(any(), any());
 	}
 
+    @Test void visionUsesServerSecretWithNoPersonalTokenAndFollowsRevocation() throws Exception {
+        VlsLlmReviewProperties properties = new VlsLlmReviewProperties();
+        properties.setVisionApiKey("fixture-vision-key");
+        LlmApiKeyCipher cipher = new LlmApiKeyCipher(properties);
+        LlmSystemProviderService service = new LlmSystemProviderService(providerMapper, properties, cipher);
+        LlmProvider grant = new LlmProvider();
+        grant.setId(7L);
+        grant.setTenantId("tenant-a");
+        grant.setBaseUrl(properties.getBaseUrl());
+        grant.setModelName("paid");
+        grant.setTimeoutSeconds(120);
+        grant.setEnabled(true);
+        grant.setPlatformUserId("alice");
+        grant.setAuthorizedAt(new java.util.Date());
+        when(providerMapper.selectOne(any())).thenReturn(grant);
+        LlmProvider vision = service.requireVision();
+        assertEquals("tenant-a", vision.getTenantId());
+        assertTrue(service.isSystemProvider(vision));
+        assertEquals("fixture-vision-key", cipher.decrypt(vision.getApiKeyCiphertext()));
+        assertEquals("", grant.getApiKeyCiphertext());
+        assertFalse(service.isAuthorized(grant));
+        assertEquals("paid", grant.getModelName());
+        String json = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(vision);
+        assertFalse(json.contains("fixture-vision-key"));
+        assertFalse(json.contains(vision.getApiKeyCiphertext()));
+        grant.setEnabled(false);
+        assertFalse(service.vision().getAuthorized());
+        assertEquals("", service.vision().getApiKeyCiphertext());
+        org.junit.jupiter.api.Assertions.assertThrows(com.ruoyi.common.exception.ServiceException.class, service::requireVision);
+        grant.setEnabled(true);
+        properties.setVisionApiKey("");
+        assertFalse(service.vision().getApiKeyConfigured());
+        org.junit.jupiter.api.Assertions.assertThrows(com.ruoyi.common.exception.ServiceException.class, service::requireVision);
+        org.mockito.Mockito.verify(providerMapper, org.mockito.Mockito.never()).updateById(any());
+    }
+
 	@Test
 	void disabledProviderCannotUseRetainedCredential() {
 		LlmProvider provider = new LlmProvider();

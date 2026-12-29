@@ -125,6 +125,10 @@ public class DataTestConfiguration {
             statement.execute("DROP TABLE IF EXISTS vls_synthetic_review");
             String iteration = new String(Files.readAllBytes(backend.resolve("ruoyi-admin/src/main/resources/db/migration/V1_2_0_090__dataset_sample_iteration.sql")), StandardCharsets.UTF_8);
             for (String sql : iteration.split(";")) if (!sql.trim().isEmpty()) statement.execute(sql);
+            // Apply the media columns on this connection, without seeding the algorithm catalog.
+            String media = new String(Files.readAllBytes(backend.resolve("ruoyi-admin/src/main/resources/db/migration/V1_2_0_093__audio_algorithms_and_samples.sql")), StandardCharsets.UTF_8);
+            String sampleDdl = media.substring(0, media.indexOf("INSERT INTO vls_algorithm_repository"));
+            for (String sql : sampleDdl.split(";")) if (!sql.trim().isEmpty()) statement.execute(sql);
         }
     }
 }

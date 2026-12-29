@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ruoyi.common.exception.ServiceException;
 import cn.hutool.core.util.IdUtil;
-import com.ruoyi.vlstream.test.vlstream.pojo.dto.ActiveSafetyEventReport;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.*;
 import com.ruoyi.vlstream.test.vlstream.service.*;
 import lombok.RequiredArgsConstructor;
@@ -21,7 +20,8 @@ public class CloudDeviceEvents {
     private final VlsEventReportApplicationService application;
     private final IVlsEventManagementService events;
     private final DeviceMediaUploadService media;
-    private final CloudAiLocalEventSink localEvents;
+    private final CloudAiReviewPublisher publisher;
+    private final LlmReviewTaskService review;
 
     @Transactional(rollbackFor = Exception.class)
     public void ingest(Map<String,Object> run, JsonNode report, Map<String,String> evidence) {
@@ -48,6 +48,7 @@ public class CloudDeviceEvents {
         DeviceInfo device = new DeviceInfo(); device.setTenantId(tenant); device.setDeviceId(eventDeviceId(camera));
         device.setDeviceName(camera.path("name").asText()); device.setAddress(camera.path("address").asText(""));
         EventManagement event;
+        boolean pending;
         if (existing.isEmpty()) {
             if (!evidence.containsKey("original") || !evidence.containsKey("annotated")) throw new ServiceException("事件截图尚未完成归档");
             event = new EventManagement(); event.setMqttMessageId("cloud-device:" + id); event.setDeviceEventId(id);
@@ -66,22 +67,30 @@ public class CloudDeviceEvents {
             for (String field : Arrays.asList("protocol", "deviceRowId", "deviceId", "streamId", "channelId", "channelName")) if (camera.hasNonNull(field)) cameraReference.set(field,camera.get(field));
             event.setEventData(data.toString());
             event.setId(IdUtil.getSnowflakeNextId());
-            if (application.isMultiTenant()) application.persistCloudAiEvent(event, device);
-            else localEvents.create(tenant, event.getId(), ActiveSafetyEventReport.builder()
-                .sourceMessageId(event.getMqttMessageId()).deviceEventId(id)
-                .deviceId(device.getDeviceId()).deviceName(device.getDeviceName())
-                .eventType(event.getEventType()).description(event.getEventDesc()).eventTime(event.getReportTime())
-                .mediaId(evidence.get("annotated")).imageMediaIds(Arrays.asList(evidence.get("annotated"), evidence.get("original")))
-                .videoMediaIds(Collections.emptyList()).mqttPayloadJson(data.toString()).address(device.getAddress()).build());
-            jdbc.update("INSERT INTO vls_cloud_device_event(id,tenant_id,run_id,scene_id,event_id,event_sink,camera_key,model_id,detected_at,detail_json,original_media_id,annotated_media_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                id, tenant, runId, run.get("scene_id"), event.getId(), application.isMultiTenant() ? "VLS" : "LOCAL", report.path("cameraKey").asText(), report.path("modelId").asText(), detectedAt, report.toString(), evidence.get("original"), evidence.get("annotated"));
+            // Resolve the live review switch from the verified binding, never from a GPU report.
+            Map<String,Object> setting = jdbc.queryForMap("SELECT review_provider_id,review_prompt FROM vls_cloud_device_binding "
+                + "WHERE id=? AND tenant_id=? AND actor_id=? AND scope=?", binding.path("bindingId").asText(), tenant,
+                run.get("actor_id"), snapshot.path("executionScope").asText());
+            Number provider = (Number) setting.get("review_provider_id");
+            Long taskId = null;
+            pending = provider != null;
+            if (pending) {
+                taskId = review.enqueueCloudDevice(event, device, evidence.get("original"), camera.path("deviceId").asText(),
+                    binding, report.path("detections"), zone, provider.longValue(), (String) setting.get("review_prompt"));
+                if (taskId == null) throw new ServiceException("创建云端复核任务失败");
+            } else {
+                publisher.create(event, device, evidence.get("original"));
+            }
+            jdbc.update("INSERT INTO vls_cloud_device_event(id,tenant_id,run_id,scene_id,event_id,event_sink,camera_key,model_id,detected_at,detail_json,original_media_id,annotated_media_id,review_pending,review_task_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                id, tenant, runId, run.get("scene_id"), event.getId(), application.isMultiTenant() ? "VLS" : "LOCAL", report.path("cameraKey").asText(), report.path("modelId").asText(), detectedAt, report.toString(), evidence.get("original"), evidence.get("annotated"), pending, taskId);
         } else {
             Map<String,Object> before = existing.get(0);
             if (!tenant.equals(before.get("tenant_id")) || !runId.equals(before.get("run_id")) || !report.path("cameraKey").asText().equals(before.get("camera_key")) || !report.path("modelId").asText().equals(before.get("model_id"))) throw new ServiceException("重复事件身份不一致");
             if (!"PENDING".equals(before.get("media_state"))) return;
             long eventId = ((Number) before.get("event_id")).longValue();
             if (application.isMultiTenant() != "VLS".equals(before.get("event_sink"))) throw new ServiceException("事件所属的租户运行模式已改变");
-            if (application.isMultiTenant()) event = events.getById(eventId);
+            pending = CloudAiReviewPublisher.pending(before);
+            if (application.isMultiTenant() && !pending) event = events.getById(eventId);
             else { event = new EventManagement(); event.setId(eventId); }
         }
         String state = report.path("mediaState").asText("PENDING");
@@ -90,9 +99,7 @@ public class CloudDeviceEvents {
         jdbc.update("UPDATE vls_cloud_device_event SET media_state=?,video_media_id=?,detail_json=? WHERE id=? AND tenant_id=?", state, evidence.get("video"), report.toString(), id, tenant);
         List<String> images = Arrays.asList(evidence.get("annotated"), evidence.get("original"));
         List<String> videos = evidence.containsKey("video") ? Collections.singletonList(evidence.get("video")) : Collections.emptyList();
-        if (application.isMultiTenant()) {
-            if (event != null) application.publishCloudAiEvidence(event, device, images, videos);
-        } else localEvents.completeEvidence(tenant, event.getId(), images, videos);
+        if (!pending && event != null) publisher.complete(event, device, images, videos);
     }
 
     // Empty-zone and scene-change evidence contain no fabricated person boxes or confidence scores.
@@ -135,34 +142,69 @@ public class CloudDeviceEvents {
         }
     }
 
-    public Map<String,Object> page(int page, int size, String search, String status, String sceneId, String runId) {
+    public Map<String,Object> page(int page, int size, String search, String detectionClass, boolean canReview) {
         CloudAiService.actor(); size = Math.max(1, Math.min(100,size));
-        List<Object> args = new ArrayList<>(); args.add(CloudAiService.tenant()); args.add(CloudAiService.actor());
-        String where = visibleWhere();
-        if (status != null && !status.isEmpty()) { where += " AND " + statusExpression() + "=?"; args.add(status); }
-        if (sceneId != null && !sceneId.isEmpty()) { where += " AND c.scene_id=?"; args.add(sceneId); }
-        if (runId != null && !runId.isEmpty()) { where += " AND c.run_id=?"; args.add(runId); }
-        if (search != null && !search.trim().isEmpty()) { where += " AND (COALESCE(e.event_type,l.item) LIKE ? OR COALESCE(e.event_desc,JSON_UNQUOTE(JSON_EXTRACT(l.data,'$.describe'))) LIKE ? OR COALESCE(e.report_device,l.device_id) LIKE ?)"; for(int i=0;i<3;i++) args.add("%"+search.trim()+"%"); }
+        List<Object> args = new ArrayList<>(); args.add(CloudAiService.tenant()); args.add(service.executionScope()); args.add(CloudAiService.actor());
+        String where = visibleWhere(canReview);
+        if (search != null && !search.trim().isEmpty()) {
+            // Native columns and JSON text have different collations on upgraded tenants.
+            StringJoiner match = new StringJoiner(" OR ", " AND (", ")");
+            for (String field : Arrays.asList(EVENT_TYPE, DESCRIPTION, DEVICE,
+                    "JSON_UNQUOTE(JSON_EXTRACT(c.detail_json,'$.cameraName'))",
+                    "JSON_UNQUOTE(JSON_EXTRACT(c.detail_json,'$.detections[*].zoneName'))",
+                    "JSON_UNQUOTE(JSON_EXTRACT(c.detail_json,'$.observation.zoneName'))")) {
+                match.add(field + " COLLATE utf8mb4_general_ci LIKE ?");
+                args.add("%" + search.trim() + "%");
+            }
+            if (detectionClass != null && !detectionClass.trim().isEmpty()) {
+                match.add(EVENT_TYPE + " COLLATE utf8mb4_general_ci = ?");
+                args.add(detectionClass.trim());
+            }
+            where += match.toString();
+        }
         Long total = jdbc.queryForObject("SELECT COUNT(*)" + from() + where, Long.class, args.toArray());
         args.add(size); args.add((Math.max(1,page)-1L)*size);
         List<Map<String,Object>> rows = jdbc.queryForList(select() + where + " ORDER BY c.detected_at DESC,c.id DESC LIMIT ? OFFSET ?", args.toArray());
-        for (Map<String,Object> row : rows) decorate(row, false);
+        for (Map<String,Object> row : rows) decorate(row, false, canReview);
         Map<String,Object> result = new LinkedHashMap<>(); result.put("records",rows); result.put("total",total); return result;
     }
-    public Map<String,Object> detail(Long eventId) {
+    public Map<String,Object> detail(Long eventId, boolean canReview) {
         CloudAiService.actor();
-        List<Map<String,Object>> rows = jdbc.queryForList(select() + visibleWhere() + " AND c.event_id=?", CloudAiService.tenant(), CloudAiService.actor(), eventId);
+        List<Map<String,Object>> rows = jdbc.queryForList(select() + visibleWhere(canReview) + " AND c.event_id=?", CloudAiService.tenant(), service.executionScope(), CloudAiService.actor(), eventId);
         if (rows.isEmpty()) throw new ServiceException("云端事件不存在或无权访问", 403);
-        return decorate(rows.get(0), true);
+        return decorate(rows.get(0), true, canReview);
     }
+
+    /** Fetch only a summary. Evidence URLs are signed on demand by detail(), with a fresh access check. */
+    public Map<String,Object> latest(String ruleId, boolean vision, boolean canReview) {
+        String tenant = CloudAiService.tenant(), actor = CloudAiService.actor(), scope = service.executionScope();
+        String table = vision ? "vls_cloud_vision_rule" : "vls_cloud_device_binding";
+        List<String> owned = jdbc.queryForList("SELECT id FROM " + table + " WHERE id=? AND tenant_id=? AND actor_id=? AND scope=?",
+            String.class, ruleId, tenant, actor, scope);
+        if (owned.isEmpty() || (vision && !canReview)) throw new ServiceException("配置不存在或无权查看", 403);
+
+        // A camera may run many independent rules. A GPU assignment or grant can change across runs.
+        String match = vision ? " AND c.run_id=?" : " AND JSON_UNQUOTE(JSON_EXTRACT(c.detail_json,'$.bindingId'))=?";
+        List<Map<String,Object>> rows = jdbc.queryForList("SELECT CAST(c.event_id AS CHAR) AS eventId,"
+            + "c.detected_at AS detectedAt," + EVENT_TYPE + " AS eventType,c.review_pending"
+            + (canReview ? ",t.review_status AS reviewStatus" : "")
+            + from() + visibleWhere(canReview) + match + " ORDER BY c.detected_at DESC,c.id DESC LIMIT 1",
+            tenant, scope, actor, owned.get(0));
+        if (rows.isEmpty()) return Collections.emptyMap();
+        Map<String,Object> row = rows.get(0);
+        row.put("reviewPending", CloudAiReviewPublisher.pending(row));
+        row.remove("review_pending");
+        return row;
+    }
+
     public Map<String, Object> calibration(String bindingId, String scope) {
         String tenant = CloudAiService.tenant(), actor = CloudAiService.actor();
         List<String> bindings = jdbc.queryForList("SELECT id FROM vls_cloud_device_binding "
             + "WHERE id=? AND tenant_id=? AND actor_id=? AND scope=?", String.class, bindingId, tenant, actor, scope);
         if (bindings.isEmpty()) throw new ServiceException("配置不存在或无权读取标定画面", 403);
-        List<Map<String,Object>> rows = jdbc.queryForList("SELECT c.original_media_id,c.detected_at" + from() + visibleWhere()
+        List<Map<String,Object>> rows = jdbc.queryForList("SELECT c.original_media_id,c.detected_at" + from() + visibleWhere(false)
             + " AND c.original_media_id IS NOT NULL AND JSON_UNQUOTE(JSON_EXTRACT(c.detail_json,'$.bindingId'))=?"
-            + " ORDER BY c.detected_at DESC LIMIT 1", tenant, actor, bindingId);
+            + " ORDER BY c.detected_at DESC LIMIT 1", tenant, scope, actor, bindingId);
         if (rows.isEmpty()) return Collections.emptyMap();
         Map<String,Object> row = rows.get(0), result = new LinkedHashMap<>();
         result.put("url", media.getPrivateViewUrl(String.valueOf(row.get("original_media_id")), 300));
@@ -172,22 +214,36 @@ public class CloudDeviceEvents {
 
     private String from() {
         return " FROM vls_cloud_device_event c"
+            + " LEFT JOIN vls_llm_review_task t ON t.id=c.review_task_id AND BINARY t.tenant_id=BINARY c.tenant_id"
             + " LEFT JOIN vls_event_management e ON c.event_sink='VLS' AND e.id=c.event_id AND e.tenant_id=c.tenant_id"
             + " LEFT JOIN oort_task_event l ON c.event_sink='LOCAL' AND l.id=CAST(c.event_id AS CHAR) COLLATE utf8mb4_general_ci AND l.no=0 AND l.tenant_id=c.tenant_id";
     }
-    private String visibleWhere() {
-        return " WHERE c.tenant_id=? AND EXISTS (SELECT 1 FROM vls_cloud_device_run owner_run WHERE owner_run.id=c.run_id AND owner_run.tenant_id=c.tenant_id AND owner_run.actor_id=?) AND c.event_sink='" + (application.isMultiTenant() ? "VLS" : "LOCAL")
-            + "' AND ((c.event_sink='VLS' AND e.is_deleted=0) OR (c.event_sink='LOCAL' AND l.deleted_at=0))";
+    private String visibleWhere(boolean canReview) {
+        return " WHERE c.tenant_id=? AND COALESCE((SELECT owner_run.actor_id FROM vls_cloud_device_run owner_run WHERE owner_run.id=c.run_id AND owner_run.tenant_id=c.tenant_id),"
+            + " (SELECT vr.actor_id FROM vls_cloud_vision_rule vr WHERE vr.id=c.run_id AND vr.tenant_id=c.tenant_id AND vr.scope=?))=? AND c.event_sink='" + (application.isMultiTenant() ? "VLS" : "LOCAL")
+            + "' AND ((c.review_pending=0 AND ((c.event_sink='VLS' AND e.is_deleted=0) OR (c.event_sink='LOCAL' AND l.deleted_at=0)))"
+            + (canReview ? " OR (c.review_pending=1 AND t.id IS NOT NULL)" : "") + ")";
     }
-    private String statusExpression() { return "CASE WHEN c.event_sink='LOCAL' THEN IF(l.status=1,'completed','processing') ELSE e.event_status END"; }
+    private static final String EVENT_TYPE =
+        "COALESCE(e.event_type,l.item,JSON_UNQUOTE(JSON_EXTRACT(t.event_payload_json,'$.eventType')))";
+    private static final String DESCRIPTION =
+        "COALESCE(e.event_desc,JSON_UNQUOTE(JSON_EXTRACT(l.data,'$.describe')),JSON_UNQUOTE(JSON_EXTRACT(t.event_payload_json,'$.description')))";
+    private static final String DEVICE = "COALESCE(e.report_device,l.device_id,t.device_id)";
+
     private String select() {
-        return "SELECT c.*,CAST(c.event_id AS CHAR) AS eventId,COALESCE(e.event_type,l.item) event_type,"
-            + "COALESCE(e.event_desc,JSON_UNQUOTE(JSON_EXTRACT(l.data,'$.describe'))) event_desc,"
-            + statusExpression() + " event_status,COALESCE(e.report_device,l.device_id) report_device,"
+        return "SELECT c.*,CAST(c.event_id AS CHAR) AS eventId,t.review_status AS reviewStatus,"
+            + EVENT_TYPE + " event_type," + DESCRIPTION + " event_desc," + DEVICE + " report_device,"
+            + "CASE WHEN c.review_pending=1 THEN NULL WHEN c.event_sink='LOCAL' THEN IF(l.status=1,'completed','processing') "
+            + "ELSE e.event_status END event_status,"
             + "COALESCE(e.report_location,JSON_UNQUOTE(JSON_EXTRACT(l.data,'$.point.address'))) report_location,e.handle_result"
             + from();
     }
-    private Map<String,Object> decorate(Map<String,Object> row, boolean detail) {
+    private Map<String,Object> decorate(Map<String,Object> row, boolean detail, boolean canReview) {
+        Object taskId = row.remove("review_task_id");
+        if (canReview && taskId != null) row.put("reviewTaskId", taskId.toString());
+        if (!canReview) row.remove("reviewStatus");
+        row.put("reviewPending", CloudAiReviewPublisher.pending(row));
+        row.remove("review_pending");
         row.put("detail", service.read(String.valueOf(row.remove("detail_json")))); row.remove("tenant_id"); row.remove("event_id");
         Map<String,String> urls = new LinkedHashMap<>();
         for (String role : detail ? Arrays.asList("original", "annotated", "video") : Collections.singletonList("annotated")) {

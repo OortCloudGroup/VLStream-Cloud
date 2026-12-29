@@ -166,7 +166,9 @@ class CampusTest(unittest.TestCase):
     def test_track_has_normalized_observed_points_and_single_trigger(self):
         counter = self.counter('track')
         walk(counter, [[box(x, 600)] for x in range(300, 411, 20)], step=200)
-        path = counter.zone_alerts[ZONE['id']][0]['trajectory']
+        detection = counter.zone_alerts[ZONE['id']][0]
+        self.assertEqual(1000, detection['durationMs'])
+        path = detection['trajectory']
         self.assertEqual([100000, .3, .6], path[0])
         self.assertEqual([101000, .4, .6], path[-1])
         walk(counter, [[box(420, 600)]], start=101200)

@@ -27,6 +27,8 @@ public class AssistantPlatformAccess implements HandlerInterceptor {
 
     @Override
     public boolean preHandle(HttpServletRequest req, HttpServletResponse res, Object handler) {
+        boolean granting = req.getRequestURI().endsWith("/vlsLlmReview/oortcloud-authorization");
+        if (granting && !"POST".equals(req.getMethod())) return true;
         String proof = req.getHeader("X-VLS-Assistant-Platform");
         String localToken = TokenHeaderResolver.resolve(req);
         if (StringUtils.isBlank(proof) || proof.length() > 8192 || localToken == null || proof.equals(localToken)) {
@@ -55,7 +57,7 @@ public class AssistantPlatformAccess implements HandlerInterceptor {
                 || !bound.getTenantId().equals(identity.getTenantId())))) {
             throw denied();
         }
-        if (!identity.getUserId().equals(providers.requireAuthorized().getPlatformUserId())) {
+        if (!granting && !identity.getUserId().equals(providers.requireGrant().getPlatformUserId())) {
             throw new ServiceException("当前平台账号与本租户的大模型授权不匹配，请检查 OortCloud 授权。", 403);
         }
         req.setAttribute("vls.assistant.verifiedPlatformId", identity.getUserId());

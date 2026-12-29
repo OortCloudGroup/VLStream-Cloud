@@ -53,7 +53,7 @@ public class WebMvcConfigToken implements WebMvcConfigurer {
             .excludePathPatterns(securityProperties.getExcludes()).order(-10);
         registry.addInterceptor(tenantContextInterceptor).addPathPatterns("/**");
         registry.addInterceptor(authorizationInterceptor).addPathPatterns("/**");
-        registry.addInterceptor(assistantPlatformAccess).addPathPatterns("/vls/assistant/**");
+        registry.addInterceptor(assistantPlatformAccess).addPathPatterns("/vls/assistant/**", "/vlsLlmReview/oortcloud-authorization");
     }
 
     static boolean isPublicMarketRead(String method, String path) {

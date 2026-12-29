@@ -54,7 +54,8 @@ public class CloudAiService {
             if (!freeSelf(node) || node.isConfigurationMigrationPending() || node.isConfigurationReplaced()
                     || !seen.add(configured.canonicalId(node.getId())) || !queue.isShared(node) && !nodes.canUsePrivate(node)) continue;
             Map<String,Object> item = new LinkedHashMap<>(); item.put("id", String.valueOf(node.getId())); item.put("name", node.getName());
-            item.put("gpuModel", node.getGpuModel()); item.put("state", node.getProbeState()); item.put("enabled", node.isEnabled());
+            item.put("gpuModel", node.getGpuModel()); item.put("state", node.getProbeState());
+            item.put("enabled", node.isEnabled() && node.isCatalogAdmissionAllowed());
             item.put("shared", queue.isShared(node)); result.add(item);
         }
         return result;

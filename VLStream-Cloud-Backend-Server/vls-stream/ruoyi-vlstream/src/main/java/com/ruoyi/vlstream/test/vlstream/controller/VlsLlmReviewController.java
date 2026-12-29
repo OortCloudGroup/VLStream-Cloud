@@ -3,9 +3,10 @@ package com.ruoyi.vlstream.test.vlstream.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaMode;
-import cn.hutool.json.JSONObject;
+import com.ruoyi.vlstream.test.vlstream.enums.AlgorithmCategoryEnum;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.vlstream.test.vlstream.pojo.dto.ReviewScopeRule;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.AlgorithmLlmReviewConfig;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.LlmProvider;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.LlmReviewTask;
@@ -16,6 +17,9 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.web.bind.annotation.RequestAttribute;
+import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.vlstream.test.vlstream.service.LlmSystemProviderService;
 import org.springblade.core.tool.api.R;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -48,6 +52,19 @@ public class VlsLlmReviewController {
 		return R.data(managementService.listProviders());
 	}
 
+	@SaCheckPermission("vls:menu:llm-review-tasks")
+	@GetMapping("/options")
+	public R<List<Map<String, Object>>> options() {
+		return R.data(managementService.reviewOptions());
+	}
+
+	@SaCheckPermission("vls:menu:algorithm-management")
+	@PostMapping("/algorithms/suggested-prompt")
+	public R<String> suggestedPrompt(@RequestBody Map<String, String> body) {
+		return R.data(managementService.suggestedPrompt(body.get("name"),
+			org.apache.commons.lang3.EnumUtils.getEnum(AlgorithmCategoryEnum.class, body.get("category"))));
+	}
+
 	@SaCheckPermission("vls:menu:llm-provider-management")
 	@GetMapping("/oortcloud-authorization")
 	@Operation(summary = "查询当前租户的 OortCloud 大模型授权状态")
@@ -58,8 +75,10 @@ public class VlsLlmReviewController {
 	@SaCheckPermission("vls:menu:llm-provider-management")
 	@PostMapping("/oortcloud-authorization")
 	@Operation(summary = "在平台登录校验成功后授权当前租户使用 OortCloud 大模型")
-	public R<Map<String, Object>> authorizeOortCloud(@RequestBody Map<String, String> body) {
-		return R.data(managementService.authorizeOortCloud(body.get("platformUserId"),
+	public R<Map<String, Object>> authorizeOortCloud(@RequestBody Map<String, String> body,
+			@RequestAttribute("vls.assistant.verifiedPlatformId") String verifiedId) {
+		if (!verifiedId.equals(body.get("platformUserId"))) throw new ServiceException("平台授权账号不匹配", 403);
+		return R.data(managementService.authorizeOortCloud(verifiedId,
 			body.get("platformUserName"), body.get("apiKey"), "true".equals(body.get("automatic"))));
 	}
 
@@ -78,7 +97,7 @@ public class VlsLlmReviewController {
 	@SaCheckPermission("vls:menu:llm-provider-management")
 	@GetMapping("/providers/{id}/models")
 	public R<List<String>> providerModels(@PathVariable Long id) {
-		return R.data(visionClient.listModels(managementService.getProvider(id)));
+		return R.data(visionClient.listModels(managementService.requireAvailable(id)));
 	}
 
 	@SaCheckPermission("vls:menu:llm-provider-management")
@@ -107,9 +126,24 @@ public class VlsLlmReviewController {
 
 	@SaCheckPermission("vls:menu:llm-provider-management")
 	@PostMapping("/providers/{id}/test")
-	@Operation(summary = "使用一张图片测试视觉模型")
+	@Operation(summary = "使用单张图片或内置视觉模型的短视频测试连通性")
 	public R<OpenAiVisionClient.VisionDecision> testProvider(@PathVariable Long id,
 											 @RequestBody Map<String, String> body) {
+		String video = body.get("videoBase64");
+		if (StringUtils.isNotBlank(video)) {
+			if (!LlmSystemProviderService.VISION_ID.equals(id) || StringUtils.isNotBlank(body.get("imageBase64")))
+				throw new ServiceException("短视频测试仅支持内置视觉模型，请单独上传 MP4");
+			String data = StringUtils.removeStart(video, "data:video/mp4;base64,");
+			if (data.length() > 4 * ((OpenAiVisionClient.MAX_TEST_VIDEO_BYTES + 2) / 3))
+				throw new ServiceException("测试视频不能超过 8 MiB");
+			byte[] clip;
+			try {
+				clip = Base64.getDecoder().decode(data);
+			} catch (IllegalArgumentException invalid) {
+				throw new ServiceException("测试视频 Base64 格式不正确");
+			}
+			return R.data(visionClient.testVideo(managementService.requireAvailable(id), body.get("prompt"), clip));
+		}
 		String imageBase64 = body.get("imageBase64");
 		String encoded = StringUtils.contains(imageBase64, "base64,")
 			? StringUtils.substringAfter(imageBase64, "base64,") : imageBase64;
@@ -148,8 +182,10 @@ public class VlsLlmReviewController {
 	@SaCheckPermission({"vls:menu:llm-review-tasks", "active-safety:events:list"})
 	@PostMapping("/events/{eventId}/review")
 	@Operation(summary = "立即复核已有主动安全事件，重复提交返回同一任务")
-	public R<LlmReviewTask> reviewExistingEvent(@PathVariable String eventId) {
-		return R.data(taskService.reviewExistingEvent(eventId));
+	public R<LlmReviewTask> reviewExistingEvent(@PathVariable String eventId,
+			@RequestBody(required = false) ReviewScopeRule rule) {
+		return R.data(taskService.reviewExistingEvent(eventId, null, rule == null ? null : rule.getProviderId(),
+			rule == null ? null : rule.getPromptTemplate()));
 	}
 
 	@SaCheckPermission("vls:menu:llm-review-tasks")

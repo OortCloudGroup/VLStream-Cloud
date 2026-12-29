@@ -13,6 +13,10 @@ import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.Date;
 import java.util.Objects;
 
@@ -22,6 +26,10 @@ import java.util.Objects;
 public class LlmSystemProviderService {
 
 	public static final String SYSTEM_PROVIDER_NAME = "OortCloud";
+
+	// Snowflake IDs for persisted providers are positive. This virtual provider never stores a key in SQL.
+	public static final Long VISION_ID = -1L;
+	public static final String VISION_NAME = "OortCloud Vision";
 
 	private final LlmProviderMapper providerMapper;
 	private final VlsLlmReviewProperties properties;
@@ -67,12 +75,15 @@ public class LlmSystemProviderService {
 			throw new ServiceException("OortCloud 用户标识不能为空");
 		}
 		String normalizedApiKey = StringUtils.trimToEmpty(apiKey);
-		if (StringUtils.isBlank(normalizedApiKey)) {
+		if (normalizedApiKey.isEmpty() && !visionConfigured()) {
 			throw new ServiceException("OortCloud 可用令牌不能为空");
 		}
-		if (!StringUtils.startsWith(normalizedApiKey, "sk-")) {
+		if (!normalizedApiKey.isEmpty() && !StringUtils.startsWith(normalizedApiKey, "sk-")) {
 			normalizedApiKey = "sk-" + normalizedApiKey;
 		}
+		// An identity-only grant must never carry the previous account's paid token across accounts.
+		String credential = !normalizedApiKey.isEmpty() ? apiKeyCipher.encrypt(normalizedApiKey)
+			: (platformUserId.equals(provider.getPlatformUserId()) && isAuthorized(provider) ? provider.getApiKeyCiphertext() : "");
 		LambdaUpdateWrapper<LlmProvider> update = new LambdaUpdateWrapper<LlmProvider>()
 			.eq(LlmProvider::getId, provider.getId());
 		if (automatic) {
@@ -82,7 +93,7 @@ public class LlmSystemProviderService {
 		update.set(LlmProvider::getEnabled, true)
 			.set(LlmProvider::getPlatformUserId, StringUtils.abbreviate(StringUtils.trim(platformUserId), 128))
 			.set(LlmProvider::getPlatformUserName, StringUtils.abbreviate(StringUtils.trimToEmpty(platformUserName), 200))
-			.set(LlmProvider::getApiKeyCiphertext, apiKeyCipher.encrypt(normalizedApiKey))
+			.set(LlmProvider::getApiKeyCiphertext, credential)
 			.set(LlmProvider::getAuthorizedAt, new Date());
 		providerMapper.update(null, update);
 		return getOrCreate();
@@ -117,14 +128,71 @@ public class LlmSystemProviderService {
 		return provider;
 	}
 
-	public boolean isAuthorized(LlmProvider provider) {
+	public LlmProvider vision() {
+		LlmProvider cloud = getOrCreate();
+		LlmProvider provider = new LlmProvider();
+		provider.setId(VISION_ID);
+		provider.setTenantId(cloud.getTenantId());
+		provider.setName(VISION_NAME);
+		provider.setVisionProvider(true);
+		provider.setSystemProvider(true);
+		provider.setModelName(properties.getVisionModelName());
+		provider.setBaseUrl(properties.getVisionBaseUrl());
+		provider.setTimeoutSeconds(clampTimeout(properties.getTimeoutSeconds()));
+		provider.setEnabled(cloud.getEnabled());
+		provider.setPlatformUserId(cloud.getPlatformUserId());
+		provider.setPlatformUserName(cloud.getPlatformUserName());
+		provider.setAuthorizedAt(cloud.getAuthorizedAt());
+		String key = visionKey();
+		provider.setApiKeyConfigured(StringUtils.isNoneBlank(key, provider.getBaseUrl(), provider.getModelName()));
+		if (hasGrant(cloud) && provider.getApiKeyConfigured()) {
+			provider.setApiKeyCiphertext(apiKeyCipher.encrypt(key));
+		}
+		provider.setAuthorized(isAuthorized(provider));
+		return provider;
+	}
+
+	public boolean visionConfigured() {
+		return StringUtils.isNotBlank(visionKey()) && StringUtils.isNoneBlank(properties.getVisionBaseUrl(), properties.getVisionModelName());
+	}
+
+	public LlmProvider requireGrant() {
+		LlmProvider cloud = getOrCreate();
+		if (!hasGrant(cloud) || (!isAuthorized(cloud) && !visionConfigured()))
+			throw new ServiceException("请先登录 OortCloud 并授权内置模型", 403);
+		return cloud;
+	}
+
+	private String visionKey() {
+		if (StringUtils.isNotBlank(properties.getVisionApiKey())) return properties.getVisionApiKey().trim();
+		if (StringUtils.isBlank(properties.getVisionApiKeyFile())) return null;
+		try {
+			java.nio.file.Path path = Paths.get(properties.getVisionApiKeyFile());
+			if (!Files.isRegularFile(path) || Files.size(path) > 8192) return null;
+			return StringUtils.removeStart(new String(Files.readAllBytes(path), StandardCharsets.UTF_8), "\uFEFF").trim();
+		} catch (IOException | java.nio.file.InvalidPathException unavailable) {
+			return null;
+		}
+	}
+
+	public LlmProvider requireVision() {
+		LlmProvider provider = vision();
+		if (!provider.getApiKeyConfigured()) throw new ServiceException("内置视觉服务未配置，请联系管理员");
+		if (!isAuthorized(provider)) throw new ServiceException("请先登录 OortCloud 并授权内置模型");
+		return provider;
+	}
+
+	public boolean hasGrant(LlmProvider provider) {
 		return provider != null && Boolean.TRUE.equals(provider.getEnabled()) && StringUtils.isNotBlank(provider.getPlatformUserId())
-			&& provider.getAuthorizedAt() != null
-			&& StringUtils.isNotBlank(provider.getApiKeyCiphertext());
+			&& provider.getAuthorizedAt() != null;
+	}
+
+	public boolean isAuthorized(LlmProvider provider) {
+		return hasGrant(provider) && StringUtils.isNotBlank(provider.getApiKeyCiphertext());
 	}
 
 	public boolean isSystemProvider(LlmProvider provider) {
-		return provider != null && SYSTEM_PROVIDER_NAME.equals(provider.getName());
+		return provider != null && (VISION_ID.equals(provider.getId()) || SYSTEM_PROVIDER_NAME.equals(provider.getName()));
 	}
 
 	public LlmProvider mask(LlmProvider provider) {

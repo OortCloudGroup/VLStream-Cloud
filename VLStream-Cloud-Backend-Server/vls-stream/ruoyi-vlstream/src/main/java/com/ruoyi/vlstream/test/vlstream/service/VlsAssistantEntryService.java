@@ -20,8 +20,8 @@ public class VlsAssistantEntryService {
     private final AssistantSceneSwitch sceneSwitch;
     private final AssistantDeviceDirectory devices;
 
-    public String checkReviewEligibility(String eventId) {
-        return incidents.inspectReview(eventId, true).getAnswer();
+    public String checkReviewEligibility(String eventId, boolean vision) {
+        return incidents.inspectReview(eventId, true, vision).getAnswer();
     }
 
     public VlsAssistantService.Answer query(VlsAssistantService.Request request) {

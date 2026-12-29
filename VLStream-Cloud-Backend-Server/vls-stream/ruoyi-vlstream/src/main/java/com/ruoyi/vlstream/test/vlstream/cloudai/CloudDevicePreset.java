@@ -12,7 +12,7 @@ final class CloudDevicePreset {
     static final long MODEL_ID = 0L;
     static final String ALGORITHM_ID = "preset:coco-detect";
     private static final String FILENAME = "yolov8m.pt";
-    private static final String CHECK_REQUIRED = "请检查所选 GPU 的运行环境，核验系统预置行人和车辆检测模型";
+    private static final String CHECK_REQUIRED = "当前 GPU 的预置人车模型暂不可用";
 
     private CloudDevicePreset() {}
 

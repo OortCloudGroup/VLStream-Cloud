@@ -48,6 +48,7 @@ public class VlsAssistantService {
 
     @Data
     public static class Request {
+        private boolean visionProvider;
         private String question;
         private Integer reviewResultOrdinal, deviceStatusOrdinal, eventDetailOrdinal, eventDeliveryOrdinal, eventReviewCheckOrdinal;
         private List<String> history;
@@ -83,7 +84,7 @@ public class VlsAssistantService {
         if (request == null || !validQuestion(request.question)) throw new ServiceException("问题须为 1 到 1000 字", 400);
         List<String> history = request.history == null ? Collections.emptyList() : request.history;
         if (history.size() > 6 || history.stream().anyMatch(value -> !validQuestion(value))) throw new ServiceException("对话上下文无效", 400);
-        List<Call> calls = plan(request.question.trim(), history, request.modelPlannedQuery);
+        List<Call> calls = plan(request.question.trim(), history, request.modelPlannedQuery, request.visionProvider);
         if (!calls.isEmpty() && calls.get(0).tool == VlsAssistantQuery.clarify_query)
             return new Answer(clarification(calls.get(0).scope), Collections.emptySet(), Instant.now().toString(),
                 Collections.emptyList(), null, null, false, null);
@@ -129,7 +130,7 @@ public class VlsAssistantService {
             Instant.now().toString(), tools, sceneMode == null ? null : "edit_scene", sceneMode, selectDevices, null);
     }
 
-    private List<Call> plan(String question, List<String> history, boolean modelPlannedQuery) {
+    private List<Call> plan(String question, List<String> history, boolean modelPlannedQuery, boolean visionProvider) {
         Call common = commonQuery(normalize(question), history);
         if (!modelPlannedQuery && common != null) return Collections.singletonList(common);
         ObjectNode input = VlsAssistantQuery.JSON.createObjectNode();
@@ -141,7 +142,7 @@ public class VlsAssistantService {
         String inputJson = input.toString();
         String raw = null;
         try {
-            raw = model.planBusinessQuery(providers.requireAuthorized(), rules, inputJson, schema);
+            raw = model.planBusinessQuery(visionProvider ? providers.requireVision() : providers.requireAuthorized(), rules, inputJson, schema);
         } catch (ServiceException failure) {
             if (!OpenAiVisionClient.TOOL_PLAN_LENGTH_LIMIT.equals(failure.getMessage())) throw failure;
         }
@@ -154,7 +155,7 @@ public class VlsAssistantService {
         if (calls == null) {
             // Retry only planning, before executing any business tools. Never replay raw model output.
             String retryRules = rules + " 上次未得到完整有效的查询计划。请重新选择查询，每个 scope 必须属于所选工具。";
-            calls = VlsAssistantQuery.parse(model.planBusinessQuery(providers.requireAuthorized(),
+            calls = VlsAssistantQuery.parse(model.planBusinessQuery(visionProvider ? providers.requireVision() : providers.requireAuthorized(),
                 retryRules, inputJson, schema, true, false));
         }
         for (Call call : calls) {

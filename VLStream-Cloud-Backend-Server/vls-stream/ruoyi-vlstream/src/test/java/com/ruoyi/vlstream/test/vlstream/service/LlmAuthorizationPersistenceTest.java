@@ -35,7 +35,8 @@ class LlmAuthorizationPersistenceTest {
         jdbc = new JdbcTemplate(source);
         String sql = new String(Files.readAllBytes(Paths.get("../ruoyi-admin/src/main/resources/db/migration/V1_2_0_006__algorithm_llm_review.sql")), StandardCharsets.UTF_8);
         jdbc.execute(sql.substring(0, sql.indexOf(';')).replaceAll("(?s)\\) ENGINE=.*", ")"));
-        for (String column : new String[] {"platform_user_id varchar(128)", "platform_user_name varchar(200)", "authorized_at datetime"}) {
+        for (String column : new String[] {"platform_user_id varchar(128)", "platform_user_name varchar(200)", "authorized_at datetime",
+                "visual_signature char(64)", "visual_input varchar(16)", "visual_checked_at bigint"}) {
             jdbc.execute("ALTER TABLE vls_llm_provider ADD " + column);
         }
         VlsLlmReviewProperties properties = new VlsLlmReviewProperties();

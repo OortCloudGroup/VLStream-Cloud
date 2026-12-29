@@ -19,6 +19,8 @@ import static org.mockito.Mockito.*;
 
 @Tag("dev")
 class CloudAiExecutionScopeTest {
+    private final CloudExecutionGuard standalone = new CloudExecutionGuard(new ComputeCatalogProperties(null));
+
     @Test void singleAndMultiWorkersUseDifferentDurableClaimBoundaries() {
         for (String scope : new String[]{"localhost:single", "localhost:multi"}) {
             JdbcTemplate jdbc = mock(JdbcTemplate.class);
@@ -29,7 +31,7 @@ class CloudAiExecutionScopeTest {
             CloudAiWorker worker = new CloudAiWorker(jdbc, service, mock(CloudAiSources.class),
                 mock(CloudAiEvents.class), mock(CloudAiEvidenceStore.class), mock(ModelArtifactObjectStore.class),
                 mock(ComputeNodeService.class), mock(ConfiguredComputeRegistry.class),
-                mock(ComputeSharedQueueService.class), mock(ComputeSsh.class));
+                mock(ComputeSharedQueueService.class), mock(ComputeSsh.class), standalone);
             worker.scan();
             verify(jdbc).queryForList(contains("JSON_UNQUOTE(JSON_EXTRACT(snapshot_json,'$.executionScope'))=?"),
                 eq(String.class), eq(scope), anyLong());
@@ -43,7 +45,7 @@ class CloudAiExecutionScopeTest {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         CloudAiService service = mock(CloudAiService.class);
         when(service.executionScope()).thenReturn("localhost:single");
-        CloudAiScheduler scheduler = new CloudAiScheduler(jdbc, mock(TransactionTemplate.class), service);
+        CloudAiScheduler scheduler = new CloudAiScheduler(jdbc, mock(TransactionTemplate.class), service, standalone);
         scheduler.occurrence("other-mode-task", 10L);
         verify(jdbc).queryForList(contains("JSON_UNQUOTE(JSON_EXTRACT(schedule_json,'$.executionScope'))=?"),
             eq("other-mode-task"), eq("localhost:single"), eq(10L));
@@ -117,7 +119,33 @@ class CloudAiExecutionScopeTest {
         }
     }
 
+    @Test void losingCatalogAssignmentAfterClaimLeavesTheOriginalRunAndLeaseIntact() {
+        for (boolean device : new boolean[]{false, true}) {
+            CentralRun run = new CentralRun(device);
+            when(run.catalog.getEnvironmentId()).thenReturn(null);
+            run.row.put("dispatched", 2);
+            run.reconcile();
+            verifyNoInteractions(run.nodes, run.ssh, run.coordinator);
+            verify(run.jdbc, never()).update(contains("message="), any(Object[].class));
+            verify(run.jdbc).update(contains("SET lease_owner=NULL"), anyLong(), eq("run"), anyString());
+        }
+    }
+
+    @Test void assignedWorkerReportsUnconfirmedStatusWhenOriginalCatalogNodeCannotBeResolved() {
+        for (boolean device : new boolean[]{false, true}) {
+            CentralRun run = new CentralRun(device);
+            run.row.put("dispatched", 2);
+            when(run.nodes.get(10L)).thenThrow(new com.ruoyi.common.exception.ServiceException("unavailable", ConfiguredComputeRegistry.UNAVAILABLE));
+            run.reconcile();
+            verify(run.jdbc).update(contains("THEN 'UNKNOWN'"), eq("run"), anyString());
+            verify(run.coordinator, never()).enqueueRelease(anyLong(), anyString());
+            verifyNoInteractions(run.ssh);
+        }
+    }
+
     private static class CentralRun {
+        final ComputeCatalogProperties catalog = mock(ComputeCatalogProperties.class);
+        final ComputeNodeService nodes = mock(ComputeNodeService.class);
         final JdbcTemplate jdbc = mock(JdbcTemplate.class);
         final ComputeNode node = new ComputeNode();
         final ComputeSsh ssh = mock(ComputeSsh.class);
@@ -141,7 +169,8 @@ class CloudAiExecutionScopeTest {
             node.setId(10L);
             node.setPlatformCatalogManaged(true);
             node.setWorkDir("/fixture");
-            ComputeNodeService nodes = mock(ComputeNodeService.class);
+            when(catalog.getEnvironmentId()).thenReturn("fixture");
+            CloudExecutionGuard guard = new CloudExecutionGuard(catalog);
             ConfiguredComputeRegistry configured = mock(ConfiguredComputeRegistry.class);
             ComputeSharedQueueService queue = mock(ComputeSharedQueueService.class);
             when(nodes.get(10L)).thenReturn(node);
@@ -156,13 +185,13 @@ class CloudAiExecutionScopeTest {
                 when(service.executionScope()).thenReturn(scope);
                 when(service.read(anyString())).thenAnswer(call -> json.readTree(call.<String>getArgument(0)));
                 worker = new CloudDeviceWorker(jdbc, service, mock(CloudAiSources.class), mock(CloudDeviceEvents.class), mock(CloudDevicePassages.class),
-                    mock(CloudAiEvidenceStore.class), mock(ModelArtifactObjectStore.class), nodes, configured, queue, ssh);
+                    mock(CloudAiEvidenceStore.class), mock(ModelArtifactObjectStore.class), nodes, configured, queue, ssh, guard);
             } else {
                 CloudAiService service = mock(CloudAiService.class);
                 when(service.executionScope()).thenReturn(scope);
                 when(service.read(anyString())).thenAnswer(call -> json.readTree(call.<String>getArgument(0)));
                 worker = new CloudAiWorker(jdbc, service, mock(CloudAiSources.class), mock(CloudAiEvents.class),
-                    mock(CloudAiEvidenceStore.class), mock(ModelArtifactObjectStore.class), nodes, configured, queue, ssh);
+                    mock(CloudAiEvidenceStore.class), mock(ModelArtifactObjectStore.class), nodes, configured, queue, ssh, guard);
             }
             ReflectionTestUtils.setField(worker, "executionCoordinator", coordinator);
             ReflectionTestUtils.setField(worker, "transactions", transactions);
@@ -180,7 +209,7 @@ class CloudAiExecutionScopeTest {
 
     @Test void aRejectedSecondCameraStopsPreparationBeforeAnyUpload() throws Exception {
         CloudAiSources sources = mock(CloudAiSources.class);
-        CloudAiWorker worker = new CloudAiWorker(null,null,sources,null,null,null,null,null,null,null);
+        CloudAiWorker worker = new CloudAiWorker(null,null,sources,null,null,null,null,null,null,null,standalone);
         ComputeSsh.Connection connection = mock(ComputeSsh.Connection.class);
         ObjectMapper json = new ObjectMapper();
         ObjectNode snapshot = (ObjectNode) json.readTree("{\"cameras\":[{\"grantId\":\"a\"},{\"grantId\":\"b\"}]}");

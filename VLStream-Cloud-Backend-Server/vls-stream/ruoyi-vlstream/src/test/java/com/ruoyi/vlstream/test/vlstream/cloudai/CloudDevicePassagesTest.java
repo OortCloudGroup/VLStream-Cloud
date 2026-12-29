@@ -237,7 +237,8 @@ class CloudDevicePassagesTest {
         CloudAiService catalog = mock(CloudAiService.class);
         when(catalog.read("snapshot")).thenReturn(snapshot);
         CloudAiLocalEventSink local = mock(CloudAiLocalEventSink.class);
-        CloudDeviceEvents events = new CloudDeviceEvents(jdbc, catalog, mock(VlsEventReportApplicationService.class), null, null, local);
+        VlsEventReportApplicationService app = mock(VlsEventReportApplicationService.class);
+        CloudDeviceEvents events = new CloudDeviceEvents(jdbc, catalog, app, null, null, new CloudAiReviewPublisher(jdbc, app, local, null), null);
         ObjectNode report = json.createObjectNode().put("id", REAR).put("cameraKey", "camera-a").put("modelId", "m")
             .put("bindingId", "binding-a").put("detectedAt", now);
         ObjectNode detection = report.putArray("detections").addObject().put("classId", 0).put("confidence", 0.95);

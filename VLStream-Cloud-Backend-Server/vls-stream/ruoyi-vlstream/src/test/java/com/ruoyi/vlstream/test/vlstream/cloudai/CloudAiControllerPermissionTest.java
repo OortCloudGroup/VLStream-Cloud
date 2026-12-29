@@ -202,7 +202,7 @@ class CloudAiControllerPermissionTest {
                 new CloudDeviceController(cloudDevices, service, sources, deviceEvents, passages),
                 new VlsAlgorithmController(algorithms, mock(com.ruoyi.vlstream.test.vlstream.service.AlgorithmCoverService.class)),
                 new AlgorithmCatalogController(catalog, mock(com.ruoyi.vlstream.test.vlstream.service.AlgorithmCoverService.class)),
-                new com.ruoyi.vlstream.test.vlstream.controller.VlsLlmReviewScopeController(reviewScopes, reviewProperties),
+                new com.ruoyi.vlstream.test.vlstream.controller.VlsLlmReviewScopeController(reviewScopes, reviewProperties, llmManagement),
                 new VlsLlmReviewController(llmManagement, llmTasks, mock(com.ruoyi.vlstream.test.vlstream.service.OpenAiVisionClient.class)),
                 new VlsDataManagementController(data, mock(DataTransferService.class)),
                 new VlsSmartAnnotationController(smart, mock(SmartAnnotationWorker.class)),
@@ -253,6 +253,25 @@ class CloudAiControllerPermissionTest {
         }
     }
 
+    @Test void deviceSelectionChecksBothPermissionsAndOnlyRequiresProvidersForActiveRules() throws Exception {
+        String path = "/vlsLlmReview/scopes/DEVICE/CAM-1/settings";
+        String json = "{\"enabled\":true,\"mode\":\"SELECTED\",\"revision\":3,\"providerId\":\"-1\",\"algorithms\":["
+            + "{\"modelId\":\"builtin-helmet\",\"selected\":true,\"providerId\":\"27\"},"
+            + "{\"modelId\":\"2108120684354043906\",\"selected\":false,\"providerId\":\"38\"}]}";
+        permissions.clear();
+        permissions.add("vls:menu:llm-review-tasks");
+        mvc.perform(logged(put(path).contentType(MediaType.APPLICATION_JSON).content(json))).andExpect(status().isForbidden());
+        permissions.add("vls:menu:vlstream:device");
+        mvc.perform(logged(put(path).contentType(MediaType.APPLICATION_JSON).content(json))).andExpect(status().isOk());
+        verify(reviewScopes).validateTarget("DEVICE", "CAM-1");
+        verify(llmManagement).requireVisual(-1L);
+        verify(llmManagement).requireVisual(27L);
+        verify(llmManagement).getProvider(38L);
+        verify(llmManagement, org.mockito.Mockito.never()).requireVisual(38L);
+        verify(reviewScopes).saveDevice(org.mockito.ArgumentMatchers.eq("DEVICE:CAM-1"),
+            org.mockito.ArgumentMatchers.argThat(rule -> "2108120684354043906".equals(rule.getAlgorithms().get(1).getModelId())));
+    }
+
     @Test void scopeWriteRequiresTargetPageAndReviewPermission() throws Exception {
         for (String type : Arrays.asList("DEVICE", "REGION", "GROUP", "TAG", "SCENE")) {
             String path = "/vlsLlmReview/scopes/" + type + "/7";
@@ -300,6 +319,49 @@ class CloudAiControllerPermissionTest {
         mvc.perform(logged(get("/cloud-ai/scenes"))).andExpect(status().isForbidden());
         verify(service, times(3)).page(eq("scene"), anyInt(), anyInt(), any(), any(), any());
         verify(service, never()).deleteScene(anyString());
+    }
+
+    @Test void cloudGpuChecksUseTheAlgorithmMenuAndCannotBeRequestedByOtherMenus() throws Exception {
+        String url = "/cloud-device/nodes/-7/environment";
+        permissions.add("vls:menu:llm-review-tasks");
+        mvc.perform(logged(post(url))).andExpect(status().isForbidden());
+        verifyNoInteractions(cloudDevices);
+        permissions.clear();
+        permissions.add("vls:menu:cloud-algorithm-config");
+        mvc.perform(logged(post(url))).andExpect(status().isOk());
+        verify(cloudDevices).checkEnvironment(-7L);
+    }
+
+    @Test void continuousReviewRequiresBothMenusEvenWhenSavingWithGpuRules() throws Exception {
+        String url = "/cloud-device/bindings";
+        String body = "{\"reviews\":{\"7\":{\"enabled\":true,\"providerId\":\"-1\"}}}";
+        permissions.add("vls:menu:llm-review-tasks");
+        mvc.perform(logged(put(url + "/review").contentType("application/json").content("{}"))).andExpect(status().isForbidden());
+        permissions.clear();
+        permissions.add("vls:menu:cloud-algorithm-config");
+        mvc.perform(logged(put(url + "/review").contentType("application/json").content("{}"))).andExpect(status().isForbidden());
+        mvc.perform(logged(post(url).contentType("application/json").content(body))).andExpect(status().isForbidden());
+        verifyNoInteractions(cloudDevices);
+        permissions.add("vls:menu:llm-review-tasks");
+        mvc.perform(logged(put(url + "/review").contentType("application/json").content("{}"))).andExpect(status().isOk());
+        mvc.perform(logged(post(url).contentType("application/json").content(body))).andExpect(status().isOk());
+        verify(cloudDevices).changeReviews(any());
+        verify(cloudDevices).apply(any());
+    }
+
+    @Test void playbackEventsRequireTheRulePermissionsAndLimitUnreviewedHits() throws Exception {
+        String binding = "/cloud-device/bindings/binding-a/latest-event";
+        String vision = "/cloud-device/vision/rule-a/latest-event";
+        mvc.perform(logged(get(binding))).andExpect(status().isForbidden());
+        permissions.add("vls:menu:cloud-algorithm-config");
+        mvc.perform(logged(get(binding))).andExpect(status().isOk());
+        verify(deviceEvents).latest("binding-a", false, false);
+        mvc.perform(logged(get(vision))).andExpect(status().isForbidden());
+        permissions.add("vls:menu:llm-review-tasks");
+        mvc.perform(logged(get(vision))).andExpect(status().isOk());
+        mvc.perform(logged(get(binding))).andExpect(status().isOk());
+        verify(deviceEvents).latest("rule-a", true, true);
+        verify(deviceEvents).latest("binding-a", false, true);
     }
 
     @Test void passageRulesCalibrationAndReportUseTheContinuousDetectionPermission() throws Exception {

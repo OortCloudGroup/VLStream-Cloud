@@ -36,7 +36,7 @@ public class AlgorithmDraftService {
     private final OpenAiVisionClient chat;
 
     public Draft generate(Request request) {
-        LlmProvider provider = providers.requireAuthorized();
+        LlmProvider provider = request.visionProvider ? providers.requireVision() : providers.requireAuthorized();
         ObjectNode input = JSON.createObjectNode()
             .put("name", request.getName().trim())
             .put("category", request.getCategory().getDescription())
@@ -71,6 +71,7 @@ public class AlgorithmDraftService {
 
     @Data
     public static class Request {
+        private boolean visionProvider;
         @NotBlank @Size(max = 255)
         private String name;
         @NotNull

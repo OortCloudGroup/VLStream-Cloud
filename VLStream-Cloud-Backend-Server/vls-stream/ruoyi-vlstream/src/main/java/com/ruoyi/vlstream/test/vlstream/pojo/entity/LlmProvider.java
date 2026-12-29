@@ -25,6 +25,7 @@ public class LlmProvider extends TenantEntity {
 	private String modelName;
 	@JsonIgnore
 	@TableField(insertStrategy = FieldStrategy.IGNORED, updateStrategy = FieldStrategy.IGNORED)
+	@lombok.ToString.Exclude
 	private String apiKeyCiphertext = "";
 	private Integer timeoutSeconds;
 	private Boolean enabled;
@@ -45,4 +46,19 @@ public class LlmProvider extends TenantEntity {
 
 	@TableField(exist = false)
 	private Boolean systemProvider;
+
+	@TableField(exist = false)
+	@JsonProperty(access = JsonProperty.Access.READ_ONLY)
+	private boolean visionProvider;
+
+	// Written only by the capability worker. Never bind these fields from provider CRUD.
+	@JsonIgnore @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
+	private String visualSignature;
+	@JsonIgnore @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
+	private String visualInput;
+	@JsonIgnore @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
+	private Long visualCheckedAt;
+	@TableField(exist = false)
+	@JsonProperty(access = JsonProperty.Access.READ_ONLY)
+	private String mediaCapability;
 }

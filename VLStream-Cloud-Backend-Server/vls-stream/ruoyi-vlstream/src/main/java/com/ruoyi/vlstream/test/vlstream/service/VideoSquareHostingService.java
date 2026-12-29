@@ -73,6 +73,7 @@ public class VideoSquareHostingService {
 
     @Getter @Setter
     public static class AnalysisRequest {
+        private boolean visionProvider;
         private Source source;
         private String question;
         private List<String> history;
@@ -145,7 +146,9 @@ public class VideoSquareHostingService {
         }
         frames.add(jpeg(request.frame));
         requireSource(tenant, request.source);
-        LlmProvider provider = authorized(tenant, platformId);
+        LlmProvider provider = request.visionProvider ? providers.requireVision() : authorized(tenant, platformId);
+        if (StringUtils.isBlank(platformId) || !platformId.equals(provider.getPlatformUserId())
+            || !tenant.equals(provider.getTenantId())) throw denied();
         List<String> models = vision.listAnnotationModels(provider);
         String model = models.stream().filter(name -> name.equalsIgnoreCase(provider.getModelName())).findFirst()
             .orElseGet(() -> models.stream().findFirst()
@@ -185,7 +188,9 @@ public class VideoSquareHostingService {
     }
 
     long verifyAlert(String tenant, String platformId, AlertRequest request) {
-        authorized(tenant, platformId);
+        LlmProvider grant = providers.requireGrant();
+        if (StringUtils.isBlank(platformId) || !platformId.equals(grant.getPlatformUserId())
+            || !tenant.equals(grant.getTenantId())) throw denied();
         String proof = actions.bucket(ALERT_SCOPE, request.ticket).get();
         String digest = alertDigest(platformId, request.source, request.conversationId, request.condition,
             request.text, request.model, request.confidence, request.frame, request.previous);

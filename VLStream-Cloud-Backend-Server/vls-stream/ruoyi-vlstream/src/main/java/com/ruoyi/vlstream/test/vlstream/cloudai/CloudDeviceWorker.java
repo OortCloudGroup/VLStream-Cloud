@@ -42,6 +42,7 @@ public class CloudDeviceWorker {
     private final ConfiguredComputeRegistry configured;
     private final ComputeSharedQueueService queue;
     private final ComputeSsh ssh;
+    private final CloudExecutionGuard guard;
     private final ExecutionScopeWatch scopeWatch = new ExecutionScopeWatch("Cloud device worker", 60000);
     @Autowired private PlatformTransactionManager transactions;
     @Autowired(required = false) private ComputeExecutionCoordinator executionCoordinator;
@@ -58,10 +59,14 @@ public class CloudDeviceWorker {
         if (active.size() >= 4) return;
         String scope = scopeWatch.scope(service::executionScope);
         if (scope == null) return;
-        List<String> pending = jdbc.queryForList("SELECT id FROM vls_cloud_device_run WHERE JSON_UNQUOTE(JSON_EXTRACT(snapshot_json,'$.executionScope'))=? AND state NOT IN ('COMPLETED','CANCELLED','FAILED','SKIPPED') AND (lease_until IS NULL OR lease_until<?) ORDER BY create_time,id LIMIT 20", String.class, scope, now);
+        String eligible = "JSON_UNQUOTE(JSON_EXTRACT(snapshot_json,'$.executionScope'))=?" + guard.runFilter(scope)
+            + " AND state NOT IN ('COMPLETED','CANCELLED','FAILED','SKIPPED') AND (lease_until IS NULL OR lease_until<?)";
+        List<String> pending = jdbc.queryForList("SELECT id FROM vls_cloud_device_run WHERE " + eligible
+            + " ORDER BY create_time,id LIMIT 20", String.class, scope, now);
         for (String id : pending) {
             if (active.size() >= 4) break;
-            if (active.contains(id) || jdbc.update("UPDATE vls_cloud_device_run SET lease_owner=?,lease_until=? WHERE id=? AND JSON_UNQUOTE(JSON_EXTRACT(snapshot_json,'$.executionScope'))=? AND (lease_until IS NULL OR lease_until<?) AND state NOT IN ('COMPLETED','CANCELLED','FAILED','SKIPPED')", worker, now + 120000, id, scope, now) != 1) continue;
+            if (active.contains(id) || jdbc.update("UPDATE vls_cloud_device_run SET lease_owner=?,lease_until=? WHERE id=? AND "
+                    + eligible, worker, now + 120000, id, scope, now) != 1) continue;
             active.add(id); executor.submit(() -> reconcile(id));
         }
     }
@@ -78,7 +83,8 @@ public class CloudDeviceWorker {
             boolean cancel = CloudAiService.flag(run.get("cancel_requested"));
             Long end = run.get("planned_end") == null ? null : ((Number) run.get("planned_end")).longValue();
             ObjectNode snapshot = (ObjectNode) service.read(String.valueOf(run.get("snapshot_json")));
-            if (!service.executionScope().equals(snapshot.path("executionScope").asText())) return;
+            String scope = service.executionScope();
+            if (!scope.equals(snapshot.path("executionScope").asText()) || !guard.allows(scope, snapshot)) return;
             Long nodeId = ((Number) run.get("node_id")).longValue();
             boolean shared = snapshot.path("shared").asBoolean();
             boolean coordinated = executionCoordinator != null && executionCoordinator.managed();
@@ -161,7 +167,8 @@ public class CloudDeviceWorker {
             }
             if (error instanceof com.ruoyi.common.exception.ServiceException
                 && Objects.equals(ConfiguredComputeRegistry.UNAVAILABLE, ((com.ruoyi.common.exception.ServiceException) error).getCode())) {
-                jdbc.update("UPDATE vls_cloud_device_run SET message='统一平台算力原执行目录待恢复，保留任务等待同步' WHERE id=? AND lease_owner=?", id, worker);
+                jdbc.update("UPDATE vls_cloud_device_run SET state=CASE WHEN state IN ('RUNNING','DEGRADED') THEN 'UNKNOWN' ELSE state END,"
+                    + "message='统一平台算力原执行目录待恢复，保留任务等待同步' WHERE id=? AND lease_owner=?", id, worker);
                 return;
             }
             Integer admitted = jdbc.queryForObject("SELECT dispatched FROM vls_cloud_device_run WHERE id=?", Integer.class, id);

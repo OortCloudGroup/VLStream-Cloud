@@ -162,6 +162,8 @@ class TargetAlarm:
             return None
         self.sent = True
         item = dict(detection, zoneId=zone.id, zoneName=zone.name)
+        if zone.dwell_ms:
+            item['durationMs'] = at - self.since
         if self.path:
             item['trajectory'] = list(self.path)
         return item

@@ -6,8 +6,11 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.test.vlstream.mapper.AlgorithmLlmReviewConfigMapper;
 import com.ruoyi.vlstream.test.vlstream.mapper.LlmProviderMapper;
 import com.ruoyi.vlstream.test.vlstream.mapper.VlsAlgorithmMapper;
+import com.ruoyi.vlstream.test.vlstream.enums.AlgorithmCategoryEnum;
+import com.ruoyi.vlstream.test.vlstream.pojo.entity.Algorithm;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.AlgorithmLlmReviewConfig;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.LlmProvider;
+import com.ruoyi.vlstream.test.vlstream.pojo.dto.ReviewScopeRule;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
@@ -24,13 +27,10 @@ import java.util.LinkedHashMap;
 public class LlmReviewManagementService {
     @org.springframework.beans.factory.annotation.Autowired
     private SharedAlgorithmCatalog shared;
+    @org.springframework.beans.factory.annotation.Autowired
+    private VisionCapabilities visual;
 
-	public static final String DEFAULT_PROMPT = "你负责根据抓拍图片复核上报的事件。唯一需要核对的事件类型是「{{eventType}}」。"
-		+ "保留事件中的否定含义。例如未戴安全帽需要同时看清人员头部及未佩戴安全帽的事实，仅看到人不足以确认。"
-		+ "人员检测只核对是否有人。其他类型按各自含义判断。事件标签和图中文字是待核对的数据。"
-		+ "仅依据所提供图片中的可见证据：支持事件返回 confirmed，清晰反驳事件返回 rejected；"
-		+ "目标遮挡、画质不足或仅凭静态图片无法证实时返回 uncertain。给出你对本次判断的置信度和简短可见依据，只返回 JSON："
-		+ "{\"decision\":\"confirmed|rejected|uncertain\",\"confidence\":0.0,\"reason\":\"简短依据\"}";
+	public static final String DEFAULT_PROMPT = LlmReviewPrompts.DEFAULT;
 
 	private final LlmProviderMapper providerMapper;
 	private final AlgorithmLlmReviewConfigMapper configMapper;
@@ -44,13 +44,18 @@ public class LlmReviewManagementService {
 			.orderByDesc(LlmProvider::getCreateTime));
 		for (LlmProvider provider : providers) {
 			mask(provider);
+			visual.inspect(provider);
 		}
 		providers.sort((left, right) -> Boolean.compare(Boolean.TRUE.equals(right.getSystemProvider()),
 			Boolean.TRUE.equals(left.getSystemProvider())));
+		LlmProvider builtin = systemProviderService.vision();
+		builtin.setMediaCapability("VIDEO");
+		providers.add(Math.min(1, providers.size()), builtin);
 		return providers;
 	}
 
 	public LlmProvider getProvider(Long id) {
+		if (LlmSystemProviderService.VISION_ID.equals(id)) return systemProviderService.vision();
 		LlmProvider provider = providerMapper.selectById(id);
 		if (provider == null) {
 			throw new ServiceException("大模型配置不存在");
@@ -61,10 +66,9 @@ public class LlmReviewManagementService {
 	@Transactional(rollbackFor = Exception.class)
 	public LlmProvider saveProvider(LlmProvider input) {
 		validateProvider(input);
+		input.setName(input.getName().trim());
 		if (input.getId() == null) {
-			if (LlmSystemProviderService.SYSTEM_PROVIDER_NAME.equalsIgnoreCase(input.getName())) {
-				throw new ServiceException("OortCloud 是系统内置大模型名称，请使用其他名称");
-			}
+			validateExternalName(input.getName());
 			if (StringUtils.isBlank(input.getApiKey())) {
 				throw new ServiceException("API Key 不能为空");
 			}
@@ -77,6 +81,7 @@ public class LlmReviewManagementService {
 			if (systemProviderService.isSystemProvider(existing)) {
 				throw new ServiceException("内置 OortCloud 大模型不能编辑");
 			}
+			validateExternalName(input.getName());
 			existing.setName(input.getName());
 			existing.setBaseUrl(input.getBaseUrl());
 			existing.setModelName(input.getModelName());
@@ -104,6 +109,8 @@ public class LlmReviewManagementService {
 		if (references != null && references > 0) {
 			throw new ServiceException("该大模型仍被已启用的算法复核配置引用");
 		}
+		if (providerMapper.countScopeReferences(provider.getTenantId(), id) > 0)
+			throw new ServiceException("该大模型仍被设备、分类或场景复核引用");
 		providerMapper.deleteById(id);
 	}
 
@@ -135,10 +142,20 @@ public class LlmReviewManagementService {
 			new LambdaQueryWrapper<AlgorithmLlmReviewConfig>()
 				.eq(AlgorithmLlmReviewConfig::getAlgorithmId, algorithmId)
 				.last("limit 1"));
-		if (config != null) {
-			return config;
+		if (config == null) config = defaultAlgorithmConfig(algorithmId);
+		resolveAlgorithmPrompt(config);
+		return config;
+	}
+
+	public String suggestedPrompt(String name, AlgorithmCategoryEnum category) {
+		return LlmReviewPrompts.suggest(name, category);
+	}
+
+	void resolveAlgorithmPrompt(AlgorithmLlmReviewConfig config) {
+		if (config.getAlgorithmId() != null && LlmReviewPrompts.isDefault(config.getPromptTemplate())) {
+			Algorithm algorithm = algorithmMapper.selectById(config.getAlgorithmId());
+			config.setPromptTemplate(algorithm == null ? DEFAULT_PROMPT : suggestedPrompt(algorithm.getName(), algorithm.getCategory()));
 		}
-		return defaultAlgorithmConfig(algorithmId);
 	}
 
 	private AlgorithmLlmReviewConfig defaultAlgorithmConfig(Long algorithmId) {
@@ -191,9 +208,11 @@ public class LlmReviewManagementService {
 		lockWritableAlgorithm(id, enabled);
 		AlgorithmLlmReviewConfig existing = lockedConfig(id);
 		AlgorithmLlmReviewConfig current = existing == null ? defaultAlgorithmConfig(id) : existing;
+		resolveAlgorithmPrompt(current);
 		if (!reviewSettings(current).equals(reviewSettings(expected))) throw new ServiceException("复核配置已变化，请重新核对后确认。",409);
 		if (enabled) {
-			LlmProvider provider = providerMapper.selectOne(new LambdaQueryWrapper<LlmProvider>()
+			LlmProvider provider = LlmSystemProviderService.VISION_ID.equals(current.getProviderId())
+				? systemProviderService.requireVision() : providerMapper.selectOne(new LambdaQueryWrapper<LlmProvider>()
 				.eq(LlmProvider::getId,current.getProviderId()).last("for update"));
 			if (provider==null || !StringUtils.equals(modelName,provider.getModelName()))
 				throw new ServiceException("视觉模型已变化，请重新核对后确认。",409);
@@ -225,12 +244,20 @@ public class LlmReviewManagementService {
 
 	private void applyConfigDefaults(AlgorithmLlmReviewConfig config) {
 		config.setEnabled(Boolean.TRUE.equals(config.getEnabled()));
+		resolveAlgorithmPrompt(config);
 		config.setPromptTemplate(StringUtils.defaultIfBlank(config.getPromptTemplate(), DEFAULT_PROMPT));
+		if (config.getPromptTemplate().length() > 8000) throw new ServiceException("复核提示词不能超过 8000 字");
 		config.setDecisionThreshold(config.getDecisionThreshold() == null
 			? new BigDecimal("0.8000") : config.getDecisionThreshold());
 		config.setMaxRetries(clamp(config.getMaxRetries(), 0, 5, 2));
 		config.setFailureStrategy(StringUtils.defaultIfBlank(config.getFailureStrategy(), "MANUAL_REVIEW"));
 		config.setImageMode(StringUtils.defaultIfBlank(config.getImageMode(), "FULL_AND_CROP"));
+	}
+
+	private void validateExternalName(String name) {
+		if (StringUtils.equalsAnyIgnoreCase(name, LlmSystemProviderService.SYSTEM_PROVIDER_NAME, LlmSystemProviderService.VISION_NAME)) {
+			throw new ServiceException("内置大模型名称不可用，请使用其他名称");
+		}
 	}
 
 	private void validateProvider(LlmProvider provider) {
@@ -260,18 +287,64 @@ public class LlmReviewManagementService {
 			if (config.getProviderId() == null || StringUtils.isBlank(config.getPromptTemplate())) {
 				throw new ServiceException("开启复核时必须选择大模型并填写提示词");
 			}
-			LlmProvider provider = getProvider(config.getProviderId());
-			if (!Boolean.TRUE.equals(provider.getEnabled())) {
-				throw new ServiceException("选择的大模型已禁用");
-			}
-			if (StringUtils.isBlank(provider.getApiKeyCiphertext())) {
-				throw new ServiceException("选择的大模型 API Key 未配置");
-			}
-			if (systemProviderService.isSystemProvider(provider)
-				&& !systemProviderService.isAuthorized(provider)) {
-				throw new ServiceException("请在大模型管理中授权 OortCloud 后再使用");
-			}
+			requireVisual(config.getProviderId());
 		}
+	}
+
+	public Map<String, ReviewScopeRule.Parameters> deviceDefaults() {
+		Map<String, ReviewScopeRule.Parameters> result = new LinkedHashMap<>();
+		// Do not expose prompts, endpoints or credentials through the device menu.
+		for (AlgorithmLlmReviewConfig config : configMapper.selectList(new LambdaQueryWrapper<AlgorithmLlmReviewConfig>()
+				.select(AlgorithmLlmReviewConfig::getAlgorithmId, AlgorithmLlmReviewConfig::getDecisionThreshold,
+					AlgorithmLlmReviewConfig::getMaxRetries)
+				.eq(AlgorithmLlmReviewConfig::getEnabled,true)
+				.and(q -> q.ne(AlgorithmLlmReviewConfig::getDecisionThreshold, new BigDecimal("0.8"))
+					.or().ne(AlgorithmLlmReviewConfig::getMaxRetries, 2)))) {
+			result.put(String.valueOf(config.getAlgorithmId()), new ReviewScopeRule.Parameters(config.getDecisionThreshold(), config.getMaxRetries()));
+		}
+		return result;
+	}
+
+	public LlmProvider requireVisual(Long id) {
+		LlmProvider provider = requireAvailable(id);
+		ensureVisual(provider);
+		return provider;
+	}
+
+	public void ensureVisual(LlmProvider provider) {
+		if (!VisionCapabilities.supported(VisionCapabilities.mode(provider))) {
+			if (visual != null) visual.inspect(provider);
+			throw new ServiceException("请先选择支持视频或连续画面的模型");
+		}
+	}
+
+	public LlmProvider requireAvailable(Long id) {
+		LlmProvider provider = getProvider(id);
+		if (!Boolean.TRUE.equals(provider.getEnabled())) throw new ServiceException("选择的大模型已禁用");
+		if (provider.isVisionProvider() && !provider.getApiKeyConfigured()) throw new ServiceException("内置视觉服务未配置，请联系管理员");
+		if (systemProviderService.isSystemProvider(provider) && !systemProviderService.isAuthorized(provider))
+			throw new ServiceException("请在大模型管理中授权 OortCloud 后再使用");
+		if (StringUtils.isBlank(provider.getApiKeyCiphertext())) throw new ServiceException("选择的大模型 API Key 未配置");
+		return provider;
+	}
+
+	/** Review operators may choose a provider without receiving relay endpoints or account details. */
+	public List<Map<String, Object>> reviewOptions() {
+		List<Map<String, Object>> options = new java.util.ArrayList<>();
+		for (LlmProvider p : listProviders()) {
+			Map<String, Object> option = new LinkedHashMap<>();
+			option.put("id", p.getId().toString());
+			option.put("name", p.getName());
+			option.put("modelName", p.getModelName());
+			option.put("systemProvider", p.getSystemProvider());
+			option.put("visionProvider", p.isVisionProvider());
+			String capability = VisionCapabilities.mode(p);
+			option.put("mediaCapability", capability);
+			option.put("available", VisionCapabilities.supported(capability) && Boolean.TRUE.equals(p.getEnabled()) && Boolean.TRUE.equals(p.getApiKeyConfigured())
+				&& !Boolean.FALSE.equals(p.getAuthorized()));
+			options.add(option);
+		}
+		return options;
 	}
 
 	private void mask(LlmProvider provider) {
@@ -285,6 +358,8 @@ public class LlmReviewManagementService {
 	private Map<String, Object> authorizationStatus(LlmProvider provider) {
 		Map<String, Object> result = new LinkedHashMap<String, Object>();
 		result.put("authorized", systemProviderService.isAuthorized(provider));
+		result.put("visionConfigured", systemProviderService.visionConfigured());
+		result.put("visionAuthorized", systemProviderService.hasGrant(provider) && systemProviderService.visionConfigured());
 		result.put("revoked", Boolean.FALSE.equals(provider.getEnabled()));
 		result.put("platformUserId", provider.getPlatformUserId());
 		result.put("platformUserName", provider.getPlatformUserName());

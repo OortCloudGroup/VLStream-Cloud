@@ -51,6 +51,7 @@ class VideoSquareHostingServiceTest {
         provider.setPlatformUserId("user");
         provider.setModelName("glm-5.4");
         when(providers.requireAuthorized()).thenReturn(provider);
+        when(providers.requireGrant()).thenReturn(provider);
         when(vision.listAnnotationModels(provider)).thenReturn(Arrays.asList("other", "glm-5.4"));
         ObjectNode page = new ObjectMapper().createObjectNode().put("total", 1);
         page.putArray("rows").add(device);

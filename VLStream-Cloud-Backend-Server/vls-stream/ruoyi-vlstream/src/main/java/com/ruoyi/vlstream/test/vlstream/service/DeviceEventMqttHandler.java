@@ -124,7 +124,7 @@ public class DeviceEventMqttHandler {
 					currentId, deviceId, objectKey, sha256, sourceMessageId);
 				if (DeviceMediaUploadService.isVideoType(validated.getContentType())) {
 					videoIds.add(currentId);
-					if (upload == null) upload = validated;
+					if (imageIds.isEmpty()) upload = validated;
 				} else if (DeviceMediaUploadService.isAudioType(validated.getContentType())) {
 					audioIds.add(currentId);
 					if (upload == null) upload = validated;
@@ -141,7 +141,7 @@ public class DeviceEventMqttHandler {
 			String description = StringUtils.defaultIfBlank(payload.getStr("eventDesc"),
 				defaultDescription(subBizType, payload));
 			Date eventTime = parseEventTime(envelope, payload);
-			boolean audioOnly = imageIds.isEmpty() && !audioIds.isEmpty();
+			boolean audioOnly = imageIds.isEmpty() && videoIds.isEmpty() && !audioIds.isEmpty();
 			rejectionStage = DeviceEventFlowDiagnostics.Counter.EVENT_REJECT_REVIEW;
 			if (!platformFaceEvent && !audioOnly && llmReviewTaskService != null
 				&& llmReviewTaskService.enqueueIfRequired(envelope, device, upload,

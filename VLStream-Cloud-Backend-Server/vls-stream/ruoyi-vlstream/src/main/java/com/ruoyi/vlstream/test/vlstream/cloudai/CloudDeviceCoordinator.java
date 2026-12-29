@@ -17,6 +17,7 @@ public class CloudDeviceCoordinator {
     private final JdbcTemplate jdbc;
     private final CloudDeviceService service;
     private final TransactionTemplate transactions;
+    private final CloudExecutionGuard guard;
     private final ExecutionScopeWatch scopeWatch = new ExecutionScopeWatch("Cloud device configuration", 60000);
 
     @Scheduled(fixedDelay=5000, initialDelay=15000)
@@ -24,7 +25,8 @@ public class CloudDeviceCoordinator {
         String scope = scopeWatch.scope(service::executionScope);
         if (scope == null) return;
         try {
-            List<Map<String,Object>> groups=jdbc.queryForList("SELECT id,tenant_id,actor_id,scope FROM vls_cloud_device_group WHERE scope=? AND retry_at<=? ORDER BY id",scope,System.currentTimeMillis());
+            List<Map<String,Object>> groups=jdbc.queryForList("SELECT id,tenant_id,actor_id,scope FROM vls_cloud_device_group"
+                + " WHERE scope=? AND retry_at<=?" + guard.groupFilter(scope) + " ORDER BY id",scope,System.currentTimeMillis());
             for(Map<String,Object> group:groups) {
                 try { transactions.execute(status->{ reconcile(group);return null; }); }
                 catch(RuntimeException error) { log.warn("Cloud device group {} could not reconcile ({})",group.get("id"),error.getClass().getSimpleName()); }
@@ -35,7 +37,8 @@ public class CloudDeviceCoordinator {
         // Same lock order as user mutations prevents lost updates and duplicate launches.
         jdbc.queryForMap("SELECT * FROM vls_cloud_device_owner WHERE tenant_id=? AND actor_id=? AND scope=? FOR UPDATE",candidate.get("tenant_id"),candidate.get("actor_id"),candidate.get("scope"));
         Map<String,Object> group=jdbc.queryForMap("SELECT * FROM vls_cloud_device_group WHERE id=? FOR UPDATE",candidate.get("id"));
-        if(!service.executionScope().equals(group.get("scope"))) return;
+        String scope = service.executionScope();
+        if(!scope.equals(group.get("scope"))) return;
         List<Map<String,Object>> active=jdbc.queryForList("SELECT * FROM vls_cloud_device_run WHERE id=?",group.get("run_id"));
         long now=System.currentTimeMillis();
         if(!active.isEmpty()) {
@@ -44,7 +47,7 @@ public class CloudDeviceCoordinator {
             if("FAILED".equals(run.get("state")) && run.get("ended_at")!=null && now-((Number)run.get("ended_at")).longValue()<60000) return;
         }
         ObjectNode snapshot=service.aggregate(String.valueOf(group.get("id")));
-        if(snapshot.path("rules").isEmpty()) return;
+        if(snapshot.path("rules").isEmpty() || !guard.allows(scope, snapshot)) return;
         // A binding moved across GPUs must not run on both while the old GPU is stopping.
         List<Map<String,Object>> retiring=jdbc.queryForList("SELECT snapshot_json FROM vls_cloud_device_run WHERE tenant_id=? AND actor_id=? AND scene_id<>? AND cancel_requested=1 AND state NOT IN ('COMPLETED','FAILED','CANCELLED','SKIPPED')",group.get("tenant_id"),group.get("actor_id"),group.get("id"));
         Set<String> desired=new HashSet<>();

@@ -258,6 +258,16 @@ public class DeviceMediaUploadService {
 		return client.getPrivateUrl(objectKey, ttlSeconds, properties.getPublicEndpoint());
 	}
 
+	public InputStream readBoundVideo(String mediaId, String tenantId, String deviceId, String messageId) {
+		if (StringUtils.isAnyBlank(mediaId, tenantId, deviceId, messageId) || !tenantId.equals(TenantContextHolder.getTenantId()))
+			throw new ServiceException("无法核对当前复核任务与录像的关联");
+		DeviceMediaUpload upload = getByMediaId(mediaId);
+		if (upload == null || !STATUS_BOUND.equals(upload.getUploadStatus()) || !tenantId.equals(upload.getTenantId())
+			|| !deviceId.equals(upload.getDeviceId()) || !messageId.equals(upload.getBoundEventMessageId())
+			|| !isVideoType(upload.getContentType())) throw new ServiceException("录像与复核任务不匹配");
+		return storedClient(upload).getObjectContent(verifiedVideoKey(upload));
+	}
+
 	/** Read one validated private event image for server-side vision inference. */
 	public byte[] readBoundImage(String mediaId, String tenantId, String deviceId, String messageId, int maxBytes) {
 		if (StringUtils.isAnyBlank(tenantId, deviceId, messageId) || !tenantId.equals(TenantContextHolder.getTenantId())) {

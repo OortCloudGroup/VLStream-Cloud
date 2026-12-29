@@ -379,6 +379,33 @@ class SmartAnnotationIntegrationTest {
         }
     }
 
+    @Test void builtInVisionBindingSurvivesPersistenceAndWorkerDispatch() throws Exception {
+        visionImage(1);
+        Long providerId = LlmSystemProviderService.VISION_ID;
+        String model = "Qwen3-VL-4B-Instruct";
+        String fingerprint = String.join("", Collections.nCopies(64, "b"));
+        LlmAnnotationProviderService provider = context.getBean(LlmAnnotationProviderService.class);
+        reset(provider);
+        when(provider.bind("tenant-a", providerId, model))
+            .thenReturn(new LlmAnnotationProviderService.Binding(model, fingerprint));
+        when(provider.annotate(eq("tenant-a"), eq(providerId), eq(model), eq(fingerprint), anyString(), any(byte[].class)))
+            .thenReturn(visionBox("0.97"));
+        SmartAnnotationRequests.Create request = new SmartAnnotationRequests.Create();
+        request.setDatasetId(dataset);
+        request.setTaskName("Built-in vision");
+        request.setMode("llm");
+        request.setProviderId(providerId);
+        request.setModelName(model);
+        request.setLlmPilotSize(0);
+        request.setLlmReviewPercent(0);
+        SmartAnnotationTask stored = smart.task(smart.create(request).getId());
+        assertEquals(providerId, stored.getSourceId());
+        assertEquals(model, stored.getModelName());
+        context.getBean(SmartAnnotationLlmWorker.class).advance(stored.getId());
+        verify(provider).annotate(eq("tenant-a"), eq(providerId), eq(model), eq(fingerprint), anyString(), any(byte[].class));
+        assertEquals(1, smart.current(stored).getPredictedCount());
+    }
+
     @Test void teammateCanRetryAndCancelVisionTaskUsingItsTenantProvider() throws Exception {
         Long sample = visionImage(1);
         LlmAnnotationProviderService provider = visionProvider();

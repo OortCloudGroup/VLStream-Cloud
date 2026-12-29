@@ -1,6 +1,10 @@
 package com.ruoyi.vlstream.test.vlstream.cloudai;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.ruoyi.vlstream.test.vlstream.config.VlsLlmReviewProperties;
+import com.ruoyi.vlstream.test.vlstream.service.LlmReviewManagementService;
+import org.apache.commons.lang3.StringUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -26,6 +30,9 @@ public class CloudDeviceService {
     private final ComputeSharedQueueService queue;
     private final CloudAiSources sources;
     private final CloudAiModels models;
+    private final VlsLlmReviewProperties reviewProperties;
+    private final LlmReviewManagementService reviewManagement;
+    private final ComputeHealthRefreshService health;
 
     @org.springframework.beans.factory.annotation.Value("${token.tenant-type:single}")
     private String executionMode;
@@ -53,6 +60,27 @@ public class CloudDeviceService {
         if (!queue.isShared(node) && !nodes.canUsePrivate(node)) throw new ServiceException("无权使用此GPU", 403);
         if (queue.isShared(node) && queue.viewer().isEmpty()) throw new ServiceException("缺少共享GPU执行身份", 403);
         return ready ? nodes.requireReady(nodeId) : node;
+    }
+
+    public ObjectNode checkEnvironment(Long nodeId) {
+        tenant();
+        actor();
+        ComputeNode node = usable(nodeId, false);
+        ObjectNode result = json.createObjectNode().put("ready", false);
+        if (!node.isEnabled() || !node.isCatalogAdmissionAllowed() || node.isConfigurationMigrationPending()
+                || node.isConfigurationReplaced() || node.getPowerOperationId() != null) return result;
+        try {
+            health.refreshForDetection(node, candidate -> CloudDevicePreset.choice(json, candidate).path("available").asBoolean());
+            // The check may have raced a configuration change. Read the current admission and
+            // proof again, exactly as saving a binding will, and expose no connection information.
+            ComputeNode current = usable(nodeId, true);
+            result.put("ready", true);
+            result.set("preset", CloudDevicePreset.choice(json, current));
+        } catch (ServiceException e) {
+            if (Integer.valueOf(401).equals(e.getCode()) || Integer.valueOf(403).equals(e.getCode())) throw e;
+            // In use, under maintenance, or lacking valid evidence. A later check can recover.
+        }
+        return result;
     }
 
     public List<ObjectNode> modelChoices(Long nodeId) {
@@ -109,7 +137,121 @@ public class CloudDeviceService {
         public String operationId;
         public CloudAiConfiguration config;
         public Map<String,Integer> updates = new HashMap<>();
+        // Omitted keys preserve the settings of existing camera/algorithm pairs.
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        public Map<String, Review> reviews;
     }
+    public static class Review {
+        public Boolean enabled;
+        public Long providerId;
+        public String promptTemplate;
+    }
+    public static class ReviewBatch {
+        public Map<String, Integer> revisions;
+        public Review review;
+    }
+
+    private void validateReview(Review review) {
+        if (review == null || review.enabled == null) throw new ServiceException("请选择复核开关状态");
+        if (!review.enabled) return;
+        if (!Boolean.TRUE.equals(reviewProperties.getEnabled())) throw new ServiceException("当前环境的大模型复核服务未启用");
+        if (review.providerId == null) throw new ServiceException("请选择复核模型");
+        if (StringUtils.length(review.promptTemplate) > 2000) throw new ServiceException("补充提示词不能超过 2000 字");
+        reviewManagement.requireVisual(review.providerId);
+    }
+
+    // Review happens on the server after evidence arrives. It never restarts a running GPU group.
+    @Transactional(rollbackFor = Exception.class)
+    public void changeReviews(ReviewBatch request) {
+        if (request == null || request.revisions == null || request.revisions.isEmpty() || request.revisions.size() > 20)
+            throw new ServiceException("请选择 1 至 20 条算法配置");
+        String tenant = tenant(), actor = actor(), scope = executionScope();
+        validateReview(request.review);
+        jdbc.queryForList("SELECT tenant_id FROM vls_cloud_device_owner WHERE tenant_id=? AND actor_id=? AND scope=? FOR UPDATE",
+            tenant, actor, scope);
+        for (Map.Entry<String,Integer> target : new TreeMap<>(request.revisions).entrySet()) {
+            if (!target.getKey().matches("[a-f0-9-]{36}") || target.getValue() == null || target.getValue() < 1)
+                throw new ServiceException("请提供有效的算法配置及版本");
+            Review review = request.review;
+            int count = jdbc.update("UPDATE vls_cloud_device_binding SET review_provider_id=?,review_prompt=?,revision=revision+1 "
+                    + "WHERE id=? AND tenant_id=? AND actor_id=? AND scope=? AND revision=?",
+                review.enabled ? review.providerId : null, review.enabled ? StringUtils.trimToNull(review.promptTemplate) : null,
+                target.getKey(), tenant, actor, scope, target.getValue());
+            if (count != 1) throw new ServiceException("配置已变更或无权操作，请刷新后重试", 409);
+        }
+    }
+
+    public static class CameraRef {
+        public String protocol;
+        public String id;
+    }
+
+    private static final Set<String> CAMERA_PROTOCOLS = new HashSet<>(Arrays.asList(
+        "VLSTREAM", "ONVIF", "RTSP", "CUSTOM", "GB28181", "ISUP", "EHOME", "DAHUA"));
+
+    private static long rowId(String protocol, String id) {
+        if (CAMERA_PROTOCOLS.contains(protocol) && id != null && id.matches("[1-9][0-9]{0,18}")) {
+            try { return Long.parseLong(id); } catch (NumberFormatException ignored) { /* outside WVP's ID range */ }
+        }
+        throw new ServiceException("摄像机协议或标识无效", 400);
+    }
+
+    void lockOwner(String tenant, String actor, String scope) {
+        jdbc.update("INSERT IGNORE INTO vls_cloud_device_owner(tenant_id,actor_id,scope) VALUES(?,?,?)",tenant,actor,scope);
+        jdbc.queryForMap("SELECT * FROM vls_cloud_device_owner WHERE tenant_id=? AND actor_id=? AND scope=? FOR UPDATE",tenant,actor,scope);
+    }
+
+    public List<Map<String,Object>> managedCameras() {
+        return jdbc.queryForList("SELECT protocol, CAST(device_row_id AS CHAR) AS id FROM vls_cloud_managed_camera "
+            + "WHERE tenant_id=? AND actor_id=? AND scope=? ORDER BY added_at DESC,protocol,device_row_id",
+            tenant(), actor(), executionScope());
+    }
+
+    void includeCamera(String tenant, String actor, String scope, String protocol, String id) {
+        jdbc.update("INSERT IGNORE INTO vls_cloud_managed_camera(tenant_id,actor_id,scope,protocol,device_row_id) VALUES(?,?,?,?,?)",
+            tenant, actor, scope, protocol, rowId(protocol, id));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void addCameras(List<CameraRef> cameras) {
+        if (cameras == null || cameras.isEmpty() || cameras.size() > 20 || cameras.contains(null))
+            throw new ServiceException("请选择 1 至 20 台摄像机", 400);
+        String tenant = tenant(), actor = actor(), scope = executionScope();
+        lockOwner(tenant, actor, scope);
+        for (CameraRef camera : cameras) includeCamera(tenant, actor, scope, camera.protocol, camera.id);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void removeCamera(String protocol, String id) {
+        long deviceRowId = rowId(protocol, id);
+        String tenant = tenant(), actor = actor(), scope = executionScope();
+        lockOwner(tenant, actor, scope);
+        Integer enabled = jdbc.queryForObject("SELECT COUNT(*) FROM vls_cloud_device_binding "
+            + "WHERE tenant_id=? AND actor_id=? AND scope=? AND enabled=1 "
+            + "AND JSON_UNQUOTE(JSON_EXTRACT(camera_json,'$.protocol'))=? "
+            + "AND JSON_UNQUOTE(JSON_EXTRACT(camera_json,'$.deviceRowId'))=?",
+            Integer.class, tenant, actor, scope, protocol, id);
+        if (enabled != null && enabled > 0)
+            throw new ServiceException("请先在「已配置算法」中停用这台摄像机的所有算法", 409);
+        // A disabled or reassigned binding may still be running in its previous GPU group.
+        List<String> snapshots = jdbc.queryForList("SELECT r.snapshot_json FROM vls_cloud_device_group g "
+            + "JOIN vls_cloud_device_run r ON r.id=g.run_id WHERE g.tenant_id=? AND g.actor_id=? AND g.scope=? "
+            + "AND r.state NOT IN ('COMPLETED','CANCELLED','FAILED','SKIPPED')", String.class, tenant, actor, scope);
+        for (String snapshot : snapshots) {
+            for (JsonNode camera : read(snapshot).path("cameras")) {
+                if (protocol.equals(camera.path("protocol").asText()) && id.equals(camera.path("deviceRowId").asText()))
+                    throw new ServiceException("摄像机检测正在停止，请稍后再移出", 409);
+            }
+        }
+        Integer live = jdbc.queryForObject("SELECT COUNT(*) FROM vls_cloud_vision_rule WHERE tenant_id=? AND actor_id=? "
+            + "AND scope=? AND protocol=? AND device_row_id=? AND (enabled=1 OR lease_until>?)",
+            Integer.class, tenant, actor, scope, protocol, deviceRowId, System.currentTimeMillis());
+        if (live != null && live > 0)
+            throw new ServiceException("请先停用大模型直检，并等待检测结束", 409);
+        jdbc.update("DELETE FROM vls_cloud_managed_camera WHERE tenant_id=? AND actor_id=? AND scope=? AND protocol=? AND device_row_id=?",
+            tenant, actor, scope, protocol, deviceRowId);
+    }
+
     private static String cameraKey(JsonNode camera) {
         return com.ruoyi.vlstream.test.vlstream.service.ModelArtifactObjectStore.hash(camera.path("protocol").asText()+":"+camera.path("deviceRowId").asText()+":"+camera.path("streamId").asText());
     }
@@ -120,14 +262,19 @@ public class CloudDeviceService {
         String request;
         try { request=json.writeValueAsString(input); } catch(Exception e) { throw new ServiceException("批量请求无效"); }
         String hash=com.ruoyi.vlstream.test.vlstream.service.ModelArtifactObjectStore.hash(request);
-        jdbc.update("INSERT IGNORE INTO vls_cloud_device_owner(tenant_id,actor_id,scope) VALUES(?,?,?)",tenant,actor,scope);
-        jdbc.queryForMap("SELECT * FROM vls_cloud_device_owner WHERE tenant_id=? AND actor_id=? AND scope=? FOR UPDATE",tenant,actor,scope);
+        lockOwner(tenant, actor, scope);
         List<Map<String,Object>> prior=jdbc.queryForList("SELECT * FROM vls_cloud_device_operation WHERE tenant_id=? AND actor_id=? AND scope=? AND id=?",tenant,actor,scope,input.operationId);
         if(!prior.isEmpty()) {
             if(!hash.equals(prior.get(0).get("request_hash"))) throw new ServiceException("同一操作编号不能提交不同配置",409);
             return Collections.singletonMap("accepted",true);
         }
         ObjectNode config=validate(input.config);
+        if (input.reviews != null && !input.reviews.isEmpty()) {
+            Set<String> selected = new HashSet<>();
+            for (JsonNode model : config.path("models")) selected.add(model.path("modelId").asText());
+            if (!selected.containsAll(input.reviews.keySet())) throw new ServiceException("复核设置与所选算法不匹配");
+            for (Review review : input.reviews.values()) validateReview(review);
+        }
         List<Map<String,Object>> conflicts=new ArrayList<>();
         for(JsonNode camera:config.path("cameras")) for(JsonNode model:config.path("models")) {
             List<Map<String,Object>> existing=jdbc.queryForList("SELECT id,revision FROM vls_cloud_device_binding WHERE tenant_id=? AND actor_id=? AND scope=? AND camera_key=? AND algorithm_id=?",tenant,actor,scope,cameraKey(camera),model.path("algorithmId").asText());
@@ -139,6 +286,8 @@ public class CloudDeviceService {
             }
         }
         if(!conflicts.isEmpty()) return Collections.singletonMap("conflicts",conflicts);
+        for (JsonNode camera : config.path("cameras"))
+            includeCamera(tenant, actor, scope, camera.path("protocol").asText(), camera.path("deviceRowId").asText());
         long node=config.path("nodeId").asLong();
         String group=ensureGroup(tenant,actor,scope,node,config);
         Set<String> changed = new TreeSet<>();
@@ -146,13 +295,20 @@ public class CloudDeviceService {
         for(JsonNode camera:config.path("cameras")) for(JsonNode model:config.path("models")) {
             List<Map<String,Object>> existing=jdbc.queryForList("SELECT id,group_id,rule_json,enabled FROM vls_cloud_device_binding WHERE tenant_id=? AND actor_id=? AND scope=? AND camera_key=? AND algorithm_id=?",tenant,actor,scope,cameraKey(camera),model.path("algorithmId").asText());
             ObjectNode rule=((ObjectNode)model).deepCopy();rule.put("sampleFps",input.config.sampleFps);rule.put("preSeconds",input.config.preSeconds);rule.put("postSeconds",input.config.postSeconds);
-            if(existing.isEmpty()) jdbc.update("INSERT INTO vls_cloud_device_binding(id,tenant_id,actor_id,scope,group_id,camera_key,algorithm_id,camera_json,rule_json,enabled) VALUES(?,?,?,?,?,?,?,?,?,?)",UUID.randomUUID().toString(),tenant,actor,scope,group,cameraKey(camera),model.path("algorithmId").asText(),camera.toString(),rule.toString(),input.config.enabled);
+            String bindingId = existing.isEmpty() ? UUID.randomUUID().toString() : String.valueOf(existing.get(0).get("id"));
+            if(existing.isEmpty()) jdbc.update("INSERT INTO vls_cloud_device_binding(id,tenant_id,actor_id,scope,group_id,camera_key,algorithm_id,camera_json,rule_json,enabled) VALUES(?,?,?,?,?,?,?,?,?,?)",bindingId,tenant,actor,scope,group,cameraKey(camera),model.path("algorithmId").asText(),camera.toString(),rule.toString(),input.config.enabled);
             else {
                 Map<String,Object> old = existing.get(0);
                 retainLine(read(String.valueOf(old.get("rule_json"))), rule);
                 if (bindingEnabled(old)) changed.add(String.valueOf(old.get("group_id")));
                 jdbc.update("UPDATE vls_cloud_device_binding SET group_id=?,camera_json=?,rule_json=?,enabled=?,revision=revision+1 WHERE id=?",
-                    group,camera.toString(),rule.toString(),input.config.enabled,old.get("id"));
+                    group,camera.toString(),rule.toString(),input.config.enabled,bindingId);
+            }
+            Review review = input.reviews == null ? null : input.reviews.get(model.path("modelId").asText());
+            if (review != null) {
+                jdbc.update("UPDATE vls_cloud_device_binding SET review_provider_id=?,review_prompt=? WHERE id=? AND tenant_id=? AND actor_id=? AND scope=?",
+                    review.enabled ? review.providerId : null, review.enabled ? StringUtils.trimToNull(review.promptTemplate) : null,
+                    bindingId, tenant, actor, scope);
             }
         }
         for(String id:changed) changed(id);
@@ -221,16 +377,26 @@ public class CloudDeviceService {
         List<Map<String,Object>> rows=jdbc.queryForList("SELECT * FROM vls_cloud_device_binding WHERE id=? AND tenant_id=? AND actor_id=? AND scope=? FOR UPDATE",id,tenant,actor,scope);
         if(rows.isEmpty()) throw new ServiceException("配置不存在或无权操作",403);
         Map<String,Object> row=rows.get(0);if(((Number)row.get("revision")).intValue()!=revision) throw new ServiceException("配置已变更，请刷新后操作",409);
+        if (enabled) {
+            JsonNode camera = read(String.valueOf(row.get("camera_json")));
+            includeCamera(tenant, actor, scope, camera.path("protocol").asText(), camera.path("deviceRowId").asText());
+        }
         jdbc.update("UPDATE vls_cloud_device_binding SET enabled=?,revision=revision+1 WHERE id=?",enabled,id);
         aggregate(String.valueOf(row.get("group_id")));
         changed(String.valueOf(row.get("group_id")));
     }
-    public Map<String,Object> page(int page,int size) {
+    public Map<String,Object> page(int page,int size,boolean canReview) {
         size=Math.min(100,Math.max(1,size));String tenant=tenant(),actor=actor(),scope=executionScope();
         List<Map<String,Object>> rows=jdbc.queryForList("SELECT b.*,g.node_id,g.resource_json,g.revision AS desired_revision,r.snapshot_json,r.cancel_requested,r.state,r.message,r.detail_json FROM vls_cloud_device_binding b JOIN vls_cloud_device_group g ON g.id=b.group_id LEFT JOIN vls_cloud_device_run r ON r.id=g.run_id WHERE b.tenant_id=? AND b.actor_id=? AND b.scope=? ORDER BY b.create_time DESC,b.id LIMIT ? OFFSET ?",tenant,actor,scope,size,(Math.max(1,page)-1L)*size);
         for(Map<String,Object> row:rows) {
             row.put("camera",read(String.valueOf(row.remove("camera_json"))));ObjectNode rule=(ObjectNode)read(String.valueOf(row.remove("rule_json")));rule.remove(Arrays.asList("path","sha256","size"));row.put("rule",rule);
             row.put("campusRules", CloudCampusRules.choices(rule.path("labels")));
+            Object providerId = row.remove("review_provider_id"), prompt = row.remove("review_prompt");
+            row.put("reviewEnabled", providerId != null);
+            if (canReview) {
+                row.put("reviewProviderId", providerId == null ? null : providerId.toString());
+                row.put("reviewPrompt", prompt);
+            }
             row.put("nodeName",read(String.valueOf(row.remove("resource_json"))).path("nodeName").asText());
             boolean enabled = bindingEnabled(row);
             row.put("enabled",enabled);

@@ -243,6 +243,169 @@ class LlmReviewTaskServiceTest {
 		verify(fixture.taskMapper, never()).insertIgnore(any());
 	}
 
+    @Test void stringIdsRemainIntactAndDeviceExclusionWinsOverAlgorithmEvenWithoutAnImage() {
+        Fixture f = new Fixture(true);
+        JSONObject event = f.envelope();
+        String id = "builtin-helmet-detection";
+        event.getJSONObject("payload").set("algorithmId", id);
+        AlgorithmLlmReviewConfig defaults = new AlgorithmLlmReviewConfig();
+        defaults.setProviderId(22L);
+        when(f.management.getEventReviewConfig()).thenReturn(defaults);
+        when(f.scopes.match(any(), eq(false), eq(id))).thenReturn(new LlmReviewScopes.Settings("DEVICE:CAM-1", 22L, "只看门内"));
+        assertTrue(f.service.enqueueIfRequired(event, f.device(), f.upload(), "a", "未戴安全帽", "", new Date()));
+        ArgumentCaptor<LlmReviewTask> captor = ArgumentCaptor.forClass(LlmReviewTask.class);
+        verify(f.taskMapper).insertIgnore(captor.capture());
+        assertEquals(id, JSONUtil.parseObj(captor.getValue().getConfigSnapshotJson()).getStr("deviceModelId"));
+        verifyNoInteractions(f.configMapper);
+        event.getJSONObject("payload").set("algorithmId", "11").set("modelId", "other");
+        when(f.configMapper.selectOne(any())).thenReturn(defaults);
+        when(f.scopes.match(any(), eq(true), eq("other"))).thenReturn(new LlmReviewScopes.Settings("DEVICE:CAM-1", null, null, true));
+        assertFalse(f.service.enqueueIfRequired(event, f.device(), null, "b", "人员检测", "", new Date()));
+        when(f.taskMapper.selectOne(any())).thenReturn(captor.getValue());
+        assertTrue(f.service.enqueueIfRequired(event, f.device(), null, "a", "人员检测", "", new Date()));
+        verify(f.taskMapper).insertIgnore(any());
+    }
+
+    @Test void deviceModelOverridesAlgorithmButKeepsCriteriaAndSnapshotsOneTask() {
+        Fixture f = new Fixture(true);
+        AlgorithmLlmReviewConfig config = new AlgorithmLlmReviewConfig();
+        config.setProviderId(22L);
+        config.setEnabled(true);
+        config.setPromptTemplate("检查头部");
+        config.setDecisionThreshold(new BigDecimal("0.87"));
+        when(f.configMapper.selectOne(any())).thenReturn(config);
+        when(f.scopes.match(any(), eq(true), eq("11"))).thenReturn(new LlmReviewScopes.Settings("DEVICE:CAM-1", -1L, "排除反光"));
+        LlmProvider local = new LlmProvider();
+        local.setName("OortCloud Vision");
+        local.setModelName("Qwen3-VL-4B-Instruct");
+        local.setVisionProvider(true);
+        local.setApiKeyCiphertext("private-ciphertext");
+        when(f.systemProviderService.vision()).thenReturn(local);
+        assertTrue(f.service.enqueueIfRequired(f.envelope(), f.device(), f.upload(), "event", "未戴安全帽", "", new Date()));
+        ArgumentCaptor<LlmReviewTask> captor = ArgumentCaptor.forClass(LlmReviewTask.class);
+        verify(f.taskMapper).insertIgnore(captor.capture());
+        LlmReviewTask task = captor.getValue();
+        JSONObject snapshot = JSONUtil.parseObj(task.getConfigSnapshotJson());
+        assertEquals(-1L, task.getProviderId().longValue());
+        assertEquals("Qwen3-VL-4B-Instruct", snapshot.getStr("modelName"));
+        assertFalse(task.getConfigSnapshotJson().contains("private-ciphertext"));
+        assertEquals(new BigDecimal("0.87"), snapshot.getBigDecimal("decisionThreshold"));
+        String prompt = snapshot.getStr("reviewPrompt");
+        for (String criterion : new String[]{"检查头部", "排除反光", "未戴安全帽", "uncertain"}) assertTrue(prompt.contains(criterion));
+        when(f.systemProviderService.requireVision()).thenThrow(new ServiceException("revoked"));
+        f.stubFinish();
+        f.service.processClaimed(task, "worker");
+        verifyNoInteractions(f.visionClient, f.sink);
+        verify(f.taskMapper).finishAttempt(eq(task.getId()),eq("000000"),eq("worker"),eq("RETRY"),eq(1),any(),
+            isNull(),isNull(),isNull(),isNull(),eq("revoked"),isNull(),any());
+    }
+
+
+    @Test void deviceReviewPrefersBoundRecordingAndAppliesLocalDecisionParameters() {
+        for (boolean video : new boolean[]{true, false}) {
+            Fixture f = new Fixture(true);
+            f.existingEvent();
+            JSONObject envelope = f.envelope();
+            f.attachVideo(envelope.getJSONObject("payload"), "message-1");
+            AlgorithmLlmReviewConfig config = new AlgorithmLlmReviewConfig();
+            config.setEnabled(true);
+            config.setProviderId(22L);
+            config.setDecisionThreshold(new BigDecimal("0.8"));
+            config.setMaxRetries(2);
+            when(f.configMapper.selectOne(any())).thenReturn(config);
+            when(f.scopes.match(any(), eq(true), eq("11"))).thenReturn(
+                new LlmReviewScopes.Settings("DEVICE:CAM-1", null, null, false, new BigDecimal("0.93"), 0));
+            f.systemProvider.setVisualSignature(VisionCapabilities.signature(f.systemProvider));
+            f.systemProvider.setVisualInput(video ? "VIDEO" : "FRAMES");
+            assertTrue(f.service.enqueueIfRequired(envelope, f.device(), f.upload(), "event", "未戴安全帽", "", new Date()));
+            ArgumentCaptor<LlmReviewTask> captor = ArgumentCaptor.forClass(LlmReviewTask.class);
+            verify(f.taskMapper).insertIgnore(captor.capture());
+            LlmReviewTask task = captor.getValue();
+            assertEquals("media-1", task.getMediaId());
+            JSONObject policy = JSONUtil.parseObj(task.getConfigSnapshotJson());
+            assertEquals(video ? "VIDEO" : "FRAMES", policy.getStr("evidenceMode"));
+            assertEquals(new BigDecimal("0.93"), policy.getBigDecimal("decisionThreshold"));
+            assertEquals(0, policy.getInt("maxRetries").intValue());
+            java.io.InputStream stream = new java.io.ByteArrayInputStream(new byte[]{1});
+            when(f.media.readBoundVideo("video-1", "000000", "CAM-1", "message-1")).thenReturn(stream);
+            OpenAiVisionClient.VisionDecision result = new OpenAiVisionClient.VisionDecision();
+            result.setDecision("CONFIRMED"); result.setConfidence(new BigDecimal("0.91"));
+            when(f.visionClient.reviewRecording(eq(f.systemProvider), anyString(), eq(stream), eq(-1d), eq(video)))
+                .thenReturn(result);
+            f.stubFinish();
+            f.service.processClaimed(task, "worker");
+            verify(f.taskMapper).finishAttempt(eq(task.getId()), eq("000000"), eq("worker"), eq("MANUAL_REVIEW"),
+                eq(1), any(), eq("CONFIRMED"), eq(result.getConfidence()), any(), any(), isNull(), isNull(), any());
+            verify(f.visionClient, never()).review(any(), anyString(), anyList());
+            verify(f.sink, never()).report(any());
+        }
+    }
+
+    @Test void noRetriesGoesDirectlyToManualAndOtherReportsVideoNeverReplacesBoundPhoto() {
+        Fixture f = new Fixture(true);
+        f.existingEvent();
+        JSONObject envelope = f.envelope();
+        f.attachVideo(envelope.getJSONObject("payload"), "another-message");
+        when(f.scopes.match(any(), eq(false), eq("11"))).thenReturn(
+            new LlmReviewScopes.Settings("DEVICE:CAM-1", null, null, false, null, 0));
+        assertTrue(f.service.enqueueIfRequired(envelope, f.device(), f.upload(), "event", "检测到人员", "", new Date()));
+        ArgumentCaptor<LlmReviewTask> captor = ArgumentCaptor.forClass(LlmReviewTask.class);
+        verify(f.taskMapper).insertIgnore(captor.capture());
+        LlmReviewTask task = captor.getValue();
+        assertEquals("IMAGE", JSONUtil.parseObj(task.getConfigSnapshotJson()).getStr("evidenceMode"));
+        when(f.media.readBoundImage(eq("media-1"), eq("000000"), eq("CAM-1"), eq("message-1"), anyInt()))
+            .thenReturn(new byte[]{1});
+        when(f.visionClient.review(any(), anyString(), anyList())).thenThrow(new ServiceException("offline"));
+        f.stubFinish();
+        f.service.processClaimed(task, "worker");
+        verify(f.taskMapper).finishAttempt(eq(task.getId()), eq("000000"), eq("worker"), eq("MANUAL_REVIEW"),
+            eq(1), any(), isNull(), isNull(), isNull(), isNull(), eq("offline"), isNull(), any());
+        verify(f.media, never()).readBoundVideo(anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test void manualReviewCanUseAVideoOnlyEvent() {
+        Fixture f = new Fixture(true);
+        JSONObject event = f.existingEvent();
+        event.set("mediaId", "video-1");
+        f.attachVideo(event.getJSONObject("mqttPayload"), "message-1");
+        LlmReviewTask task = f.service.reviewExistingEvent("camera-20261116-4");
+        assertEquals("video-1", task.getMediaId());
+        JSONObject snapshot = JSONUtil.parseObj(task.getConfigSnapshotJson());
+        assertTrue(snapshot.getBool("videoOnly"));
+        assertEquals("FRAMES", snapshot.getStr("evidenceMode"));
+    }
+
+    @Test void deviceSupplementRetainsEventCriteriaWithoutAnAlgorithm() {
+        Fixture f = new Fixture(true);
+        f.existingEvent();
+        when(f.scopes.match(any(), eq(false), nullable(String.class))).thenReturn(new LlmReviewScopes.Settings("DEVICE:CAM-1", null, "只看门内"));
+        assertTrue(f.service.enqueueIfRequired(f.envelope(), f.device(), f.upload(), "event", "吸烟检测", "", new Date()));
+        ArgumentCaptor<LlmReviewTask> captor = ArgumentCaptor.forClass(LlmReviewTask.class);
+        verify(f.taskMapper).insertIgnore(captor.capture());
+        LlmReviewTask task = captor.getValue();
+        assertEquals(22L, task.getProviderId().longValue());
+        String prompt = JSONUtil.parseObj(task.getConfigSnapshotJson()).getStr("reviewPrompt");
+        assertTrue(prompt.contains("只看门内") && prompt.contains("电子烟"));
+    }
+
+    @Test void eventOnlyPromptReflectsVisibleEvidenceWithoutExamplesFromOtherAlgorithms() {
+        Fixture f = new Fixture(true);
+        JSONObject event = f.existingEvent();
+        event.getJSONObject("mqttPayload").set("eventType", "烟雾_detected");
+        String prompt = JSONUtil.parseObj(f.service.reviewExistingEvent("camera-20261116-4").getConfigSnapshotJson()).getStr("reviewPrompt");
+        assertTrue(prompt.contains("水汽"));
+        assertFalse(prompt.contains("安全帽"));
+        assertFalse(prompt.contains("人员检测"));
+        assertTrue(LlmReviewPrompts.suggest("安全帽", null).contains("佩戴"));
+        assertTrue(LlmReviewPrompts.suggest("吸烟检测", null).contains("电子烟"));
+        assertTrue(LlmReviewPrompts.suggest("区域人数统计", null).contains("重复计数"));
+        assertTrue(LlmReviewPrompts.suggest("睡岗检测", null).contains("读写"));
+        assertFalse(LlmReviewPrompts.suggest("跌倒检测", null).contains("吸烟"));
+        assertTrue(LlmReviewPrompts.suggest("遗留物", null).contains("时长"));
+        assertTrue(LlmReviewPrompts.suggest("其它", null).contains("其它"));
+        assertFalse(LlmReviewPrompts.isDefault("只看指定区域"));
+    }
+
 	@Test
 	void snapshotsEventWhenAlgorithmReviewIsEnabled() {
 		Fixture fixture = new Fixture(true);
@@ -277,7 +440,7 @@ class LlmReviewTaskServiceTest {
         report.setMqttMessageId("cloud-ai:e"); report.setDeviceEventId("e"); report.setReportTime(new Date());
         AlgorithmLlmReviewConfig config = new AlgorithmLlmReviewConfig(); config.setProviderId(22L);
         when(f.management.getEventReviewConfig()).thenReturn(config);
-        when(f.scopes.enabled("000000","SCENE:a")).thenReturn(true);
+        when(f.scopes.settings("000000","SCENE:a")).thenReturn(new LlmReviewScopes.Settings("SCENE:a", null, null));
         assertFalse(f.service.enqueueSceneIfRequired("b",report,device,"original","0.93"));
         assertTrue(f.service.enqueueSceneIfRequired("a",report,device,"original","0.93"));
         ArgumentCaptor<LlmReviewTask> captured = ArgumentCaptor.forClass(LlmReviewTask.class);
@@ -292,7 +455,7 @@ class LlmReviewTaskServiceTest {
         Fixture f = new Fixture(true);
         JSONObject envelope = f.envelope();
         envelope.getJSONObject("payload").remove("algorithmId");
-        when(f.scopes.matchesDevice(any())).thenReturn(true, false);
+        when(f.scopes.match(any(), eq(false), nullable(String.class))).thenReturn(new LlmReviewScopes.Settings("DEVICE:CAM-1", null, null), null);
         AlgorithmLlmReviewConfig config = new AlgorithmLlmReviewConfig();
         config.setProviderId(22L);
         when(f.management.getEventReviewConfig()).thenReturn(config);
@@ -426,7 +589,7 @@ class LlmReviewTaskServiceTest {
 		ServiceException error = assertThrows(ServiceException.class, () -> fixture.service.enqueueIfRequired(
 			fixture.envelope(), fixture.device(), null, "event-1", "person_detected", "检测到人员", new Date()));
 
-		assertEquals("当前事件要求图片复核，但媒体属于其他环境，无法在本机读取", error.getMessage());
+		assertEquals("当前事件要求视觉复核，未找到本机可读取的录像或抓拍", error.getMessage());
 		verify(fixture.taskMapper, never()).insertIgnore(any());
 	}
 
@@ -473,6 +636,15 @@ class LlmReviewTaskServiceTest {
 			when(media.getByMediaId("media-1")).thenReturn(image);
 			return event;
 		}
+
+        void attachVideo(JSONObject payload, String messageId) {
+            DeviceMediaUpload video = upload();
+            video.setMediaId("video-1"); video.setContentType("video/mp4");
+            video.setTenantId("000000"); video.setDeviceId("CAM-1");
+            video.setUploadStatus("BOUND"); video.setBoundEventMessageId(messageId);
+            when(media.getByMediaId("video-1")).thenReturn(video);
+            payload.set("media", JSONUtil.parseArray("[{\"mediaId\":\"video-1\"}]"));
+        }
 
 		void stubFinish() {
 			when(taskMapper.finishAttempt(any(), anyString(), anyString(), anyString(), anyInt(), any(),

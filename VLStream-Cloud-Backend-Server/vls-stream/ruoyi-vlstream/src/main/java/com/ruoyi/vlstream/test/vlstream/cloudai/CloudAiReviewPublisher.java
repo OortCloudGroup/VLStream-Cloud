@@ -34,6 +34,16 @@ public class CloudAiReviewPublisher {
         }
     }
 
+    public Map<String,Object> recording(LlmReviewTask task, JSONObject event) {
+        String fields = "SELECT media_state,video_media_id,JSON_UNQUOTE(JSON_EXTRACT(detail_json,'$.actualPreSeconds')) AS center ";
+        if (event.getBool("cloudDeviceReview", false)) {
+            return jdbc.queryForMap(fields + "FROM vls_cloud_device_event WHERE id=? AND tenant_id=? AND review_task_id=? AND original_media_id=?",
+                task.getDeviceEventId(), task.getTenantId(), task.getId(), task.getMediaId());
+        }
+        return jdbc.queryForMap(fields + "FROM vls_cloud_ai_event WHERE id=? AND tenant_id=? AND scene_id=? AND original_media_id=?",
+            task.getDeviceEventId(), task.getTenantId(), event.getStr("sceneId"), task.getMediaId());
+    }
+
     static boolean pending(Map<String,Object> row) {
         Object flag = row.get("review_pending");
         return Boolean.TRUE.equals(flag) || "1".equals(String.valueOf(flag));
@@ -47,7 +57,8 @@ public class CloudAiReviewPublisher {
                 .sourceMessageId(event.getMqttMessageId()).deviceEventId(event.getDeviceEventId())
                 .deviceId(device.getDeviceId()).deviceName(device.getDeviceName())
                 .eventType(event.getEventType()).description(event.getEventDesc()).eventTime(event.getReportTime())
-                .mediaId(event.getMediaId()).imageMediaIds(Arrays.asList(event.getMediaId(), original))
+                .mediaId(event.getMediaId()).imageMediaIds(Objects.equals(event.getMediaId(), original)
+                    ? Collections.singletonList(original) : Arrays.asList(event.getMediaId(), original))
                 .videoMediaIds(Collections.emptyList()).mqttPayloadJson(event.getEventData()).address(device.getAddress()).build());
         }
     }
@@ -60,8 +71,18 @@ public class CloudAiReviewPublisher {
     // Lock the same row as evidence ingestion. Either arrival order delivers the video exactly once.
     @Transactional(rollbackFor = Exception.class)
     public String confirm(LlmReviewTask task, JSONObject snapshot) {
-        Map<String,Object> row = jdbc.queryForMap("SELECT * FROM vls_cloud_ai_event WHERE id=? AND tenant_id=? AND scene_id=? FOR UPDATE",
-            task.getDeviceEventId(), task.getTenantId(), snapshot.getStr("sceneId"));
+        boolean continuous = snapshot.getBool("cloudDeviceReview", false);
+        Map<String,Object> row;
+        if (continuous) {
+            if (!("cloud-device:" + task.getDeviceEventId()).equals(task.getSourceMessageId()))
+                throw new ServiceException("云端复核任务来源不符");
+            row = jdbc.queryForMap("SELECT * FROM vls_cloud_device_event WHERE id=? AND tenant_id=? AND review_task_id=? FOR UPDATE",
+                task.getDeviceEventId(), task.getTenantId(), task.getId());
+            if (!Objects.equals(row.get("original_media_id"), task.getMediaId())) throw new ServiceException("云端复核原图不匹配");
+        } else {
+            row = jdbc.queryForMap("SELECT * FROM vls_cloud_ai_event WHERE id=? AND tenant_id=? AND scene_id=? FOR UPDATE",
+                task.getDeviceEventId(), task.getTenantId(), snapshot.getStr("sceneId"));
+        }
         if (application.isMultiTenant() != "VLS".equals(row.get("event_sink"))) throw new ServiceException("场景事件运行模式不匹配");
         long id = ((Number)row.get("event_id")).longValue();
         if (!pending(row)) return String.valueOf(id);
@@ -81,7 +102,12 @@ public class CloudAiReviewPublisher {
             String video = (String)row.get("video_media_id");
             complete(event, device, Arrays.asList(image, original), video == null ? Collections.emptyList() : Collections.singletonList(video));
         }
-        jdbc.update("UPDATE vls_cloud_ai_event SET review_pending=0 WHERE id=? AND tenant_id=?", task.getDeviceEventId(), task.getTenantId());
+        if (continuous) {
+            if (jdbc.update("UPDATE vls_cloud_device_event SET review_pending=0 WHERE id=? AND tenant_id=? AND review_task_id=? AND review_pending=1",
+                    task.getDeviceEventId(), task.getTenantId(), task.getId()) != 1) throw new ServiceException("云端告警复核状态已变化");
+        } else {
+            jdbc.update("UPDATE vls_cloud_ai_event SET review_pending=0 WHERE id=? AND tenant_id=?", task.getDeviceEventId(), task.getTenantId());
+        }
         return String.valueOf(id);
     }
 }

@@ -43,8 +43,15 @@ public class VideoSquareSceneService {
     private final OpenAiVisionClient client;
 
     public ModelChoices models() {
-        LlmProvider provider = providers.requireAuthorized();
-        return new ModelChoices(provider.getModelName(), client.listSceneModels(provider));
+        LlmProvider local = providers.vision();
+        String visionModel = local != null && Boolean.TRUE.equals(local.getAuthorized()) ? local.getModelName() : null;
+        try {
+            LlmProvider provider = providers.requireAuthorized();
+            return new ModelChoices(provider.getModelName(), client.listSceneModels(provider), visionModel);
+        } catch (ServiceException unavailable) {
+            if (visionModel == null) throw unavailable;
+            return new ModelChoices(null, Collections.emptyList(), visionModel);
+        }
     }
 
     /** The current page for the browser. Undo snapshots stay on the server. */
@@ -115,7 +122,7 @@ public class VideoSquareSceneService {
             legacy = context;
         }
         List<String> history = fresh ? Collections.<String>emptyList() : history(previous);
-        LlmProvider provider = providers.requireAuthorized();
+        LlmProvider provider = request.visionProvider ? providers.requireVision() : providers.requireAuthorized();
         String model = StringUtils.trimToNull(request.model);
         if (model == null) model = provider.getModelName();
         else if (model.length() > 200 || !client.listSceneModels(provider).contains(model)) {
@@ -280,6 +287,7 @@ public class VideoSquareSceneService {
 
     @Data
     public static class GenerateRequest {
+        private boolean visionProvider;
         private String prompt;
         private String model;
         private Integer revision;
@@ -297,6 +305,7 @@ public class VideoSquareSceneService {
     public static class ModelChoices {
         String defaultModel;
         List<String> models;
+        String visionModel;
     }
 
     @Value
