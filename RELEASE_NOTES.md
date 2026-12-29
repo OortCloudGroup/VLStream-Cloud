@@ -1,6 +1,6 @@
 # VLStream Cloud v1.2.19
 
-Based on `origin/main` at `710dab30`, 21 commits after the base of v1.2.17. v1.2.18 was tagged but never released; this release carries everything that was prepared for it.
+Based on `origin/main` at `710dab30`, 21 commits after the base of v1.2.17. v1.2.17 was tagged without a release archive and v1.2.18 was tagged but never released; this release carries everything that was prepared for both, so there is no v1.2.17 or v1.2.18 archive to install.
 
 ## Highlights
 
