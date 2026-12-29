@@ -82,6 +82,23 @@ finishes while job records, logs, and model artifacts are retained. See
 
 ---
 
+### Built-in vision model
+
+The tenant's OortCloud grant covers both built-in models. Revoking it disables both.
+VLS sends vision requests directly to the configured service without using personal credits.
+Set the following variables on every API server and review worker with access to that service.
+
+| Variable | Setting |
+| --- | --- |
+| `VLSTREAM_VISION_BASE_URL` | Trusted OpenAI-compatible API base URL, including `/v1` |
+| `VLSTREAM_VISION_MODEL_NAME` | Deployed model name, defaults to `Qwen3-VL-4B-Instruct` |
+| `VLSTREAM_VISION_API_KEY_FILE` | Path to a private file readable by the server. An explicit `VLSTREAM_VISION_API_KEY` takes precedence. Keep both forms of the secret out of the browser and source control. |
+
+Apply Flyway migration `V1_2_0_097` when upgrading. After authorization, test the vision model with an image
+or short MP4 in Model Management. Device reviews use attached snapshots. Video monitoring uses sampled frames.
+
+---
+
 ### Hi3519DV500 Model Deployment
 
 VLStream delivers trained models to devices through MQTT. Hardware connection,

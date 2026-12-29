@@ -76,6 +76,22 @@ VLStream Cloud 是面向设备与视频流管理、智能视频分析、算法�
 
 ---
 
+### 内置视觉模型
+
+语言模型与视觉模型共用租户的 OortCloud 授权和撤销。内置视觉请求由 VLS 后端直连模型服务，
+不消耗个人额度。部署时在每个 API 和复核实例设置以下环境变量，确保后端能访问模型服务。
+
+| 变量 | 配置 |
+| --- | --- |
+| `VLSTREAM_VISION_BASE_URL` | 可信的 OpenAI 兼容服务根地址，包含 `/v1` |
+| `VLSTREAM_VISION_MODEL_NAME` | 服务部署的型号，默认 `Qwen3-VL-4B-Instruct` |
+| `VLSTREAM_VISION_API_KEY_FILE` | 后端可读的私有密钥文件路径。也可使用优先级更高的 `VLSTREAM_VISION_API_KEY`，密钥不写入前端或代码仓库 |
+
+升级时应用 Flyway 迁移 `V1_2_0_097`。在「大模型管理」授权后可用图片或短 MP4 测试视觉模型。
+设备复核使用绑定抓拍，视频广场值守使用采样帧。详见[视觉复核规则](./BUSINESS_PROCESSES.md#64-视觉复核)。
+
+---
+
 ### Hi3519DV500 模型下发
 
 平台支持通过 MQTT 向硬件下发训练模型。硬件连接、模型下发、事件上报、媒体上传、
