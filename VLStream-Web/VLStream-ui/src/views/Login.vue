@@ -47,12 +47,26 @@
       </header>
 
       <section class="auth-body">
-        <div class="auth-content">
-          <LoginCameraEye
-            :phase="cameraPhase"
-            :user-text-length="loginForm.loginId.length"
-            :reduced-motion="isReducedMotion"
-          />
+        <div
+          class="auth-content"
+          :class="{
+            'is-auth-error': authErrorActive && !loginSuccess,
+            'is-auth-success': loginSuccess
+          }"
+        >
+          <div
+            ref="cameraAnchorRef"
+            class="camera-anchor"
+            :class="{ 'is-handed-off': cameraHandedOff }"
+          >
+            <LoginCameraEye
+              :phase="cameraPhase"
+              :user-text-length="loginForm.loginId.length"
+              :error-pulse="cameraErrorPulse"
+              :error-active="authErrorActive && !loginSuccess"
+              :reduced-motion="isReducedMotion"
+            />
+          </div>
 
           <template v-if="tenantMode === 'single'">
             <div class="auth-header">
@@ -61,6 +75,7 @@
             </div>
             <div
               class="auth-form"
+              :class="{ 'is-form-shake': formShakeActive && !isReducedMotion }"
               @pointerdown="completeScanImmediately"
               @focusin="completeScanImmediately"
             >
@@ -76,16 +91,22 @@
                   :label="$tp('用户名')"
                   :class="['scan-slot', slotScanClass(1)]"
                 >
-                  <div class="scan-control-wrap">
+                  <div
+                    class="scan-control-wrap"
+                    :class="controlWrapClass('user')"
+                  >
                     <el-input
                       v-model="loginForm.loginId"
                       autocomplete="username"
+                      :disabled="loginSuccess"
                       :placeholder="$tp('请输入用户名')"
                       :prefix-icon="User"
                       size="large"
                       @focus="handleFieldFocus('user')"
                       @blur="handleFieldBlur('user')"
+                      @input="handleCredentialInput"
                     />
+                    <span class="optical-beam" aria-hidden="true"></span>
                     <span class="scan-reticle" aria-hidden="true"></span>
                   </div>
                 </el-form-item>
@@ -98,36 +119,61 @@
                   <div
                     ref="passwordWrapRef"
                     class="scan-control-wrap"
+                    :class="controlWrapClass('password')"
                     @click.capture="handlePasswordWrapClick"
                   >
                     <el-input
                       v-model="loginForm.password"
                       autocomplete="current-password"
                       type="password"
+                      :disabled="loginSuccess"
                       :placeholder="$tp('请输入密码')"
                       :prefix-icon="Lock"
                       size="large"
                       show-password
                       @focus="handleFieldFocus('password')"
                       @blur="handleFieldBlur('password')"
-                      @input="syncPasswordVisibility"
+                      @input="handlePasswordInput"
                       @keyup.enter="handleLogin"
                     />
+                    <span class="optical-beam" aria-hidden="true"></span>
                     <span class="scan-reticle" aria-hidden="true"></span>
+                    <span
+                      v-if="errorSweepActive && !isReducedMotion"
+                      class="error-laser-sweep"
+                      aria-hidden="true"
+                    ></span>
                   </div>
                 </el-form-item>
 
                 <el-form-item :class="['scan-slot', 'scan-slot--action', slotScanClass(3)]">
-                  <div class="scan-control-wrap">
+                  <div
+                    class="scan-control-wrap"
+                    :class="controlWrapClass('submit')"
+                  >
                     <el-button
                       type="primary"
                       size="large"
                       :loading="loginLoading"
+                      :aria-disabled="loginSuccess ? 'true' : undefined"
                       class="auth-submit"
+                      :class="{
+                        'is-verifying': loginLoading,
+                        'is-verified': loginSuccess
+                      }"
+                      @mouseenter="submitHovered = true"
+                      @mouseleave="submitHovered = false"
                       @click="handleLogin"
                     >
-                      {{ loginLoading ? $tp('登录中...') : $tp('登录') }}
+                      <span v-if="loginSuccess" class="auth-submit-verified">
+                        <svg class="auth-submit-check" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                          <path d="M3.2 8.4L6.5 11.6L12.8 4.8" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                        <span>{{ $tp('验证通过') }}</span>
+                      </span>
+                      <span v-else>{{ loginLoading ? $tp('登录中...') : $tp('登录') }}</span>
                     </el-button>
+                    <span class="optical-beam" aria-hidden="true"></span>
                     <span class="scan-reticle" aria-hidden="true"></span>
                   </div>
                 </el-form-item>
@@ -198,6 +244,7 @@ import { extractAuthCallbackParams, stripAuthCallbackParams } from '@/utils/auth
 import { logSafeRequestError } from '@/utils/safeRequestError.mjs'
 import { loginUser } from '@/api/auth'
 import { lowPerformanceMode } from '@/composables/useLowPerformanceMode.mjs'
+import { prefetchRouteTarget, runLoginScanTransition } from '@/utils/loginScanTransition.mjs'
 import LocalePicker from '@/components/LocalePicker.vue'
 import LoginCameraEye from '@/components/LoginCameraEye.vue'
 import loginHeroImg from '@/assets/img/login-hero.jpg'
@@ -220,8 +267,15 @@ const loginForm = reactive({
 
 //
 const loginLoading = ref(false)
+const loginSuccess = ref(false)
+const cameraHandedOff = ref(false)
+const cameraAnchorRef = ref(null)
 const tenantMode = ref('loading')
 const platformLoginError = ref('')
+const authErrorActive = ref(false)
+const errorAlerting = ref(false)
+const formShakeActive = ref(false)
+const errorSweepActive = ref(false)
 
 // form
 const loginRules = {
@@ -273,14 +327,72 @@ const resolveLoginErrorMessage = (error) => {
 // 同步占位：校验是异步的，仅靠 loginLoading 在 await 期间仍有空窗，
 // 连续两次回车或回车+点击会重复提交。
 let loginPending = false
+let errorAlertTimer = 0
+let formShakeTimer = 0
+let errorSweepTimer = 0
+
+const clearErrorFeedback = () => {
+  authErrorActive.value = false
+  errorAlerting.value = false
+  if (errorAlertTimer) {
+    window.clearTimeout(errorAlertTimer)
+    errorAlertTimer = 0
+  }
+}
+
+const triggerLoginErrorFeedback = () => {
+  authErrorActive.value = true
+  errorAlerting.value = true
+  cameraErrorPulse.value += 1
+
+  if (errorAlertTimer) window.clearTimeout(errorAlertTimer)
+  errorAlertTimer = window.setTimeout(() => {
+    errorAlerting.value = false
+    errorAlertTimer = 0
+  }, 1500)
+
+  if (!isReducedMotion.value) {
+    formShakeActive.value = false
+    errorSweepActive.value = false
+    window.requestAnimationFrame(() => {
+      formShakeActive.value = true
+      errorSweepActive.value = true
+    })
+    if (formShakeTimer) window.clearTimeout(formShakeTimer)
+    formShakeTimer = window.setTimeout(() => {
+      formShakeActive.value = false
+      formShakeTimer = 0
+    }, 420)
+    if (errorSweepTimer) window.clearTimeout(errorSweepTimer)
+    errorSweepTimer = window.setTimeout(() => {
+      errorSweepActive.value = false
+      errorSweepTimer = 0
+    }, 560)
+  }
+}
+
+const handleCredentialInput = () => {
+  if (authErrorActive.value || errorAlerting.value) {
+    clearErrorFeedback()
+  }
+}
+
+const handlePasswordInput = () => {
+  handleCredentialInput()
+  syncPasswordVisibility()
+}
 
 const handleLogin = async () => {
-  if (!loginFormRef.value || loginPending) return
+  if (!loginFormRef.value || loginPending || loginSuccess.value) return
   loginPending = true
 
   try {
-    if (!(await isLoginFormValid())) return
+    if (!(await isLoginFormValid())) {
+      triggerLoginErrorFeedback()
+      return
+    }
 
+    clearErrorFeedback()
     loginLoading.value = true
 
     // Build SpringBlade parameter
@@ -306,22 +418,54 @@ const handleLogin = async () => {
       authManager.invalidatePendingIdentity()
       await authManager.saveUserToLocal(userData)
 
-      ElMessage.success(uiText('登录成功'))
+      const targetPath = safeAuthReturnPath(route.query.redirect, import.meta.env.BASE_URL)
+      loginLoading.value = false
+      loginSuccess.value = true
 
-      // successfully after , redirect .
-      await router.replace(safeAuthReturnPath(route.query.redirect, import.meta.env.BASE_URL))
+      // Ensure the emerald camera and verified checkmark button paint crisply before the laser curtain sweeps down.
+      await nextTick()
+      await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)))
+
+      const prefetchPromise = prefetchRouteTarget(router, targetPath)
+      const lockDelayMs = isReducedMotion.value ? 180 : 220
+      await Promise.all([
+        prefetchPromise,
+        new Promise((resolve) => window.setTimeout(resolve, lockDelayMs))
+      ])
+
+      const camEl = cameraAnchorRef.value?.querySelector('.camera-eye-svg') || cameraAnchorRef.value
+      const rect = camEl?.getBoundingClientRect()
+      const originRect = rect ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height } : null
+
+      if (!isReducedMotion.value) {
+        cameraHandedOff.value = true
+      }
+
+      await runLoginScanTransition({
+        originRect,
+        reducedMotion: isReducedMotion.value,
+        navigate: () => router.replace(targetPath)
+      })
 
     } else {
-      ElMessage.error(response.msg || uiText('登录失败'))
+      const errMsg = response.msg || uiText('账号或密码错误')
+      triggerLoginErrorFeedback()
+      ElMessage.error(errMsg)
     }
 
   } catch (error) {
     if (isSessionExpiryError(error)) return
+    loginSuccess.value = false
+    cameraHandedOff.value = false
+    const errMsg = resolveLoginErrorMessage(error)
+    triggerLoginErrorFeedback()
     logSafeRequestError('登录失败', error)
-    ElMessage.error(uiText('登录失败: ') + resolveLoginErrorMessage(error))
+    ElMessage.error(uiText('登录失败: ') + errMsg)
   } finally {
     loginLoading.value = false
-    loginPending = false
+    if (!loginSuccess.value) {
+      loginPending = false
+    }
   }
 }
 
@@ -384,6 +528,8 @@ const scanStage = ref(0)
 const focusedField = ref('')
 const passwordVisible = ref(false)
 const passwordWrapRef = ref(null)
+const submitHovered = ref(false)
+const cameraErrorPulse = ref(0)
 
 let scanTimers = []
 let blurTimer = 0
@@ -442,6 +588,14 @@ const syncPasswordVisibility = async () => {
   })
 }
 
+let targetPrefetched = false
+const warmWorkspaceTarget = () => {
+  if (targetPrefetched || tenantMode.value !== 'single') return
+  targetPrefetched = true
+  const targetPath = safeAuthReturnPath(route.query.redirect, import.meta.env.BASE_URL)
+  prefetchRouteTarget(router, targetPath)
+}
+
 const handleFieldFocus = (field) => {
   completeScanImmediately()
   if (blurTimer) {
@@ -451,6 +605,7 @@ const handleFieldFocus = (field) => {
   focusedField.value = field
   if (field === 'password') {
     syncPasswordVisibility()
+    warmWorkspaceTarget()
   }
 }
 
@@ -494,9 +649,11 @@ const slotScanClass = (slotIndex) => {
 }
 
 const cameraPhase = computed(() => {
+  if (loginSuccess.value) return 'success'
   if (tenantMode.value === 'loading') return 'loading'
   if (tenantMode.value === 'error') return 'error'
   if (loginLoading.value) return 'submitting'
+  if (errorAlerting.value) return 'error'
   if (scanStage.value === 1) return 'scan-1'
   if (scanStage.value === 2) return 'scan-2'
   if (scanStage.value === 3) return 'scan-3'
@@ -504,8 +661,27 @@ const cameraPhase = computed(() => {
     return passwordVisible.value ? 'peek-password' : 'focus-password'
   }
   if (focusedField.value === 'user') return 'focus-user'
+  if (submitHovered.value && tenantMode.value === 'single') return 'focus-submit'
   return 'idle'
 })
+
+const controlWrapClass = (slot) => {
+  if (slot === 'submit') {
+    return {
+      'is-beam-active': (loginLoading.value || loginSuccess.value) && !isReducedMotion.value,
+      'is-beam-success': loginSuccess.value,
+      'is-beam-verifying': loginLoading.value
+    }
+  }
+  const isFocused = focusedField.value === slot
+  const isPasswordError = slot === 'password' && authErrorActive.value && !loginSuccess.value
+  return {
+    'is-beam-active': (isFocused || isPasswordError) && !loginSuccess.value && !isReducedMotion.value,
+    'is-beam-privacy': slot === 'password' && isFocused && !passwordVisible.value && !authErrorActive.value,
+    'is-beam-error': isPasswordError,
+    'is-field-error-glow': isPasswordError
+  }
+}
 
 const handleMotionPreferenceChange = (event) => {
   prefersReducedMotion.value = Boolean(event.matches)
@@ -539,6 +715,18 @@ onBeforeUnmount(() => {
   if (blurTimer) {
     window.clearTimeout(blurTimer)
     blurTimer = 0
+  }
+  if (errorAlertTimer) {
+    window.clearTimeout(errorAlertTimer)
+    errorAlertTimer = 0
+  }
+  if (formShakeTimer) {
+    window.clearTimeout(formShakeTimer)
+    formShakeTimer = 0
+  }
+  if (errorSweepTimer) {
+    window.clearTimeout(errorSweepTimer)
+    errorSweepTimer = 0
   }
   if (motionMediaQuery) {
     if (typeof motionMediaQuery.removeEventListener === 'function') {
@@ -733,8 +921,18 @@ onBeforeUnmount(() => {
 }
 
 .auth-header {
-  margin-bottom: 22px;
+  position: relative;
+  z-index: 5;
+  margin-bottom: 18px;
   text-align: center;
+}
+
+.camera-anchor.is-handed-off {
+  visibility: hidden;
+}
+
+.auth-form.is-form-shake {
+  animation: vls-form-error-shake 0.38s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
 .auth-title {
@@ -760,6 +958,82 @@ onBeforeUnmount(() => {
 .scan-control-wrap {
   position: relative;
   width: 100%;
+  border-radius: 12px;
+}
+
+.optical-beam {
+  position: absolute;
+  inset: -1.5px;
+  border-radius: 13.5px;
+  padding: 1.5px;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 2;
+  --vls-beam-c1: rgba(64, 134, 245, 0);
+  --vls-beam-c2: #4086F5;
+  --vls-beam-c3: #38BDF8;
+  background: conic-gradient(
+    from var(--vls-beam-angle),
+    transparent 0deg 250deg,
+    var(--vls-beam-c1) 268deg,
+    var(--vls-beam-c2) 308deg,
+    var(--vls-beam-c3) 340deg,
+    transparent 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  transition: opacity 0.22s ease;
+}
+
+.scan-control-wrap.is-beam-active .optical-beam {
+  opacity: 1;
+  animation: vls-optical-beam-spin 2.4s linear infinite;
+}
+
+.scan-control-wrap.is-beam-privacy .optical-beam {
+  --vls-beam-c2: #F59E0B;
+  --vls-beam-c3: #FCD34D;
+}
+
+.scan-control-wrap.is-beam-error .optical-beam {
+  --vls-beam-c2: #EF4444;
+  --vls-beam-c3: #FCA5A5;
+  animation-duration: 1.45s;
+}
+
+.scan-control-wrap.is-beam-verifying .optical-beam {
+  --vls-beam-c2: #4086F5;
+  --vls-beam-c3: #7DD3FC;
+  animation-duration: 1.15s;
+}
+
+.scan-control-wrap.is-beam-success .optical-beam {
+  --vls-beam-c2: #10B981;
+  --vls-beam-c3: #6EE7B7;
+  animation-duration: 1.1s;
+}
+
+.error-laser-sweep {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.error-laser-sweep::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 34%;
+  left: -36%;
+  background: linear-gradient(90deg, transparent 0%, rgba(239, 68, 68, 0.24) 48%, rgba(248, 113, 113, 0.45) 54%, transparent 100%);
+  animation: vls-error-field-sweep 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .scan-reticle {
@@ -893,6 +1167,26 @@ onBeforeUnmount(() => {
   color: var(--el-color-primary, #4086F5);
 }
 
+.auth-pane .auth-form .scan-control-wrap.is-beam-privacy :deep(.el-input__wrapper.is-focus) {
+  background: #FFFDF8;
+  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.72), 0 0 0 3px rgba(245, 158, 11, 0.14) !important;
+}
+
+.auth-pane .auth-form .scan-control-wrap.is-beam-privacy :deep(.el-input__wrapper.is-focus .el-input__prefix-inner) {
+  color: #D97706;
+}
+
+.auth-pane .auth-form .scan-control-wrap.is-field-error-glow :deep(.el-input__wrapper),
+.auth-pane .auth-form .scan-control-wrap.is-field-error-glow :deep(.el-input__wrapper:hover),
+.auth-pane .auth-form .scan-control-wrap.is-field-error-glow :deep(.el-input__wrapper.is-focus) {
+  background: #FFF8F8;
+  box-shadow: inset 0 0 0 1.5px rgba(239, 68, 68, 0.85), 0 0 0 3.5px rgba(239, 68, 68, 0.15) !important;
+}
+
+.auth-pane .auth-form .scan-control-wrap.is-field-error-glow :deep(.el-input__prefix-inner) {
+  color: #EF4444;
+}
+
 .auth-pane .auth-form :deep(.el-input__inner) {
   color: var(--el-text-color-primary, #1F2329);
   font-size: 14px;
@@ -911,6 +1205,8 @@ onBeforeUnmount(() => {
 }
 
 .login-shell .auth-pane .el-button.auth-submit {
+  position: relative;
+  overflow: hidden;
   width: 100%;
   height: 48px;
   border: 0;
@@ -921,7 +1217,24 @@ onBeforeUnmount(() => {
   font-size: 15px;
   font-weight: 500;
   box-shadow: 0 2px 6px rgba(64, 134, 245, 0.24), 0 10px 22px -8px rgba(64, 134, 245, 0.42);
-  transition: background-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+  transition: background-color 0.24s ease, box-shadow 0.24s ease, transform 0.18s ease;
+}
+
+.login-shell .auth-pane .el-button.auth-submit::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -70%;
+  width: 56%;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 0%, rgba(255, 255, 255, 0.28) 50%, transparent 100%);
+  transform: skewX(-18deg);
+  transition: left 0.56s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.login-shell .auth-pane .el-button.auth-submit:hover::after {
+  left: 125%;
 }
 
 .login-shell .auth-pane .el-button.auth-submit:hover {
@@ -931,7 +1244,34 @@ onBeforeUnmount(() => {
 }
 
 .login-shell .auth-pane .el-button.auth-submit:active {
-  transform: translateY(0);
+  transform: translateY(0) scale(0.99);
+}
+
+.login-shell .auth-pane .el-button.auth-submit.is-verified,
+.login-shell .auth-pane .el-button.el-button--primary.auth-submit.is-verified,
+.login-shell .auth-pane .el-button.el-button--primary.auth-submit.is-verified:hover,
+.login-shell .auth-pane .el-button.el-button--primary.auth-submit.is-verified:focus {
+  pointer-events: none;
+  background-color: #10B981 !important;
+  background-image: linear-gradient(180deg, #10B981 0%, #059669 100%) !important;
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.36), 0 12px 26px -8px rgba(16, 185, 129, 0.56);
+  opacity: 1 !important;
+  transform: none;
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.auth-submit-verified {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.auth-submit-check {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  animation: vls-submit-check-pop 0.18s cubic-bezier(0.22, 1.25, 0.36, 1) forwards;
 }
 
 .login-shell .auth-pane .el-button.auth-submit:focus-visible {
@@ -1096,6 +1436,73 @@ onBeforeUnmount(() => {
   }
 }
 
+@keyframes vls-optical-beam-spin {
+  from {
+    --vls-beam-angle: 0deg;
+  }
+  to {
+    --vls-beam-angle: 360deg;
+  }
+}
+
+@keyframes vls-form-error-shake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  18% {
+    transform: translateX(-6px);
+  }
+  38% {
+    transform: translateX(6px);
+  }
+  58% {
+    transform: translateX(-4px);
+  }
+  78% {
+    transform: translateX(3px);
+  }
+}
+
+@keyframes vls-error-field-sweep {
+  0% {
+    left: -36%;
+    opacity: 0.95;
+  }
+  100% {
+    left: 110%;
+    opacity: 0;
+  }
+}
+
+@keyframes vls-submit-check-pop {
+  0% {
+    opacity: 0.75;
+    transform: scale(0.68);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (max-height: 780px) and (min-width: 901px) {
+  .auth-body {
+    padding: 8px 0;
+  }
+
+  .auth-header {
+    margin-bottom: 14px;
+  }
+
+  .auth-form :deep(.el-form-item) {
+    margin-bottom: 16px;
+  }
+
+  .auth-form :deep(.el-form-item:last-child) {
+    margin-top: 22px;
+  }
+}
+
 @media (max-width: 1120px) {
   .login-shell {
     grid-template-columns: minmax(0, 1fr) minmax(380px, 440px);
@@ -1125,7 +1532,7 @@ onBeforeUnmount(() => {
   }
 
   .hero-frame {
-    height: 180px;
+    height: 168px;
     border-radius: 18px;
   }
 
@@ -1152,7 +1559,7 @@ onBeforeUnmount(() => {
   }
 
   .auth-pane {
-    padding: 18px 20px 24px;
+    padding: 14px 20px 18px;
   }
 
   .auth-topbar {
@@ -1173,11 +1580,11 @@ onBeforeUnmount(() => {
   }
 
   .auth-body {
-    padding: 14px 0 14px;
+    padding: 10px 0 10px;
   }
 
   .auth-header {
-    margin-bottom: 18px;
+    margin-bottom: 14px;
   }
 
   .auth-title {
@@ -1187,10 +1594,18 @@ onBeforeUnmount(() => {
 
 @media (prefers-reduced-motion: reduce) {
   .auth-content,
+  .auth-form,
   .scan-slot :deep(*),
   .scan-reticle,
-  .scan-reticle::after {
+  .scan-reticle::after,
+  .optical-beam,
+  .error-laser-sweep::after,
+  .auth-submit-check {
     animation: none !important;
+  }
+
+  .optical-beam {
+    display: none;
   }
 
   .scan-slot,
@@ -1213,10 +1628,18 @@ onBeforeUnmount(() => {
 }
 
 :global(html.vls-low-performance) .auth-content,
+:global(html.vls-low-performance) .auth-form,
 :global(html.vls-low-performance) .scan-slot :deep(*),
 :global(html.vls-low-performance) .scan-reticle,
-:global(html.vls-low-performance) .scan-reticle::after {
+:global(html.vls-low-performance) .scan-reticle::after,
+:global(html.vls-low-performance) .optical-beam,
+:global(html.vls-low-performance) .error-laser-sweep::after,
+:global(html.vls-low-performance) .auth-submit-check {
   animation: none !important;
+}
+
+:global(html.vls-low-performance) .optical-beam {
+  display: none;
 }
 
 :global(html.vls-low-performance) .scan-slot {

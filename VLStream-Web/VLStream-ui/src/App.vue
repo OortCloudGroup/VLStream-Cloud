@@ -12,6 +12,7 @@
         <component :is="Component" v-if="Component" />
         <AuthCheckFallback v-if="!Component || authCheckFailed" :compact="Boolean(Component)" />
       </router-view>
+      <LoginScanTransition />
     </div>
   </el-config-provider>
 </template>
@@ -19,6 +20,7 @@
 <script setup>
 import { elementLocale } from '@/i18n'
 import AuthCheckFallback from '@/components/AuthCheckFallback.vue'
+import LoginScanTransition from '@/components/LoginScanTransition.vue'
 import { authCheckFailed } from '@/utils/authCheckState'
 import { useLowPerformanceMode } from '@/composables/useLowPerformanceMode.mjs'
 
