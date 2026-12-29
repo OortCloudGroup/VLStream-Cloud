@@ -246,6 +246,62 @@ public class UnifiedComputeCatalogTest {
         assertThrows(RuntimeException.class, () -> registry.requireAdmission(registry.resolve(-300L)));
     }
 
+    @Test void coordinatedCatalogLoadsWhileAnotherEnvironmentRunsCloudDetection() throws Exception {
+        ObjectNode response = document(resource(3));
+        ObjectNode data = (ObjectNode) response.path("data");
+        data.put("leaseCoordination", "deployment-v1");
+        ObjectNode other = executionJson(official(2));
+        ((ArrayNode) data.path("resources")).add(other);
+        ((ArrayNode) data.path("versions")).add(other);
+        jdbc.update("INSERT INTO vls_cloud_device_run VALUES(-300,?,'RUNNING')",
+            "{\"executionScope\":\"vm:multi\",\"resource\":{\"executionEnvironment\":\"vm\","
+                + "\"executionRevision\":3,\"targetFingerprint\":\"vm-target\"}}");
+
+        AtomicReference<ObjectNode> directory = new AtomicReference<>(response);
+        HttpServer server = serveCatalog(directory);
+        try {
+            UnifiedComputeCatalog client = new UnifiedComputeCatalog(properties, registry, cipher, json);
+            client.start();
+            ComputeSharedQueueProperties queue = new ComputeSharedQueueProperties();
+            queue.setCatalog(properties);
+            assertEquals("localhost", queue.getEnvironmentId());
+            assertFalse(registry.resolve(-300L).isCatalogAdmissionAllowed());
+            assertThrows(com.ruoyi.common.exception.ServiceException.class, () -> registry.requireAdmission(registry.resolve(-300L)));
+            registry.requireAdmission(registry.resolve(-6000L));
+
+            directory.set(null);
+            properties.assignEnvironment(null);
+            registry = registry();
+            client = new UnifiedComputeCatalog(properties, registry, cipher, json);
+            client.start();
+            assertEquals("localhost", queue.getEnvironmentId());
+            assertFalse(registry.resolve(-6000L).isCatalogAdmissionAllowed());
+
+            directory.set(response);
+            jdbc.update("UPDATE vls_cloud_device_run SET state='COMPLETED'");
+            client.refresh();
+            registry.requireAdmission(registry.resolve(-300L));
+        } finally { server.stop(0); }
+    }
+
+    @Test void foreignRunBlocksStaleAdmissionWithoutReplacingLocalFrozenTarget() throws Exception {
+        properties.assignEnvironment("localhost");
+        properties.enableDeploymentLeases();
+        ConfiguredComputeProperties.Resource first = resource(1);
+        install(first, first);
+        ComputeNode original = registry.resolve(-300L);
+        active(original);
+        jdbc.update("INSERT INTO vls_cloud_ai_run VALUES(-300,?,'RUNNING')",
+            "{\"executionScope\":\"vm:single\",\"resource\":{\"executionRevision\":2,\"targetFingerprint\":\"vm-target\"}}");
+        assertThrows(com.ruoyi.common.exception.ServiceException.class, () -> registry.requireAdmission(original));
+        ConfiguredComputeProperties.Resource second = resource(2);
+        second.setHost("192.168.55.11");
+        install(second, first, second);
+        assertEquals(original.getHost(), registry.resolve(-300L).getHost());
+        assertFalse(registry.resolve(-300L).isCatalogAdmissionAllowed());
+        assertThrows(com.ruoyi.common.exception.ServiceException.class, () -> install(second, second));
+    }
+
     @Test void newCloudRunsRejectDisabledAndChangedExecutionTargets() throws Exception {
         ConfiguredComputeProperties.Resource first = resource(1); install(first, first);
         ObjectNode frozen = json.valueToTree(registry.snapshot(registry.resolve(-300L)));

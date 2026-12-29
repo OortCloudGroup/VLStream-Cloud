@@ -10,6 +10,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.util.function.Predicate;
 
 /** Consumer refresh: published running nodes only, pinned SSH and fixed check, no credentials in response. */
 @Service
@@ -22,6 +23,35 @@ public class ComputeHealthRefreshService {
     private ComputeSharedQueueService sharedQueue;
 
     public String refresh(Long id) {
+        return refresh(id, node -> true);
+    }
+
+    /** A training proof can be current yet lack the fixed detector's artifact evidence. */
+    public void refreshForDetection(ComputeNode node, Predicate<ComputeNode> presetVerified) {
+        if (reusable(node, presetVerified)) return;
+        if (nodes.isCompanyShared(node)) {
+            refresh(node.getId(), presetVerified);
+        } else if (node.isSelfServiceNode()) {
+            // Recheck under the same owner/server lock as a manual private-node probe.
+            new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+                ComputeNode locked = nodes.lockServer(node.getId());
+                if (!locked.isSelfServiceNode() || !locked.isEnabled() || "POINTS".equals(locked.getBillingType())
+                        || reusable(locked, presetVerified)) return;
+                nodes.assertNoActiveJobs(locked.getId());
+                nodes.probeOwn(locked.getId());
+            });
+        }
+    }
+
+    private static boolean reusable(ComputeNode node, Predicate<ComputeNode> presetVerified) {
+        long now = System.currentTimeMillis();
+        if (!ComputeAvailability.fresh(node.getProbeTime(), now)) return false;
+        // A negative result is also evidence. Do not rerun SSH on every background refresh.
+        return now - node.getProbeTime().getTime() < 60000L
+            || ("READY".equals(node.getProbeState()) && presetVerified.test(node));
+    }
+
+    private String refresh(Long id, Predicate<ComputeNode> canReuse) {
         if (TransactionSynchronizationManager.isActualTransactionActive()) throw new IllegalStateException("Health refresh requires its own committed reservation");
         ComputeNode visible = nodes.get(id);
         if (!"PLATFORM".equals(visible.getResourceScope())) throw new ServiceException("仅可刷新平台发布的算力环境");
@@ -43,7 +73,8 @@ public class ComputeHealthRefreshService {
                     if (!nodes.officialConfigured(node) && (node.getHostKey() == null || node.getHostKey().isEmpty()))
                         throw new ServiceException("资源管理员须先检查连接并确认 SSH 主机身份");
                     long now = System.currentTimeMillis();
-                    if ("READY".equals(node.getProbeState()) && ComputeAvailability.fresh(node.getProbeTime(), now)) return null;
+                    if ("READY".equals(node.getProbeState()) && ComputeAvailability.fresh(node.getProbeTime(), now)
+                            && canReuse.test(node)) return null;
                     if (node.getProbeRequestedAt() != null && now - node.getProbeRequestedAt().getTime() < 60000L)
                         throw new ServiceException("此服务器检查请求过于频繁，请一分钟后重试");
                     nodes.assertNoActiveJobs(id);

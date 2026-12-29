@@ -159,7 +159,8 @@ public class ConfiguredComputeRegistry {
         if (!checked.isCatalogAdmissionAllowed() || !checked.isEnabled() || !"PLATFORM".equals(checked.getResourceScope())
             || !executionIdentity(checked).equals(executionIdentity(node))) throw unavailable("统一平台算力已停用、撤下、待同步或执行配置已变化");
         ActiveIdentity active = activeIdentity(node.getId(), queueIds(node.getId()), lease == null ? jdbc : lease.currentReads());
-        if (active.busy && !active.matches(node, this)) throw unavailable("该算力仍有另一执行版本的活动任务，等待原任务结束后再提交");
+        if (active.activeElsewhere) throw unavailable("该算力在其他执行环境仍有活动任务，请等待原任务结束");
+        if (active.requiresMatch && !active.matches(node, this)) throw unavailable("该算力仍有另一执行版本的活动任务，等待原任务结束后再提交");
     }
 
     public synchronized void validateCatalog(List<ConfiguredComputeProperties.Resource> current,
@@ -210,7 +211,7 @@ public class ConfiguredComputeRegistry {
             ComputeNode previous = resources.get(proposed.getId());
             ActiveIdentity active = activeIdentity(proposed.getId(), next.queueIds(proposed.getId()));
             ComputeNode selected = proposed;
-            if (active.busy) {
+            if (active.requiresMatch) {
                 if (previous != null && active.matches(previous, this)) {
                     if (versions.stream().noneMatch(version -> previous.getId().equals(version.getNodeId())
                         && previous.getConfigurationRevision() == version.getExecutionRevision()))
@@ -238,11 +239,13 @@ public class ConfiguredComputeRegistry {
             } else if (previous != null && executionIdentity(previous).equals(next.executionIdentity(proposed))) {
                 copyEvidence(previous, proposed);
             }
+            if (active.activeElsewhere) selected.setCatalogAdmissionAllowed(false);
             next.resources.put(proposed.getId(), selected);
         }
         // Omitting a prior record from a malformed response cannot silently abandon its work.
         for (ComputeNode previous : resources.values()) if (!next.resources.containsKey(previous.getId())) {
-            if (activeIdentity(previous.getId(), queueIds(previous.getId())).busy)
+            ActiveIdentity active = activeIdentity(previous.getId(), queueIds(previous.getId()));
+            if (active.requiresMatch || active.activeElsewhere)
                 throw unavailable("统一平台目录缺少活动算力的删除标记和历史版本");
         }
         beforePublish.run();
@@ -323,19 +326,28 @@ public class ConfiguredComputeRegistry {
     }
 
     private class ActiveIdentity {
-        boolean busy;
+        boolean requiresMatch;
+        boolean activeElsewhere;
         final Set<String> fingerprints = new HashSet<>();
         final Set<Long> revisions = new HashSet<>();
         final Map<String, Set<String>> foreignFingerprints = new HashMap<>();
         boolean add(Object text, String field) {
-            if (text == null) { busy = true; return true; }
+            if (text == null) { requiresMatch = true; return true; }
             try {
                 JsonNode value = json.readTree(String.valueOf(text));
                 String environment = value.path(field).path("executionEnvironment").asText(value.path("sharedQueue").path("environment").asText(""));
                 String scope = value.path("executionScope").asText("");
                 if (environment.isEmpty() && scope.contains(":")) environment = scope.substring(0, scope.indexOf(':'));
-                boolean local = environment.isEmpty() || catalogProperties == null || environment.equals(catalogProperties.getEnvironmentId());
-                busy = true;
+                String assigned = catalogProperties == null ? null : catalogProperties.getEnvironmentId();
+                boolean local = environment.isEmpty() || catalogProperties == null || environment.equals(assigned);
+                // A coordinated catalog contains only this deployment's runtime. The other deployment
+                // owns recovery of its frozen target, but its active work must still block this node.
+                if (!local && assigned != null && catalogProperties.usesDeploymentLeases()
+                    && environment.matches("[A-Za-z0-9_-]{1,64}")) {
+                    activeElsewhere = true;
+                    return false;
+                }
+                requiresMatch = true;
                 if (!field.isEmpty()) value = value.path(field);
                 String fingerprint = value.path("targetFingerprint").asText(value.path("configured_target").asText(""));
                 if (!fingerprint.isEmpty()) {
