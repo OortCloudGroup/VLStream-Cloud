@@ -105,7 +105,6 @@
       v-model="dialogVisible"
       :title="dialogTitle"
       width="35%"
-      :close-on-click-modal="false"
     >
       <el-form
         ref="formRef"
@@ -548,29 +547,29 @@ onMounted(() => {
   gap: 8px;
 }
 
-.table-action-buttons :deep(.el-button--primary.is-text) {
-  color: #1A53FF !important;
+.table-action-buttons :deep(.el-button--primary.is-text:not(.is-disabled)) {
+  color: var(--el-color-primary) !important;
   background: transparent !important;
   border: none !important;
   padding: 2px 8px !important;
 }
 
-.table-action-buttons :deep(.el-button--primary.is-text:hover) {
-  color: #3d70ff !important;
-  background: transparent !important;
+.table-action-buttons :deep(.el-button--primary.is-text:not(.is-disabled):hover) {
+  color: var(--el-color-primary-dark-2) !important;
+  background: var(--el-color-primary-hb) !important;
   border: none !important;
 }
 
-.table-action-buttons :deep(.el-button--danger.is-text) {
-  color: #f56c6c !important;
+.table-action-buttons :deep(.el-button--danger.is-text:not(.is-disabled)) {
+  color: var(--el-color-danger) !important;
   background: transparent !important;
   border: none !important;
   padding: 2px 8px !important;
 }
 
-.table-action-buttons :deep(.el-button--danger.is-text:hover) {
-  color: #f78989 !important;
-  background: transparent !important;
+.table-action-buttons :deep(.el-button--danger.is-text:not(.is-disabled):hover) {
+  color: #dc2626 !important;
+  background: var(--el-color-danger-light-9) !important;
   border: none !important;
 }
 

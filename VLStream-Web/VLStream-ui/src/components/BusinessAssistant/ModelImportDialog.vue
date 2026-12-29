@@ -1,6 +1,6 @@
 <template>
 <el-dialog :model-value="modelValue" append-to-body :append-to="portal || 'body'" @update:model-value="closeDialog" :title="$tp('导入算法模型')" width="min(520px, 94vw)"
-           :close-on-click-modal="false" :close-on-press-escape="!importing" :show-close="!importing">
+           :close-on-click-modal="!importing" :close-on-press-escape="!importing" :show-close="!importing">
   <el-form :disabled="importing || !!receipt" label-width="110px" label-position="left" v-loading="importing">
     <el-form-item :label="$tp('模型类型')" required>
       <el-select v-model="importForm.annotationType" :teleported="teleportOptions" :disabled="lockedAlgorithm" :placeholder="$tp('请选择模型类型')" style="width: 100%" @change="handleImportTypeChange">

@@ -1,6 +1,6 @@
 <template>
   <el-dialog :model-value="modelValue" :title="$tp('发现并添加摄像头')" width="min(1240px, 96vw)"
-    append-to-body :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy"
+    append-to-body :close-on-click-modal="!busy" :close-on-press-escape="!busy" :show-close="!busy"
     @update:model-value="close">
     <el-alert :title="$tp('设备须通过 ONVIF 和真实取流验证后才能添加。已添加设备回显已有资料，不重复添加。')"
       type="info" :closable="false" />

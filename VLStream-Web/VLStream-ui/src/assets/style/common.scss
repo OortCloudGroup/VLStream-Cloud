@@ -373,60 +373,40 @@ a {
   }
 }
 
-/*搜索查询按钮 悬浮样式*/
+/*导出/操作按钮 悬浮样式（保留 Element Plus 自身按钮各变体与语义色，避免误伤 link/text/plain/danger/disabled）*/
 .exportBtnBox,
 .searchBox,
 .subBtnsBox,
 .operateBox,
 .cell,
 .dialog-footer,
-.el-dialog__body>div>div,
-.el-dialog__body>div,
 .el-dialog__footer>div {
 
-  .exportBtn,
-  .el-button.el-button--primary {
+  .exportBtn:not(.Btn2):not(:disabled):not(.is-disabled) {
     &:hover {
       background-color: var(--el-color-primary-light-3) !important;
-    }
-
-    &.is-plain {
-      background-color: transparent !important;
-
-      &:hover {
-        color: var(--el-color-primary-light-3) !important;
-      }
+      border-color: var(--el-color-primary-light-3) !important;
     }
   }
 
-  .el-button,
-  .appBtn {
+  .appBtn:not(.is-disabled) {
     &:hover {
       border: 1px solid var(--el-color-primary-light-3) !important;
       background-color: var(--el-color-primary-light-8) !important;
+      color: var(--el-color-primary);
     }
-  }
-
-  .appBtn:hover {
-    color: var(--el-color-primary);
   }
 }
 
-/*取消 确定 大按钮 样式*/
+/*取消 确定 大按钮 样式（仅作用于常规动作按钮，排除 link/text/circle/small，避免给链接按钮铺底色或拉宽）*/
 .dialog-footer,
 .subBtnsBox,
 .subBtnsBox>a,
-.el-dialog>.el-dialog__body>div>div,
-.el-dialog>.el-dialog__body>div,
 .el-dialog__footer>div {
-  >.el-button {
+  >.el-button:not(.is-link):not(.is-text):not(.el-button--text):not(.is-circle):not(.el-button--small) {
     width: 170px;
     height: 48px;
     border-radius: 2px;
-  }
-
-  >.el-button.el-button--primary {
-    background: var(--el-color-primary);
   }
 }
 
@@ -617,6 +597,12 @@ button.exportBtn {
         background: #FFFFFF;
         color: #333333;
         border: 1px solid rgba(217, 217, 217, 1);
+
+        &:not(:disabled):not(.is-disabled):hover {
+          background: var(--el-color-primary-light-9);
+          color: var(--el-color-primary);
+          border-color: var(--el-color-primary-light-5);
+        }
       }
 
       .line {
@@ -926,10 +912,6 @@ td {
   display: flex;
   justify-content: flex-end;
   gap: 12px;
-}
-
-.dialog-footer .el-button {
-  border-radius: 2px;
 }
 
 .el-form-item__label {

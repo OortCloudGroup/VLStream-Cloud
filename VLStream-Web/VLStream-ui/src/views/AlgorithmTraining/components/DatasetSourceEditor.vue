@@ -1,5 +1,5 @@
 <template>
-    <el-dialog :model-value="true" @update:model-value="value => { if (!value && !saving) emit('close') }" :title="form.id ? $tp('编辑数据来源') : $tp('添加数据来源')" width="min(680px, 94vw)" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving" :append-to="portal" :append-to-body="s3Only" :z-index="s3Only ? 2400 : undefined">
+    <el-dialog :model-value="true" @update:model-value="value => { if (!value && !saving) emit('close') }" :title="form.id ? $tp('编辑数据来源') : $tp('添加数据来源')" width="min(680px, 94vw)" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" :append-to="portal" :append-to-body="s3Only" :z-index="s3Only ? 2400 : undefined">
       <el-form label-width="110px" autocomplete="off">
         <el-form-item :label="$tp('来源名称')" required><el-input v-model="form.name" maxlength="100" /></el-form-item>
         <el-form-item v-if="!s3Only" :label="$tp('来源类型')"><el-radio-group v-model="form.sourceType" :disabled="Boolean(form.id)"><el-radio label="s3">{{ $tp('S3 对象存储') }}</el-radio><el-radio label="public">{{ $tp('公开文件链接') }}</el-radio></el-radio-group></el-form-item>

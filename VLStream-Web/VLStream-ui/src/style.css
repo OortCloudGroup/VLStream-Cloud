@@ -715,3 +715,10 @@ html[data-locale="gl-ES"] .el-button,
 html[data-locale="tr-TR"] .el-button {
   min-inline-size: max-content;
 }
+
+/* Inspira UI / 21st.dev-inspired optical Border Beam angle property */
+@property --vls-beam-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}

@@ -11,7 +11,6 @@
         :title="$tp('选择虚拟组织')"
         width="30%"
         top="5rem"
-        :close-on-click-modal="false"
         v-model="showDialog"
         :destroy-on-close="true"
         @close="close()"

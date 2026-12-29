@@ -12,7 +12,7 @@
             <template #empty><el-empty class="cloud-ai-empty" :description="$tp(&quot;还没有场景。从摄像机与算法组合开始。&quot;)"><el-button type="primary" @click="edit()">{{ $tp("新建场景") }}</el-button></el-empty></template>
         </el-table>
         <div class="cloud-ai-footer"><el-pagination background layout="total, sizes, prev, pager, next" :page-sizes="[10, 20, 50]" :total="total" v-model:page-size="size" v-model:current-page="current" @size-change="load(true)" @current-change="load()" /></div>
-        <el-dialog v-model="opened" :title="editingId ? '配置场景' : '新建场景'" width="880px" class="cloud-ai-dialog" :close-on-click-modal="false" destroy-on-close>
+        <el-dialog v-model="opened" :title="editingId ? '配置场景' : '新建场景'" width="880px" class="cloud-ai-dialog" :close-on-click-modal="!saving && !archiving" :close-on-press-escape="!saving && !archiving" :show-close="!saving && !archiving" destroy-on-close>
             <el-alert v-if="formError" :title="formError" type="error" :closable="false" show-icon />
             <div v-if="modelOptions.some(model => model.canArchive)" class="cloud-ai-note">{{ $tp("以下旧版模型已核验来源，完成归档后即可选择：") }}<el-button v-for="model in modelOptions.filter(model => model.canArchive)" :key="model.modelId" link type="primary" :loading="archiving === model.modelId" :disabled="!!archiving" @click="archiveModel(model)">{{ $tp("归档") }} {{ model.name }}</el-button></div>
             <el-form ref="formRef" :model="form" label-position="top" :rules="rules" v-loading="formLoading">

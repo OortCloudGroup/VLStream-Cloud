@@ -158,7 +158,7 @@
       v-model="showModelDialog"
       :title="isEditingModel ? $tp('编辑算法模型') : $tp('新增算法模型')"
       width="35%"
-      :close-on-click-modal="false"
+      :close-on-click-modal="!modelDialogLoading"
       @close="handleModelDialogClose"
     >
       <el-form

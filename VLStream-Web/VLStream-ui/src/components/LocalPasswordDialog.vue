@@ -1,6 +1,6 @@
 <template>
   <el-dialog :model-value="modelValue" :title="own ? $tp('修改密码') : $tp('重置密码')"
-    width="460px" destroy-on-close :close-on-click-modal="false" @closed="clearForm"
+    width="460px" destroy-on-close :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" @closed="clearForm"
     @update:model-value="emit('update:modelValue', $event)">
     <p v-if="!own">{{ $tp('账号') }}: {{ account }}</p>
     <el-form ref="formRef" :model="form" :rules="rules" label-width="110px">

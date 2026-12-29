@@ -1,6 +1,6 @@
 <template>
   <el-dialog :model-value="true" append-to-body align-center :title="$tp('测试触发') + ' · ' + rule.name"
-    width="min(600px, 94vw)" :close-on-click-modal="false" :close-on-press-escape="!running"
+    width="min(600px, 94vw)" :close-on-click-modal="!running" :close-on-press-escape="!running"
     :show-close="!running" @close="emit('close')">
     <div class="simulation">
       <el-upload drag :accept="AUDIO_ACCEPT" :auto-upload="false" :show-file-list="false" :disabled="running" @change="choose">

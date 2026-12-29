@@ -1,5 +1,5 @@
 <template>
-  <el-dialog :model-value="modelValue" :title="$tp('视频切图')" width="600px" :close-on-click-modal="false" @close="emit('update:modelValue', false)">
+  <el-dialog :model-value="modelValue" :title="$tp('视频切图')" width="600px" :close-on-click-modal="!submitting" :close-on-press-escape="!submitting" :show-close="!submitting" @close="emit('update:modelValue', false)">
     <p>{{ $tp('视频：') }}{{ video.imageName }}</p>
     <el-alert :title="$tp('图片生成后自动加入当前数据集，可继续标注；原视频保留。')" type="info" :closable="false" />
     <el-form label-width="110px" class="frame-form">

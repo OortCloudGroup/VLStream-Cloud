@@ -10,7 +10,6 @@
     v-model="visible"
     :title="$tp('设备列表 > 编辑设备')"
     width="800px"
-    :close-on-click-modal="false"
     class="device-edit-dialog"
     @close="handleClose"
   >

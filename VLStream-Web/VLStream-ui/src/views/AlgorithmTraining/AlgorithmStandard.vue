@@ -604,7 +604,7 @@
               size="small"
               @click="handleCloseFullScreenPreview"
               :title="$tp('关闭 (ESC)')"
-             class="common_btn"> {{ $tp('关闭') }} </el-button>
+            > {{ $tp('关闭') }} </el-button>
           </div>
         </div>
 

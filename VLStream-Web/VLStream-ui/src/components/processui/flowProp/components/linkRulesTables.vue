@@ -139,8 +139,8 @@ onMounted(() => {
           width: 350px;
         }
 
-        :deep(.el-button.el-button--primary) {
-          background: var(--el-color-primary);;
+        :deep(.el-button.el-button--primary:not(.is-link):not(.is-text):not(.el-button--text):not(.is-plain):not(.is-disabled)) {
+          background: var(--el-color-primary);
           border: none;
         }
       }

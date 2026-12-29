@@ -150,7 +150,7 @@
 
     </template>
 
-    <el-dialog v-model="workflowProjectDialog" :title="$tp('选择数据集 · {value0}', { value0: $tp(workflowActionNames[workflowAction]) || '' })" width="700px" :close-on-click-modal="false">
+    <el-dialog v-model="workflowProjectDialog" :title="$tp('选择数据集 · {value0}', { value0: $tp(workflowActionNames[workflowAction]) || '' })" width="700px" :close-on-click-modal="!busy">
       <p class="hint">{{ $tp('选择要操作的数据集，随后直接进入') }}{{ $tp(workflowActionNames[workflowAction]) }}。</p>
       <div class="filters">
         <el-input v-model="workflowProjectQuery.keyword" clearable :placeholder="$tp('搜索数据集名称或编号')" @keyup.enter="searchWorkflowProjects" @clear="searchWorkflowProjects" />
@@ -165,7 +165,7 @@
       <template #footer><el-button @click="workflowProjectDialog = false">{{ $tp('取消') }}</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="projectDialog" :title="projectForm.id ? $tp('编辑数据集') : $tp('新建数据集')" width="min(960px, 94vw)" :close-on-click-modal="false">
+    <el-dialog v-model="projectDialog" :title="projectForm.id ? $tp('编辑数据集') : $tp('新建数据集')" width="min(960px, 94vw)" :close-on-click-modal="!busy">
       <el-form label-width="100px" @submit.prevent>
         <el-form-item :label="$tp('数据集名称')" required><el-input v-model="projectForm.annotationName" maxlength="100" /></el-form-item>
         <el-form-item :label="$tp('数据集编号')" required><el-input v-model="projectForm.projectCode" maxlength="64" :placeholder="$tp('字母、数字、下划线或短横线，租户内唯一')" /></el-form-item>
@@ -180,7 +180,7 @@
 
     <VideoFrameDialog v-if="project && frameVideo" v-model="frameDialog" :dataset-id="project.id" :video="frameVideo" @submitted="datasetHistory?.refresh()" />
 
-    <el-dialog v-model="sampleDialog" :title="$tp('样本详情与编辑')" width="960px" destroy-on-close :close-on-click-modal="false">
+    <el-dialog v-model="sampleDialog" :title="$tp('样本详情与编辑')" width="960px" destroy-on-close :close-on-click-modal="!busy">
       <template v-if="activeSample"><div class="sample-detail"><div class="preview">
         <audio v-if="activeSample.mediaType === 'audio' && activeSample.previewUrl" :src="activeSample.previewUrl" controls preload="metadata" style="width:100%" />
         <video v-else-if="activeSample.mediaType === 'video' && activeSample.previewUrl" :src="activeSample.previewUrl" controls preload="metadata" />
@@ -204,7 +204,7 @@
       </template><template #footer><el-button v-if="['image','audio'].includes(activeSample?.mediaType)" @click="annotate(activeSample.id)">{{ $tp('编辑标注') }}</el-button><el-button :loading="busy" type="primary" @click="saveSample">{{ $tp('保存信息') }}</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="splitDialog" :title="$tp('划分训练集和验证集')" width="620px" :close-on-click-modal="false">
+    <el-dialog v-model="splitDialog" :title="$tp('划分训练集和验证集')" width="620px" :close-on-click-modal="!busy">
       <el-alert type="info" :closable="false" :title="$tp('每条样本只进入一个集合。保存后自动生成版本；已有划分会先自动备份。')" />
       <el-form label-width="105px" class="dialog-form"><el-form-item :label="$tp('划分方式')"><el-select v-model="splitForm.mode"><el-option :label="$tp('按比例随机划分')" value="random" /><el-option :label="$tp('按类别分层划分')" value="stratified" /><el-option :label="$tp('手动指定验证样本')" value="manual" /></el-select></el-form-item>
         <template v-if="splitForm.mode !== 'manual'"><el-form-item :label="$tp('训练集比例')"><el-slider v-model="splitForm.trainPercent" :min="1" :max="99" show-input /><span>{{ $tp('验证集') }} {{ 100 - splitForm.trainPercent }}%</span></el-form-item><el-form-item :label="$tp('随机种子')"><el-input-number v-model="splitForm.seed" :min="0" :max="2147483647" /></el-form-item></template>

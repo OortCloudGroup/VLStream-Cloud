@@ -85,7 +85,6 @@
       v-model="videoDialogVisible"
       :title="$tp('分析视频播放')"
       width="70%"
-      :close-on-click-modal="false"
       class="video-dialog"
     >
       <div class="video-playback-container">
@@ -596,17 +595,6 @@ const selectVideo = (index) => {
   border-radius: 2px;
   font-size: 12px;
   line-height: 1;
-}
-
-/* main Replace - #1A53FF */
-:deep(.el-button--primary) {
-  background-color: #1A53FF;
-  border-color: #1A53FF;
-}
-
-:deep(.el-button--primary:hover) {
-  background-color: #4A72FF;
-  border-color: #4A72FF;
 }
 
 :deep(.el-pagination .el-pagination__sizes .el-select .el-input .el-input__inner:focus),

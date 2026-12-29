@@ -184,19 +184,3 @@ article {
   width: 100%;
 }
 </style>
-<style>
-.el-dialog > .el-dialog__body > div.audio-editor > div.bar > .el-button.el-button--primary.audio-inline-action {
-  width: auto;
-  height: auto;
-  min-height: 0;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--el-color-primary);
-}
-.el-dialog > .el-dialog__body > div.audio-editor > div.bar > .el-button.el-button--primary.audio-inline-action:hover {
-  background: var(--el-color-primary-light-9);
-  color: var(--el-color-primary);
-}
-</style>

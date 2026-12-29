@@ -90,7 +90,6 @@
       v-model="dVisi"
       :title="dItem?.modelId?$tp('编辑模型'):$tp('新建模型')"
       width="46%"
-      :close-on-click-modal="false"
     >
       <!-- model 0 Add 、1, copy , 2 -->
       <work-order-built v-if="dVisi" :is-type="1" :type="dItem?.modelId?2:0" :app="appObj" :item="dItem" @close="dVisi=false" @handle="getListFn" />
@@ -99,7 +98,6 @@
       v-model="fVisi"
       :title="fVisi?.formId?$tp('编辑表单'):$tp('新建表单')"
       width="46%"
-      :close-on-click-modal="false"
     >
       <form-designer-built v-if="fVisi" :app="appObj" :item="dItem" @close="fVisi=false" @handle="getListFn" />
     </el-dialog>

@@ -8,7 +8,7 @@
     </el-tooltip>
     <el-button link type="primary" @click="open">{{ $tp(listLabel) }}</el-button>
     <el-dialog v-model="visible" :title="$tp('发布到开发广场')" width="min(540px, 94vw)" append-to-body
-      :close-on-click-modal="false" :close-on-press-escape="true" :show-close="true">
+      :close-on-click-modal="!submitting" :close-on-press-escape="true" :show-close="true">
       <div v-loading="loading">
         <p class="resource-name">{{ name }}</p>
         <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />

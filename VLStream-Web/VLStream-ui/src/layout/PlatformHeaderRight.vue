@@ -157,11 +157,11 @@
       <div class="notice-detail-content">{{ activeNotice.content }}</div>
     </el-dialog>
 
-    <el-dialog v-model="tenantDialogVisible" :title="text.myOrg" width="50%" top="5vh" append-to-body destroy-on-close :close-on-click-modal="false" class="myOrg">
+    <el-dialog v-model="tenantDialogVisible" :title="text.myOrg" width="50%" top="5vh" append-to-body destroy-on-close class="myOrg">
       <PlatformTenantDialog v-if="tenantDialogVisible" :tenant-id="tenantId" @switch-tenant="requestTenantSwitch" />
     </el-dialog>
 
-    <el-dialog v-model="accountDialogVisible" :title="text.myAccount" width="760px" append-to-body destroy-on-close :close-on-click-modal="false">
+    <el-dialog v-model="accountDialogVisible" :title="text.myAccount" width="760px" append-to-body destroy-on-close>
       <div class="account-dialog-content">
         <section v-if="currentAccount" class="current-account-section">
           <h3><span />{{ text.currentAccount }}</h3>

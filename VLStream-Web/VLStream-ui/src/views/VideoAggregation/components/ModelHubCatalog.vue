@@ -44,7 +44,7 @@
       <p class="full-model-description">{{ modelText(descriptionModel?.description) }}</p>
       <template #footer><el-button @click="descriptionVisible = false">{{ $tp('关闭') }}</el-button></template>
     </el-dialog>
-    <el-dialog v-model="filesVisible" class="locale-dialog locale-dialog--wide" :title="$tp('{value0} · 文件', { value0: modelName(activeModel) })" append-to-body :close-on-click-modal="false" :before-close="closeFiles">
+    <el-dialog v-model="filesVisible" class="locale-dialog locale-dialog--wide" :title="$tp('{value0} · 文件', { value0: modelName(activeModel) })" append-to-body :close-on-click-modal="!downloading" :before-close="closeFiles">
       <div class="file-toolbar"><el-button :disabled="!filePath || fileLoading || downloading" @click="parentDirectory">{{ $tp('上一级') }}</el-button><span>{{ filePath || '/' }}</span></div>
       <div v-if="fileError" class="hub-error"><el-alert :title="fileError" type="error" :closable="false" /><el-button v-if="/登录|身份|401|4004/.test(fileError)" @click="login">{{ $tp('重新登录') }}</el-button></div>
       <el-table v-loading="fileLoading" :data="files" scrollbar-always-on :empty-text="$tp('当前目录没有文件')">

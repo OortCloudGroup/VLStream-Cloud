@@ -11,7 +11,6 @@
         :title="$tp('选择行政区划')"
         width="30%"
         top="5rem"
-        :close-on-click-modal="false"
         v-model="showDialog"
         :destroy-on-close="true"
         @close="close()"

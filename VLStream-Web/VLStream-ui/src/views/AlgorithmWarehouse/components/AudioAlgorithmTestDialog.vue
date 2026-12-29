@@ -4,7 +4,7 @@
     append-to-body
     align-center
     width="min(720px, 94vw)"
-    :close-on-click-modal="false"
+    :close-on-click-modal="!running && !recording && !requesting"
     @close="close"
   >
     <template #header

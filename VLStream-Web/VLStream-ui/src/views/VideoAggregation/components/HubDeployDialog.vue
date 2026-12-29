@@ -1,6 +1,6 @@
 <template>
   <el-dialog :model-value="modelValue" :title="$tp('下发 Model Hub 模型')" width="min(620px, 94vw)" append-to-body
-    :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" @update:model-value="close">
+    :close-on-click-modal="!busy" :close-on-press-escape="!busy" :show-close="!busy" @update:model-value="close">
     <p>{{ model?.name || model?.alias }}</p>
     <el-alert type="info" :closable="false" :title="$tp('仅支持兼容的 Hi3519DV500 目标检测 OM 模型。服务端将校验固定版本、类别文件、双文件摘要和设备权限。')" />
     <el-form label-position="top" class="hub-deploy-form">

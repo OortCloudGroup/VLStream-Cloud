@@ -1,5 +1,5 @@
 <template>
-  <el-drawer class="audio-rule-drawer" :model-value="true" append-to-body size="min(570px, 96vw)" :close-on-click-modal="false"
+  <el-drawer class="audio-rule-drawer" :model-value="true" append-to-body size="min(570px, 96vw)" :close-on-click-modal="!saving"
     :close-on-press-escape="!saving" :show-close="!saving" @close="emit('close')"
     :title="$tp(rule.id == null ? '新增音频监听规则' : '编辑音频监听规则')">
     <el-form class="audio-form" label-position="top" :disabled="saving" @submit.prevent>

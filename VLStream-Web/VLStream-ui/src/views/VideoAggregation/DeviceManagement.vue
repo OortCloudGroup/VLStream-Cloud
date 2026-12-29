@@ -3139,23 +3139,8 @@ const handleIframeError = () => {
 
   // button
   .search-buttons {
-    :deep(.el-button) {
-      &:not(.el-button--danger) {
-        background: transparent !important;
-        border: none !important;
-        color: #1A53FF !important;
-
-        &:hover {
-          background: rgba(26, 83, 255, 0.1) !important;
-          color: #1A53FF !important;
-        }
-
-        &:active {
-          background: rgba(26, 83, 255, 0.2) !important;
-          color: #1A53FF !important;
-        }
-      }
-    }
+    display: flex;
+    gap: 12px;
   }
 }
 

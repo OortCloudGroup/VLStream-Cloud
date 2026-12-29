@@ -72,14 +72,4 @@
   background-color: #fafafa;
   font-weight: 600;
 }
-
-:deep(.el-button--primary) {
-  background-color: #1A53FF;
-  border-color: #1A53FF;
-}
-
-:deep(.el-button--primary:hover) {
-  background-color: #4A72FF;
-  border-color: #4A72FF;
-}
 </style>

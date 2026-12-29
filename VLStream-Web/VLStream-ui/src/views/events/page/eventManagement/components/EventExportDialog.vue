@@ -1,6 +1,6 @@
 <template>
   <el-dialog v-model="visible" class="locale-dialog" :title="$tp('导出') + ' ' + format"
-    width="520px" :close-on-click-modal="false" :close-on-press-escape="!running" :show-close="!running" @closed="cancel">
+    width="520px" :close-on-click-modal="!running" :close-on-press-escape="!running" :show-close="!running" @closed="cancel">
     <el-form label-position="top">
       <el-form-item :label="$tp('导出范围')">
         <el-radio-group v-model="scope" :disabled="running" class="event-export-scopes">

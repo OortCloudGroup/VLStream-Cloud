@@ -1,5 +1,5 @@
 <template>
-  <el-dialog :model-value="modelValue" :title="$tp('设备共享')" width="min(1080px, 96vw)" :close-on-click-modal="false"
+  <el-dialog :model-value="modelValue" :title="$tp('设备共享')" width="min(1080px, 96vw)" :close-on-click-modal="!busy"
     :show-close="!busy" :close-on-press-escape="!busy" @update:model-value="$emit('update:modelValue', $event)">
     <el-tabs v-model="tab" :before-leave="() => !busy">
       <el-tab-pane :label="$tp('共享设备')" name="directory">
@@ -79,14 +79,14 @@
       </el-tab-pane>
     </el-tabs>
     <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" />
-    <el-dialog :model-value="!!requestDevice" :title="$tp('申请查看')" width="min(560px, 94vw)" append-to-body :close-on-click-modal="false" :show-close="!busy" @close="!busy && (requestDevice = null)">
+    <el-dialog :model-value="!!requestDevice" :title="$tp('申请查看')" width="min(560px, 94vw)" append-to-body :close-on-click-modal="!busy" :show-close="!busy" @close="!busy && (requestDevice = null)">
       <p data-i18n-ignore>{{ requestDevice?.deviceName }}</p><p>{{ $tp('申请将提交给设备所属租户审批') }}</p>
       <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" />
       <el-input v-model="reason" type="textarea" :maxlength="200" show-word-limit :rows="4" :placeholder="$tp('请填写申请理由')" :disabled="busy" />
       <div class="sharing-phrases"><el-button v-for="phrase in phrases" :key="phrase" text :disabled="busy" @click="reason = $tp(phrase)">{{ $tp(phrase) }}</el-button></div>
       <template #footer><el-button :disabled="busy" @click="requestDevice = null">{{ $tp('取消') }}</el-button><el-button type="primary" :loading="busy" @click="submitRequest">{{ $tp('提交申请') }}</el-button></template>
     </el-dialog>
-    <el-dialog :model-value="!!decision" :title="$tp(decisionMode === 'approve' ? '批准查看申请' : '拒绝查看申请')" width="min(480px, 94vw)" append-to-body :close-on-click-modal="false" :show-close="!busy" @close="!busy && (decision = null)">
+    <el-dialog :model-value="!!decision" :title="$tp(decisionMode === 'approve' ? '批准查看申请' : '拒绝查看申请')" width="min(480px, 94vw)" append-to-body :close-on-click-modal="!busy" :show-close="!busy" @close="!busy && (decision = null)">
       <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" />
       <template v-if="decisionMode === 'approve'"><p>{{ $tp('授权仅允许查看视频，不包含设备控制和管理') }}</p><el-input-number v-model="expiresInDays" :min="1" :precision="0" :placeholder="$tp('平台默认期限')" :disabled="busy" /><p>{{ $tp('留空使用平台默认期限，期限上限由平台校验') }}</p></template>
       <el-input v-else v-model="decisionReason" type="textarea" :maxlength="1000" show-word-limit :placeholder="$tp('拒绝理由（可选）')" :disabled="busy" />

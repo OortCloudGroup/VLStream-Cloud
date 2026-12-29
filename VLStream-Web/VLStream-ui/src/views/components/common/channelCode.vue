@@ -14,7 +14,6 @@
       top="2rem"
       center
       :append-to-body="true"
-      :close-on-click-modal="false"
       :destroy-on-close="false"
   >
     <el-tabs v-model="activeKey" style="padding: 0 1rem; margin: auto 0" @tab-click="getRegionList">

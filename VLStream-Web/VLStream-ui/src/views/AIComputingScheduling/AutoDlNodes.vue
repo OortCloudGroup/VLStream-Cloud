@@ -13,20 +13,20 @@
     <el-alert v-if="permissionError" class="management-notice" show-icon type="warning" :closable="false" :title="$tp('权限信息未就绪，请刷新重试')" />
     <p class="management-intro">{{ $tp('接入你自行购买或搭建的 GPU 服务器；平台统一供给请在算力市场和训练配置中选择。移除旧自有记录前，须确认其已转为平台统一供给。') }}</p>
     <el-table :data="pagedNodes" class="cloud-table" :empty-text="$tp(loading ? '加载中' : '暂无接入实例')">
-      <el-table-column :label="$tp('实例')" min-width="210"><template #default="{ row }">
+      <el-table-column :label="$tp('实例')" min-width="180"><template #default="{ row }">
         <div class="instance-name">{{ row.name }}</div>
         <div v-if="row.configurationMigrationPending" class="instance-meta">{{ $tp('旧记录身份尚未核对，暂不可移除') }}</div>
         <div v-if="row.configurationReplaced" class="instance-meta">{{ $tp('已转为平台统一供给，可移除旧接入记录') }}</div>
         <div class="instance-meta">{{ $tp(providerLabels[row.provider] || row.provider) }}<span v-if="row.resourceScope === 'PLATFORM'"> · {{ $tp('平台供给') }}</span><span v-else-if="row.companyManaged"> · {{ $tp('公司算力') }}</span></div>
       </template></el-table-column>
-      <el-table-column :label="$tp('SSH 地址')" min-width="180"><template #default="{ row }"><span class="connection-address">{{ row.host }}:{{ row.port }}</span></template></el-table-column>
-      <el-table-column :label="$tp('环境检查')" min-width="125"><template #default="{ row }"><el-tag :type="row.probeState === 'READY' ? 'success' : row.probeState === 'ERROR' ? 'danger' : 'info'" effect="plain" size="small">{{ $tp(row.companyManaged ? '待配置' : labels[row.probeState] || '待检查') }}</el-tag></template></el-table-column>
-      <el-table-column :label="$tp('最近检查的资源')" min-width="200"><template #default="{ row }">
+      <el-table-column :label="$tp('SSH 地址')" min-width="170"><template #default="{ row }"><span class="connection-address">{{ row.host }}:{{ row.port }}</span></template></el-table-column>
+      <el-table-column :label="$tp('环境检查')" min-width="105"><template #default="{ row }"><el-tag :type="row.probeState === 'READY' ? 'success' : row.probeState === 'ERROR' ? 'danger' : 'info'" effect="plain" size="small">{{ $tp(row.companyManaged ? '待配置' : labels[row.probeState] || '待检查') }}</el-tag></template></el-table-column>
+      <el-table-column :label="$tp('最近检查的资源')" min-width="165"><template #default="{ row }">
         <span v-if="details(row).gpu">{{ details(row).gpu }}</span><span v-else>—</span>
         <div v-if="details(row).diskFreeGb != null" class="instance-meta">{{ $tp('可用磁盘') }} {{ details(row).diskFreeGb }} GB</div>
       </template></el-table-column>
-      <el-table-column :label="$tp('使用状态')" width="100"><template #default="{ row }"><span class="enabled-state" :class="{ muted: !row.enabled }">{{ $tp(row.companyManaged ? '待配置' : row.enabled ? '已启用' : '已停用') }}</span></template></el-table-column>
-      <el-table-column :label="$tp('操作')" min-width="285"><template #default="{ row }"><span v-if="row.configurationMigrationPending">{{ $tp('请管理员核对节点身份') }}</span><el-button v-else-if="row.configurationReplaced && canRemoveNode(row)" link type="danger" @click="remove(row)">{{ $tp('移除旧接入记录') }}</el-button><el-button v-else-if="row.companyManaged" link type="primary" @click="companyConfigurationRow = row">{{ $tp('配置详情') }}</el-button><template v-else-if="!row.configurationReplaced && !row.configurationManaged"><div class="row-actions">
+      <el-table-column :label="$tp('使用状态')" width="88"><template #default="{ row }"><span class="enabled-state" :class="{ muted: !row.enabled }">{{ $tp(row.companyManaged ? '待配置' : row.enabled ? '已启用' : '已停用') }}</span></template></el-table-column>
+      <el-table-column :label="$tp('操作')" min-width="255"><template #default="{ row }"><span v-if="row.configurationMigrationPending">{{ $tp('请管理员核对节点身份') }}</span><el-button v-else-if="row.configurationReplaced && canRemoveNode(row)" link type="danger" @click="remove(row)">{{ $tp('移除旧接入记录') }}</el-button><el-button v-else-if="row.companyManaged" link type="primary" @click="companyConfigurationRow = row">{{ $tp('配置详情') }}</el-button><template v-else-if="!row.configurationReplaced && !row.configurationManaged"><div class="row-actions">
         <el-button v-if="canEditNode(row)" link type="primary" :loading="probing === row.id" @click="probe(row)">{{ $tp('检查环境') }}</el-button>
         <el-button v-if="canEditNode(row)" link @click="edit(row)">{{ $tp('编辑') }}</el-button>
         <el-button v-if="row.probeJson" link @click="viewProbe(row)">{{ $tp('检查结果') }}</el-button>
@@ -384,14 +384,16 @@ onMounted(() => { window.addEventListener('modelHubAuthChanged', managementIdent
 .connection-fields { max-height: 60vh; overflow: auto; padding: 2px; }
 .cloud-table { margin: 0 0 20px; border: 1px solid var(--el-border-color-lighter); border-radius: 10px; }
 .cloud-table :deep(th.el-table__cell) { background: var(--el-fill-color-lighter); font-weight: 500; }
-.cloud-table :deep(.el-table__cell) { padding: 16px 0; }
+.cloud-table :deep(.el-table__cell) { padding: 12px 0; }
+.cloud-table :deep(.el-table__body .cell) { display: block; line-height: 1.5; }
 .paginationBox { justify-content: center; height: 100px; }
 .instance-name { font-weight: 600; color: var(--el-text-color-primary); overflow-wrap: anywhere; }
 .instance-meta { margin-top: 5px; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }
 .connection-address { font-size: 13px; overflow-wrap: anywhere; }
 .enabled-state { color: var(--el-color-success-dark-2); font-size: 13px; }
 .enabled-state.muted { color: var(--el-text-color-secondary); }
-.row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; width: 100%; min-width: 0; }
+.row-actions .el-button { height: auto; }
 .row-actions .el-icon { margin-left: 3px; }
 .advanced-panel { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
 .advanced-panel > strong { overflow-wrap: anywhere; font-size: 14px; }

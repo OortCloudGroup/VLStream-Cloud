@@ -16,7 +16,7 @@
           addonBefore="巡航组号"
           addonAfter="(1-255)"
           v-model="cruiseId"
-          size="mini"
+          size="small"
       >
       </el-input>
     </div>
@@ -32,7 +32,7 @@
       </el-tag>
     </p>
 
-    <el-form size="mini" :inline="true" v-if="selectPresetVisible">
+    <el-form size="small" :inline="true" v-if="selectPresetVisible">
       <el-form-item>
         <el-select v-model="selectPreset" :placeholder="$tp('请选择预置点')">
           <el-option
@@ -46,12 +46,12 @@
       </el-form-item>
       <el-form-item>
         <el-button type="primary" @click="addCruisePoint">{{ $tp('保存') }}</el-button>
-        <el-button type="primary" @click="cancelAddCruisePoint">{{ $tp('取消') }}</el-button>
+        <el-button @click="cancelAddCruisePoint">{{ $tp('取消') }}</el-button>
       </el-form-item>
     </el-form>
-    <el-button size="mini" v-else @click="selectPresetVisible = true">{{ $tp('添加巡航点') }}</el-button>
+    <el-button size="small" v-else @click="selectPresetVisible = true">{{ $tp('添加巡航点') }}</el-button>
 
-    <el-form size="mini" :inline="true" v-if="setSpeedVisible">
+    <el-form size="small" :inline="true" v-if="setSpeedVisible">
       <el-form-item>
         <el-input
             min="1"
@@ -60,7 +60,7 @@
             addonBefore="巡航速度"
             addonAfter="(1-4095)"
             v-model="cruiseSpeed"
-            size="mini"
+            size="small"
         >
         </el-input>
       </el-form-item>
@@ -69,9 +69,9 @@
         <el-button @click="cancelSetCruiseSpeed">{{ $tp('取消') }}</el-button>
       </el-form-item>
     </el-form>
-    <el-button v-else size="mini" @click="setSpeedVisible = true">{{ $tp('设置巡航速度') }}</el-button>
+    <el-button v-else size="small" @click="setSpeedVisible = true">{{ $tp('设置巡航速度') }}</el-button>
 
-    <el-form size="mini" :inline="true" v-if="setTimeVisible">
+    <el-form size="small" :inline="true" v-if="setTimeVisible">
       <el-form-item>
         <el-input
             min="1"
@@ -89,10 +89,10 @@
         <el-button @click="cancelSetCruiseTime">{{ $tp('取消') }}</el-button>
       </el-form-item>
     </el-form>
-    <el-button v-else size="mini" @click="setTimeVisible = true">{{ $tp('设置巡航时间') }}</el-button>
-    <el-button size="mini" @click="startCruise">{{ $tp('开始巡航') }}</el-button>
-    <el-button size="mini" @click="stopCruise">{{ $tp('停止巡航') }}</el-button>
-    <el-button size="mini" type="danger" @click="deleteCruise">{{ $tp('删除巡航') }}</el-button>
+    <el-button v-else size="small" @click="setTimeVisible = true">{{ $tp('设置巡航时间') }}</el-button>
+    <el-button size="small" @click="startCruise">{{ $tp('开始巡航') }}</el-button>
+    <el-button size="small" @click="stopCruise">{{ $tp('停止巡航') }}</el-button>
+    <el-button size="small" type="danger" @click="deleteCruise">{{ $tp('删除巡航') }}</el-button>
   </div>
 </template>
 

@@ -82,7 +82,6 @@
       v-model="videoDialogVisible"
       :title="$tp('视频播放')"
       width="70%"
-      :close-on-click-modal="false"
       class="video-dialog"
     >
       <div class="video-playback-container">

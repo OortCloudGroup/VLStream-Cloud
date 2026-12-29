@@ -12,12 +12,12 @@
         style="position: absolute; right: 1rem;"
         icon="RefreshRight"
         circle
-        size="mini"
+        size="small"
         @click="getMediaInfo"
     ></el-button>
 
     <!-- info -->
-    <el-descriptions size="mini" :column="3" :title="$tp('概况')">
+    <el-descriptions size="small" :column="3" :title="$tp('概况')">
       <el-descriptions-item :label="$tp('观看人数')">{{ info.readerCount }}</el-descriptions-item>
       <el-descriptions-item :label="$tp('网络')">{{ formatByteSpeed() }}</el-descriptions-item>
       <el-descriptions-item :label="$tp('持续时间')">{{ formatAliveSecond() }}</el-descriptions-item>
@@ -26,7 +26,7 @@
     <!-- and info -->
     <div style="display: grid; grid-template-columns: 1fr 1fr">
       <!-- info -->
-      <el-descriptions size="mini" v-if="info.videoCodec" :column="2" :title="$tp('视频信息')">
+      <el-descriptions size="small" v-if="info.videoCodec" :column="2" :title="$tp('视频信息')">
         <el-descriptions-item :label="$tp('编码')">{{ info.videoCodec }}</el-descriptions-item>
         <el-descriptions-item :label="$tp('分辨率')">
           {{ info.width }}x{{ info.height }}
@@ -36,7 +36,7 @@
       </el-descriptions>
 
       <!-- info -->
-      <el-descriptions size="mini" v-if="info.audioCodec" :column="2" :title="$tp('音频信息')">
+      <el-descriptions size="small" v-if="info.audioCodec" :column="2" :title="$tp('音频信息')">
         <el-descriptions-item :label="$tp('编码')">{{ info.audioCodec }}</el-descriptions-item>
         <el-descriptions-item :label="$tp('采样率')">{{ info.audioSampleRate }}</el-descriptions-item>
       </el-descriptions>

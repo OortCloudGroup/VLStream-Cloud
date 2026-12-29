@@ -12,7 +12,7 @@
         v-if="showDialog"
         width="45rem"
         :append-to-body="true"
-        :close-on-click-modal="false"
+        :close-on-click-modal="!getProgressRun"
         :model-value="showDialog"
         :destroy-on-close="true"
         @close="close()"
@@ -24,9 +24,9 @@
         </el-col>
         <el-col :span="6">
           <el-button
-              icon="el-icon-download"
+              icon="Download"
               v-if="downloadFile"
-              size="mini"
+              size="small"
               :title="$tp('点击下载')"
               @click="downloadFileClientEvent()"
           > {{ $tp('下载') }} </el-button>

@@ -1108,16 +1108,6 @@ watch(() => route.query.eventId, id => { if (id) handleDetail({ id: String(id) }
   border-radius: 8px;
 }
 
-.action-buttons .el-button--primary {
-  background-color: #1A53FF;
-  border-color: #1A53FF;
-}
-
-.action-buttons .el-button--primary:hover {
-  background-color: #3d70ff;
-  border-color: #3d70ff;
-}
-
 /*  */
 .list-view {
   height: 100%;
@@ -1164,16 +1154,5 @@ watch(() => route.query.eventId, id => { if (id) handleDetail({ id: String(id) }
 /*  */
 :deep(.el-tag) {
   border-radius: 4px;
-}
-
-/* main new */
-:deep(.el-button--primary) {
-  background-color: #1A53FF;
-  border-color: #1A53FF;
-}
-
-:deep(.el-button--primary:hover) {
-  background-color: #3d70ff;
-  border-color: #3d70ff;
 }
 </style>
