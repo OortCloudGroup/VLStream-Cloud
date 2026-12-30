@@ -8,7 +8,6 @@
         <div data-i18n-ignore>{{ row.prompt }}</div>
         <small><span data-i18n-ignore>{{ row.modelName }}</span> · {{ $tp(inputLabel(row)) }}</small>
         <small class="policy">{{ policy(row) }}</small>
-        <small v-if="delay(row)" class="delay">{{ delay(row) }}</small>
       </div>
     </template>
     <div v-else-if="rows.length || showEmpty" class="rule-card rule-card--vision">
@@ -47,16 +46,16 @@
         <el-table-column :label="$tp('状态')" min-width="175">
           <template #default="{ row }">
             <el-tag size="small" :type="row.state === 'RUNNING' ? 'success' : row.state === 'ERROR' ? 'danger' : 'info'">{{ $tp(states[row.state]) }}</el-tag>
-            <small v-if="delay(row)" class="delay">{{ delay(row) }}</small>
             <small v-if="row.message" data-i18n-ignore>{{ row.message }}</small>
             <small v-if="row.lastCheck">{{ new Date(Number(row.lastCheck)).toLocaleString() }}</small>
           </template>
         </el-table-column>
-        <el-table-column :label="$tp('操作')" width="194" fixed="right">
+        <el-table-column :label="$tp('操作')" width="244" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" :icon="VideoPlay" @click="preview = row">{{ $tp('播放') }}</el-button>
             <el-button link type="primary" :disabled="busy" @click="editing = row">{{ $tp('编辑') }}</el-button>
             <el-button link :type="row.enabled ? 'danger' : 'primary'" :disabled="busy || row.state === 'STOPPING'" @click="toggle(row)">{{ $tp(row.enabled ? '停用' : '启用') }}</el-button>
+            <el-button link type="danger" :disabled="busy" @click="remove(row)">{{ $tp('删除') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -76,7 +75,7 @@
 </template>
 <script setup>
 import { computed, ref, onMounted, onUnmounted } from 'vue'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { translatePhrase as t } from '@/i18n'
 import { cloudDevice } from '@/api/cloudDevice'
 import { cloudError } from '@/api/cloudAi'
@@ -96,7 +95,7 @@ const emit = defineEmits(['summary', 'evidence'])
 const preview = ref(null)
 
 const rows = ref([]), editing = ref(null), busy = ref(false), error = ref('')
-const states = { DISABLED: '已停用', QUEUED: '排队中', CONNECTING: '正在连接视频源', RUNNING: '检测中',
+const states = { DISABLED: '已停用', QUEUED: '待启动', CONNECTING: '正在连接视频源', RUNNING: '检测中',
   UNCERTAIN: '证据不足', ERROR: '异常，等待重试', STOPPING: '停止中' }
 let timer, sequence = 0
 const identity = authManager.getIdentitySnapshot()
@@ -107,13 +106,6 @@ function policy(row) {
   if (row.inputMode !== 'FRAMES') return threshold
   const cadence = row.targetIntervalMs > 0 ? t('目标间隔 {seconds} 秒', { seconds: row.targetIntervalMs / 1000 }) : t('自动送检')
   return threshold + ' · ' + cadence
-}
-function delay(row) {
-  if (!row.enabled) return ''
-  const notices = []
-  if (Number(row.delaySeconds) >= 3) notices.push(t('分析延迟约 {seconds} 秒', { seconds: row.delaySeconds }))
-  if (Number(row.missedWindows) > 0) notices.push(t('积压超限，{count} 段未分析', { count: row.missedWindows }))
-  return notices.join(' · ')
 }
 function notifySummary() {
   emit('summary', { total: rows.value.length, running: runningCount.value })
@@ -138,6 +130,26 @@ async function toggle(row) {
       { confirmButtonText: t('确认'), cancelButtonText: t('取消') })
     if (!authManager.isIdentityCurrent(identity)) return
     await cloudDevice.changeVision(row, { enabled: !row.enabled })
+    await load()
+  } catch (e) { if (!['cancel','close'].includes(e)) error.value = cloudError(e) }
+  finally { busy.value = false }
+}
+async function remove(row) {
+  busy.value = true
+  try {
+    const notice = row.enabled || row.state === 'STOPPING'
+      ? '删除后将自动停用该大模型检测规则，历史告警与证据仍会保留，是否继续？'
+      : '删除该大模型检测规则？历史告警与证据仍会保留。'
+    await ElMessageBox.confirm(t(notice), t('删除规则'), {
+      confirmButtonText: t('删除'),
+      cancelButtonText: t('取消'),
+      type: 'warning',
+      confirmButtonClass: 'el-button--danger'
+    })
+    if (!authManager.isIdentityCurrent(identity)) return
+    await cloudDevice.deleteVision(row)
+    if (preview.value?.id === row.id) preview.value = null
+    ElMessage.success(t('规则已删除'))
     await load()
   } catch (e) { if (!['cancel','close'].includes(e)) error.value = cloudError(e) }
   finally { busy.value = false }
@@ -269,7 +281,6 @@ defineExpose({ load })
   color: #1f2329;
 }
 .square-rule .policy { display: block; }
-small.delay { display: block; color: var(--el-color-warning-dark-2); }
 small { color: var(--el-text-color-secondary); font-size: 12px; }
 .el-table small { display: block; line-height: 1.5; margin-top: 4px; }
 .vision-rules :deep(.el-table__body .cell:has(>small)) { display: block; }

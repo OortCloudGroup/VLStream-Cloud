@@ -56,7 +56,7 @@
             <el-button link type="primary" @click="loadLatest">{{ $tp('重试') }}</el-button>
           </p>
           <template v-else-if="latest?.eventId">
-            <p>{{ detectionClassLabel(latest.eventType, currentLocale) || $tp('检测事件') }}
+            <p>{{ cloudEventTitle(latest, currentLocale, detectionClassLabel, translatePhrase) || $tp('检测事件') }}
               <el-tag v-if="latest.reviewPending" size="small" type="warning">{{ $tp(reviewStatus(latest.reviewStatus)) }}</el-tag>
             </p>
             <time>{{ formatTime(Number(latest.detectedAt), currentLocale) }}</time>
@@ -72,8 +72,9 @@
 <script setup>
 import { computed, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
 import { VideoCamera, VideoPlay, Picture, Refresh } from '@element-plus/icons-vue'
-import { currentLocale, translateUiMessage } from '@/i18n'
+import { currentLocale, translatePhrase, translateUiMessage } from '@/i18n'
 import { detectionClassLabel } from '@/i18n/detectionClasses'
+import { cloudEventTitle } from './cloudEventDisplay.mjs'
 import { cloudDevice } from '@/api/cloudDevice'
 import { cloudAi } from '@/api/cloudAi'
 import { authManager } from '@/utils/auth'

@@ -96,23 +96,24 @@ test('manual settings reject out of range values before creating rules', async (
   assert.equal(vm.writes[0].confidencePercent, 100)
 })
 
+const rules = readFileSync(new URL('../src/views/DecisionAI/cloudAi/CloudVisionRules.vue', import.meta.url), 'utf8')
+
 test('list shows the target only on frame models, including defaults for legacy settings', () => {
-  const rules = readFileSync(new URL('../src/views/DecisionAI/cloudAi/CloudVisionRules.vue', import.meta.url), 'utf8')
   const t = (label, values) => label.replace(/\{(\w+)\}/g, (_, key) => values[key])
-  const policy = new Function('t', rules.slice(rules.indexOf('function policy('), rules.indexOf('function delay(')) +
+  const policy = new Function('t', rules.slice(rules.indexOf('function policy('), rules.indexOf('function notifySummary(')) +
     '\nreturn policy')(t)
   assert.equal(policy({ inputMode: 'VIDEO', targetIntervalMs: 1300 }), '告警阈值 80%')
   assert.equal(policy({ inputMode: 'FRAMES', targetIntervalMs: 0 }), '告警阈值 80% · 自动送检')
   assert.equal(policy({ inputMode: 'FRAMES', confidencePercent: 91, targetIntervalMs: 1500 }), '告警阈值 91% · 目标间隔 1.5 秒')
 })
 
-test('continuous analysis distinguishes normal processing, delay and overload without warnings on stopped rules', () => {
-  const rules = readFileSync(new URL('../src/views/DecisionAI/cloudAi/CloudVisionRules.vue', import.meta.url), 'utf8')
-  const t = (label, values) => label.replace(/\{(\w+)\}/g, (_, key) => values[key])
-  const delay = new Function('t', rules.slice(rules.indexOf('function delay('), rules.indexOf('async function load(')) +
-    '\nreturn delay')(t)
-  assert.equal(delay({ enabled: true, delaySeconds: 1 }), '')
-  assert.equal(delay({ enabled: true, delaySeconds: 8 }), '分析延迟约 8 秒')
-  assert.equal(delay({ enabled: true, delaySeconds: 72, missedWindows: 4 }), '分析延迟约 72 秒 · 积压超限，4 段未分析')
-  assert.equal(delay({ enabled: false, delaySeconds: 72, missedWindows: 4 }), '')
+test('cloud rules, video square and playback show rule status without clip queue diagnostics', () => {
+  const playback = readFileSync(new URL('../src/views/DecisionAI/cloudAi/CloudDetectionPlayback.vue', import.meta.url), 'utf8')
+  for (const view of [rules, playback]) {
+    assert.doesNotMatch(view, /missedWindows|delaySeconds|分析延迟|积压超限|排队中/)
+    assert.match(view, /row\.message/)
+    assert.match(view, /row\.lastCheck/)
+  }
+  assert.match(rules, /QUEUED: '待启动'/)
+  assert.match(rules, /ERROR: '异常，等待重试'/)
 })

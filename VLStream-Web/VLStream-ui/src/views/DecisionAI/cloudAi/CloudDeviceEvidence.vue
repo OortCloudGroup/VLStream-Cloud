@@ -1,8 +1,8 @@
 <template>
     <div v-loading="loading" class="cloud-ai-evidence-detail">
         <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link type="primary" @click="load">{{ $tp("重新加载") }}</el-button></el-alert>
-        <template v-if="event"><div class="cloud-ai-inline" style="margin-bottom:20px"><el-tag>{{ detectionClassLabel(event.event_type, currentLocale) }}</el-tag><span>{{ event.detail.cameraName }} · {{ event.detail.modelName }}</span><span class="cloud-ai-secondary">{{ formatTime(event.detected_at, currentLocale) }}</span></div>
-            <div class="cloud-ai-evidence"><figure v-for="(label, role) in (event.detail.source === 'CLOUD_VISION' ? { original: '原始画面' } : { annotated: '算法标框', original: '原始画面' })" :key="role"><el-image v-if="event.media[role]" :src="event.media[role]" :preview-src-list="[event.media[role]]" fit="contain" style="width:100%;aspect-ratio:16/9;background:#152033;border-radius:6px"><template #error><span class="cloud-ai-help">{{ $tp("图片暂不可用，请刷新") }}</span></template></el-image><el-empty v-else :description="$tp('{label}暂不可用', { label: $tp(label) })" :image-size="55" /><figcaption>{{ $tp(label) }}</figcaption></figure></div>
+        <template v-if="event"><div class="cloud-ai-inline" style="margin-bottom:20px"><el-tag>{{ cloudEventTitle(event, currentLocale, detectionClassLabel, translatePhrase) }}</el-tag><span>{{ event.detail.cameraName }} · {{ event.detail.modelName }}</span><span class="cloud-ai-secondary">{{ formatTime(event.detected_at, currentLocale) }}</span></div>
+            <div class="cloud-ai-evidence" :class="{ 'cloud-ai-evidence--single': event.detail.source === 'CLOUD_VISION' }"><figure v-for="(label, role) in (event.detail.source === 'CLOUD_VISION' ? { original: '原始画面' } : { annotated: '算法标框', original: '原始画面' })" :key="role"><el-image v-if="event.media[role]" :src="event.media[role]" :preview-src-list="[event.media[role]]" fit="contain" style="width:100%;aspect-ratio:16/9;background:#152033;border-radius:6px"><template #error><span class="cloud-ai-help">{{ $tp("图片暂不可用，请刷新") }}</span></template></el-image><el-empty v-else :description="$tp('{label}暂不可用', { label: $tp(label) })" :image-size="55" /><figcaption>{{ $tp(label) }}</figcaption></figure></div>
             <section class="cloud-ai-section"><h3>{{ $tp("告警录像") }} <el-tag size="small" :type="event.media_state === 'READY' ? 'success' : event.media_state === 'FAILED' ? 'danger' : 'warning'">{{ $tp(mediaLabels[event.media_state] || event.media_state) }}</el-tag></h3><video v-if="event.media.video" :key="event.media.video" class="cloud-ai-video" :src="event.media.video" controls preload="metadata" playsinline @error="videoError = true" /><p v-if="videoError" class="cloud-ai-error">{{ $tp("视频暂无法播放，请刷新证据或检查存储服务。") }}</p><p v-if="event.media_state === 'PENDING'" class="cloud-ai-note">{{ $tp("正在生成告警后的视频，完成后会补齐到这条事件。") }}<el-button link type="primary" @click="load">{{ $tp("刷新证据") }}</el-button></p><p v-else-if="event.media_state === 'FAILED'" class="cloud-ai-error">{{ translateUiMessage(event.detail.mediaError || '录像生成失败，截图与检测结果已保留。') }}</p><p v-else-if="event.detail.source !== 'CLOUD_VISION'" class="cloud-ai-help">{{ $tp("请求前") }} {{ event.detail.requestedPreSeconds }} {{ $tp("秒 / 后") }} {{ event.detail.requestedPostSeconds }} {{ $tp("秒；实际前") }} {{ Number(event.detail.actualPreSeconds || 0).toFixed(1) }} {{ $tp("秒 / 后") }} {{ Number(event.detail.actualPostSeconds || 0).toFixed(1) }} {{ $tp("秒。") }}{{ event.media_state === 'PARTIAL' ? $tp('启动时间或视频中断导致片段不完整。') : '' }}</p></section>
             <section v-if="event.detail.source === 'CLOUD_VISION'" class="cloud-ai-section">
                 <h3>{{ $tp('告警条件') }}</h3>
@@ -38,11 +38,12 @@
     </div>
 </template>
 <script setup>
-import { currentLocale, translateUiMessage } from '@/i18n'
+import { currentLocale, translatePhrase, translateUiMessage } from '@/i18n'
 import { detectionClassLabel } from '@/i18n/detectionClasses'
 import { ref, watch, onUnmounted } from 'vue'
 import { cloudError } from '@/api/cloudAi'
 import { cloudDevice } from '@/api/cloudDevice'
+import { cloudEventTitle } from './cloudEventDisplay.mjs'
 import { formatTime } from './presentation'
 import { reviewStatus } from './cloudReview.mjs'
 import './cloud-ai.css'

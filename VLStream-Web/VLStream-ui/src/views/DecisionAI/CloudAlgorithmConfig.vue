@@ -129,11 +129,12 @@
             <el-table-column :label="$tp('运行状态')" min-width="175">
               <template #default="{ row }"><el-tag size="small" :type="stateTagType(row.state)">{{ $tp(states[row.state] || '等待应用') }}</el-tag><small>{{ translateUiMessage(row.message) }}</small></template>
             </el-table-column>
-            <el-table-column :label="$tp('操作')" width="224" fixed="right">
+            <el-table-column :label="$tp('操作')" width="274" fixed="right">
               <template #default="{row}">
                 <el-button link type="primary" :icon="VideoPlay" @click="preview = row">{{ $tp('播放') }}</el-button>
                 <el-button link type="primary" @click="calibrating = row">{{ $tp('通行规则') }}</el-button>
-                <el-button link :type="row.enabled ? 'danger' : 'primary'" @click="toggle(row)">{{ $tp(row.enabled ? '停用' : '启用') }}</el-button>
+                <el-button link :type="row.enabled ? 'danger' : 'primary'" :disabled="deletingBindingId === row.id" @click="toggle(row)">{{ $tp(row.enabled ? '停用' : '启用') }}</el-button>
+                <el-button link type="danger" :disabled="deletingBindingId === row.id" @click="removeBinding(row)">{{ $tp('删除') }}</el-button>
               </template>
             </el-table-column>
             <template #empty><el-empty :image-size="68" :description="$tp('暂无 YOLO 检测配置，可在「摄像机」页签配置')" /></template>
@@ -146,48 +147,175 @@
     </template>
     <PassageReport v-else-if="tab === 'passages'" />
     <template v-else>
-      <div class="config-toolbar config-toolbar--split">
-        <el-input v-model="eventSearch" class="keyword-input" clearable :placeholder="$tp('事件、摄像机、区域或车辆类别')" @keyup.enter="searchEvents" @clear="searchEvents" />
-        <div class="config-toolbar-actions">
-          <el-button type="primary" @click="searchEvents">{{ $tp('搜索') }}</el-button>
-          <el-button @click="loadEvents">{{ $tp('刷新事件') }}</el-button>
+      <section class="rule-card event-card">
+        <div class="rule-card-head event-card-head">
+          <div class="rule-card-title-group">
+            <span class="rule-card-icon rule-card-icon--event" aria-hidden="true">
+              <svg viewBox="0 0 18 18" fill="none">
+                <path d="M9 2.75L15.1 13.4C15.54 14.17 14.98 15.12 14.1 15.12H3.9C3.02 15.12 2.46 14.17 2.9 13.4L9 2.75Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+                <path d="M9 6.8V10.1" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" />
+                <circle cx="9" cy="12.5" r="0.95" fill="currentColor" />
+              </svg>
+            </span>
+            <div class="rule-card-heading">
+              <div class="rule-card-title-row">
+                <h3>{{ $tp('检测事件') }}</h3>
+                <span class="rule-count-pill">{{ eventTotal }}</span>
+              </div>
+              <p class="rule-card-desc">{{ $tp('汇总 YOLO 检测与大模型检测告警，点击缩略图可放大预览画面。') }}</p>
+            </div>
+          </div>
+          <div class="event-search-bar">
+            <el-input
+              v-model="eventSearch"
+              class="event-keyword-input"
+              clearable
+              :prefix-icon="Search"
+              :placeholder="$tp('事件、摄像机、区域或车辆类别')"
+              @keyup.enter="searchEvents"
+              @clear="searchEvents"
+            />
+            <el-button type="primary" @click="searchEvents">{{ $tp('搜索') }}</el-button>
+            <el-button :icon="Refresh" @click="loadEvents">{{ $tp('刷新事件') }}</el-button>
+          </div>
         </div>
-      </div>
-      <el-table :data="eventRows" stripe>
-        <el-table-column :label="$tp('告警画面')" width="150"><template #default="{row}"><el-image v-if="row.media?.annotated" :src="row.media.annotated" fit="contain" style="width:120px;height:70px" :preview-src-list="[row.media.annotated]" preview-teleported /></template></el-table-column>
-        <el-table-column :label="$tp('事件 / 摄像机')" min-width="200">
-          <template #default="{ row }">
-            {{ detectionClassLabel(row.event_type, currentLocale) }}
-            <small>{{ row.detail.cameraName }} · {{ row.detail.modelName }}</small>
-            <small v-if="row.alertZones" class="zone-summary" data-i18n-ignore :title="row.alertZones">
-              {{ $tp('告警区域') }} · {{ row.alertZones }}
-            </small>
+
+        <el-table class="rule-card-table event-list-table" :data="eventRows" stripe row-key="eventId">
+          <el-table-column :label="$tp('告警画面')" width="152">
+            <template #default="{ row }">
+              <div class="event-thumb-frame" :class="{ 'is-empty': !row.media?.annotated }">
+                <template v-if="row.media?.annotated">
+                  <el-image
+                    class="event-thumb-image"
+                    :src="row.media.annotated"
+                    fit="contain"
+                    :preview-src-list="[row.media.annotated]"
+                    preview-teleported
+                  >
+                    <template #error>
+                      <span class="event-thumb-fallback" aria-hidden="true"><el-icon><Picture /></el-icon></span>
+                    </template>
+                  </el-image>
+                  <span class="event-thumb-zoom" aria-hidden="true"><el-icon><ZoomIn /></el-icon></span>
+                </template>
+                <span v-else class="event-thumb-fallback" aria-hidden="true"><el-icon><Picture /></el-icon></span>
+              </div>
+            </template>
+          </el-table-column>
+
+          <el-table-column :label="$tp('事件 / 摄像机')" min-width="340">
+            <template #default="{ row }">
+              <div class="event-info-cell">
+                <div class="event-title-row">
+                  <span
+                    class="event-engine-dot"
+                    :class="isCloudVisionEvent(row) ? 'is-vision' : 'is-yolo'"
+                    aria-hidden="true"
+                  ></span>
+                  <strong class="event-title">{{ formatEventTitle(row) }}</strong>
+                  <span
+                    v-if="isCloudVisionEvent(row) && cloudVisionConfidenceText(row.detail)"
+                    class="event-chip event-chip--vision"
+                    data-i18n-ignore
+                  >
+                    {{ cloudVisionConfidenceText(row.detail) }}
+                  </span>
+                  <span v-else-if="!isCloudVisionEvent(row)" class="event-chip event-chip--yolo" data-i18n-ignore>YOLO</span>
+                </div>
+
+                <p
+                  v-if="cloudEventConditionSummary(row)"
+                  class="event-condition"
+                  data-i18n-ignore
+                  :title="cloudEventConditionSummary(row)"
+                >
+                  {{ cloudEventConditionSummary(row) }}
+                </p>
+                <p
+                  v-else-if="row.alertZones"
+                  class="event-condition event-condition--zone"
+                  data-i18n-ignore
+                  :title="row.alertZones"
+                >
+                  <span class="event-zone-label">{{ $tp('告警区域') }}</span>{{ row.alertZones }}
+                </p>
+
+                <div class="event-meta-row">
+                  <span class="event-meta-camera" data-i18n-ignore :title="row.detail?.cameraName">
+                    <el-icon aria-hidden="true"><VideoCamera /></el-icon>
+                    <span>{{ row.detail?.cameraName || '—' }}</span>
+                  </span>
+                  <span v-if="row.detail?.modelName" class="event-meta-sep" aria-hidden="true">·</span>
+                  <span v-if="row.detail?.modelName" class="event-meta-model" data-i18n-ignore :title="row.detail.modelName">
+                    {{ row.detail.modelName }}
+                  </span>
+                </div>
+              </div>
+            </template>
+          </el-table-column>
+
+          <el-table-column :label="$tp('时间')" width="184">
+            <template #default="{ row }">
+              <span class="event-time">{{ formatTime(row.detected_at, currentLocale) }}</span>
+            </template>
+          </el-table-column>
+
+          <el-table-column v-if="canReview" :label="$tp('大模型复核')" width="164">
+            <template #default="{ row }">
+              <button
+                v-if="row.reviewTaskId"
+                type="button"
+                class="event-review-pill"
+                :class="'is-' + reviewStatusTone(row.reviewStatus)"
+                @click="showReview(row)"
+              >
+                <span>{{ $tp(reviewStatus(row.reviewStatus)) }}</span>
+                <el-icon aria-hidden="true"><ArrowRight /></el-icon>
+              </button>
+              <span v-else-if="isCloudVisionEvent(row)" class="event-source-pill">
+                <span class="event-source-pill-dot" aria-hidden="true"></span>
+                {{ $tp('大模型检测') }}
+              </span>
+              <span v-else class="event-muted-text">{{ $tp('未开启') }}</span>
+            </template>
+          </el-table-column>
+
+          <el-table-column :label="$tp('处置状态')" width="124">
+            <template #default="{ row }">
+              <span v-if="row.reviewPending" class="event-muted-text">—</span>
+              <span v-else class="event-status-pill" :class="'is-' + eventStatusMeta(row.event_status).tone">
+                <span class="event-status-dot" aria-hidden="true"></span>
+                {{ $tp(eventStatusMeta(row.event_status).label) }}
+              </span>
+            </template>
+          </el-table-column>
+
+          <el-table-column :label="$tp('操作')" width="176" fixed="right">
+            <template #default="{ row }">
+              <div class="event-row-actions">
+                <el-button link type="primary" @click="evidenceId = row.eventId">{{ $tp('查看证据') }}</el-button>
+                <el-button v-if="!row.reviewPending" link type="primary" @click="handleEvent(row)">{{ $tp('前往处置') }}</el-button>
+                <el-button v-else-if="canReview" link type="primary" @click="showReview(row)">{{ $tp('复核详情') }}</el-button>
+              </div>
+            </template>
+          </el-table-column>
+
+          <template #empty>
+            <el-empty :image-size="68" :description="$tp('暂无检测事件，启用算法后将在此显示真实告警')" />
           </template>
-        </el-table-column>
-        <el-table-column :label="$tp('时间')" min-width="170"><template #default="{row}">{{ formatTime(row.detected_at, currentLocale) }}</template></el-table-column>
-        <el-table-column v-if="canReview" :label="$tp('大模型复核')" width="145">
-          <template #default="{ row }">
-            <el-button v-if="row.reviewTaskId" link :type="reviewColor(row.reviewStatus)" @click="showReview(row)">
-              {{ $tp(reviewStatus(row.reviewStatus)) }}<el-icon><ArrowRight /></el-icon>
-            </el-button>
-            <span v-else class="toolbar-note">{{ $tp(row.detail.source === 'CLOUD_VISION' ? '大模型检测' : '未开启') }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="$tp('处置状态')" width="120">
-          <template #default="{row}">{{ row.reviewPending ? '—' : $tp(({pending:'待处理',processing:'正在处理',completed:'已完成',closed:'已关闭'})[row.event_status] || row.event_status) }}</template>
-        </el-table-column>
-        <el-table-column :label="$tp('操作')" width="180" fixed="right">
-          <template #default="{row}">
-            <el-button link type="primary" @click="evidenceId=row.eventId">{{ $tp('查看证据') }}</el-button>
-            <el-button v-if="!row.reviewPending" link type="primary" @click="handleEvent(row)">{{ $tp('前往处置') }}</el-button>
-            <el-button v-else-if="canReview" link type="primary" @click="showReview(row)">{{ $tp('复核详情') }}</el-button>
-          </template>
-        </el-table-column>
-        <template #empty><el-empty :description="$tp('暂无检测事件，启用算法后将在此显示真实告警')" /></template>
-      </el-table>
-      <footer class="config-footer config-footer--end">
-        <el-pagination v-model:current-page="eventPage" background :total="eventTotal" :page-size="20" layout="total, prev, pager, next" @current-change="handleEventPageChange" />
-      </footer>
+        </el-table>
+
+        <footer v-if="eventTotal > 0" class="rule-card-footer">
+          <el-pagination
+            v-model:current-page="eventPage"
+            background
+            :total="eventTotal"
+            :page-size="20"
+            layout="total, prev, pager, next"
+            @current-change="handleEventPageChange"
+          />
+        </footer>
+      </section>
     </template>
     <el-dialog v-if="reviewing.length && canReview" :model-value="true" append-to-body width="min(540px, 94vw)" align-center
       :title="$tp(reviewing.length > 1 ? '批量设置复核' : '大模型复核')" :close-on-click-modal="!reviewSaving"
@@ -270,7 +398,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { cloudAi, cloudError } from '@/api/cloudAi'
 import { cloudDevice } from '@/api/cloudDevice'
-import { ArrowRight, EditPen, Refresh, VideoPlay, View } from '@element-plus/icons-vue'
+import { ArrowRight, EditPen, Picture, Refresh, Search, VideoCamera, VideoPlay, View, ZoomIn } from '@element-plus/icons-vue'
 import { authManager } from '@/utils/auth'
 import { canAccessPage } from '@/utils/menuAccess.mjs'
 import { menuPermissions } from '@/utils/menuAccessState'
@@ -280,6 +408,7 @@ import CloudVisionEditor from './cloudAi/CloudVisionEditor.vue'
 import CloudCameraList from './cloudAi/CloudCameraList.vue'
 import CloudReviewEditor from './cloudAi/CloudReviewEditor.vue'
 import { newBindingReviews, reviewDraft, reviewPayload, reviewStatus, validReview } from './cloudAi/cloudReview.mjs'
+import { cloudEventConditionSummary, cloudEventSearchClass, cloudEventTitle, cloudVisionConfidenceText, eventStatusMeta, isCloudVisionEvent, reviewStatusTone } from './cloudAi/cloudEventDisplay.mjs'
 import AudioMonitorPanel from './cloudAi/AudioMonitorPanel.vue'
 import CloudDetectionPlayback from './cloudAi/CloudDetectionPlayback.vue'
 import CloudDeviceEvidence from './cloudAi/CloudDeviceEvidence.vue'
@@ -311,9 +440,6 @@ function modelText(row) {
   const model = reviewOptions.value.find(item => String(item.id) === row.reviewProviderId)
   if (!model) return reviewLoading.value ? '…' : translatePhrase('不可用')
   return model.modelName + (model.available ? '' : ' · ' + translatePhrase('不可用'))
-}
-function reviewColor(status) {
-  return ({ CONFIRMED: 'success', REJECTED: 'info', MANUAL_REVIEW: 'warning', ERROR: 'danger' })[status] || 'primary'
 }
 function showReview(row) {
   router.push({ path: '/llm-review-tasks', query: { taskId: row.reviewTaskId } })
@@ -369,7 +495,7 @@ watch(canReview, allowed => {
 }, { immediate: true })
 const states={DISABLED:'已停用',QUEUED:'排队中',PREPARING:'准备中',RUNNING:'检测中',DEGRADED:'部分异常',UNKNOWN:'状态待确认',STOPPING:'停止中',CANCELLED:'已停止',FAILED:'异常，等待重试'}
 const stateTagType = state => ({ RUNNING: 'success', FAILED: 'danger', DEGRADED: 'warning', DISABLED: 'info', CANCELLED: 'info' })[state] || 'primary'
-const tab=ref('devices'),error=ref(''),bindings=ref([]),bindingPage=ref(1),bindingTotal=ref(0)
+const tab=ref('devices'),error=ref(''),bindings=ref([]),bindingPage=ref(1),bindingTotal=ref(0),deletingBindingId=ref(null)
 watch([tab, mode], () => { preview.value = null })
 const yoloRunningCount = computed(() => bindings.value.filter(row => row.state === 'RUNNING').length)
 const opened=ref(false),targets=ref([]),nodes=ref([]),nodeId=ref(null),models=ref([]),chosen=ref([]),modelSearch=ref(''),formError=ref(''),saving=ref(false),preparing=ref(false),checking=ref(false),sampleFps=ref(2),preSeconds=ref(5),postSeconds=ref(10)
@@ -409,12 +535,13 @@ function searchEvents() {
 function zoneNames(zones) {
   return zones.map(zone => zone.name).join(' · ')
 }
+const formatEventTitle = row => cloudEventTitle(row, currentLocale.value, detectionClassLabel, translatePhrase)
 async function loadEvents() {
   const seq = ++eventGeneration
   try {
     const data = await cloudDevice.events({
       page: eventPage.value, size: 20, search: appliedSearch || undefined,
-      detectionClass: detectionClassForSearch(appliedSearch, currentLocale.value)
+      detectionClass: cloudEventSearchClass(appliedSearch, currentLocale.value, detectionClassForSearch)
     })
     if (seq !== eventGeneration) return
     eventRows.value = data.records.map(row => {
@@ -539,6 +666,34 @@ async function save(enabled){
   }catch(e){if(!['cancel','close'].includes(e))formError.value=cloudError(e)}finally{saving.value=false}
 }
 async function toggle(row){try{await ElMessageBox.confirm(translatePhrase(row.enabled?'停用此算法？同一GPU的其他配置将有序重连继续检测。':'启用此算法并合并到GPU检测？'),translatePhrase('确认配置'),{confirmButtonText:translatePhrase('确认'),cancelButtonText:translatePhrase('取消')});await cloudDevice.toggle(row);await loadBindings()}catch(e){if(!['cancel','close'].includes(e))error.value=cloudError(e)}}
+async function removeBinding(row) {
+  if (deletingBindingId.value) return
+  const identity = authManager.getIdentitySnapshot()
+  deletingBindingId.value = row.id
+  try {
+    const notice = row.enabled
+      ? '删除后将自动停用此算法，同一 GPU 的其他配置将有序重连继续检测，历史告警与通行日报仍会保留，是否继续？'
+      : '删除此算法配置？历史告警与通行日报仍会保留。'
+    await ElMessageBox.confirm(translatePhrase(notice), translatePhrase('删除规则'), {
+      confirmButtonText: translatePhrase('删除'),
+      cancelButtonText: translatePhrase('取消'),
+      type: 'warning',
+      confirmButtonClass: 'el-button--danger'
+    })
+    if (!authManager.isIdentityCurrent(identity)) return
+    await cloudDevice.deleteBinding(row)
+    checked.value = checked.value.filter(item => item.id !== row.id)
+    if (preview.value?.id === row.id) preview.value = null
+    if (calibrating.value?.id === row.id) calibrating.value = null
+    if (bindings.value.length === 1 && bindingPage.value > 1) bindingPage.value--
+    ElMessage.success(translatePhrase('规则已删除'))
+    await loadBindings()
+  } catch (e) {
+    if (!['cancel', 'close'].includes(e)) error.value = cloudError(e)
+  } finally {
+    deletingBindingId.value = null
+  }
+}
 function pollVisual() {
   if (activeGpu.value && Date.now() - checkedAt >= (gpuReady.value ? 30000 : 10000)) refreshGpu()
   if (tab.value === 'bindings' && !reviewing.value.length && (!checked.value.length || preview.value)) {
@@ -678,6 +833,330 @@ onUnmounted(() => {
 .rule-card-icon--yolo {
   background: linear-gradient(135deg, #4086f5 0%, #2563eb 100%);
   box-shadow: 0 4px 10px -2px rgba(64, 134, 245, 0.34);
+}
+.rule-card-icon--event {
+  background: linear-gradient(135deg, #3b82f6 0%, #4f46e5 100%);
+  box-shadow: 0 4px 10px -2px rgba(59, 130, 246, 0.32);
+}
+.event-card {
+  margin-top: 4px;
+}
+.event-card-head {
+  gap: 12px 18px;
+}
+.event-search-bar {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.event-search-bar :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+.event-keyword-input {
+  width: 280px;
+  max-width: 100%;
+}
+.rule-card-table.event-list-table :deep(td.el-table__cell) {
+  padding: 13px 0;
+  vertical-align: middle;
+}
+.rule-card-table.event-list-table :deep(th.el-table__cell:first-child .cell),
+.rule-card-table.event-list-table :deep(td.el-table__cell:first-child .cell) {
+  padding-left: 18px;
+}
+.rule-card-table.event-list-table :deep(th.el-table__cell:last-child .cell),
+.rule-card-table.event-list-table :deep(td.el-table__cell:last-child .cell) {
+  padding-right: 18px;
+}
+.rule-card-table.event-list-table :deep(.el-table__body .cell) {
+  display: block;
+}
+.event-thumb-frame {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 124px;
+  height: 70px;
+  border-radius: 9px;
+  overflow: hidden;
+  background: #0f172a;
+  border: 1px solid #dbe3ef;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+.event-thumb-frame:not(.is-empty):hover {
+  border-color: #93c5fd;
+  box-shadow: 0 6px 14px -6px rgba(37, 99, 235, 0.35);
+  transform: translateY(-1px);
+}
+.event-thumb-frame.is-empty {
+  background: #f1f5f9;
+  border-style: dashed;
+}
+.event-thumb-image {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.event-thumb-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: #94a3b8;
+  font-size: 20px;
+}
+.event-thumb-zoom {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.68);
+  color: #f8fafc;
+  font-size: 12px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+}
+.event-thumb-frame:hover .event-thumb-zoom {
+  opacity: 1;
+}
+.event-info-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.event-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+}
+.event-engine-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.event-engine-dot.is-vision {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.14);
+}
+.event-engine-dot.is-yolo {
+  background: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.14);
+}
+.event-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #1f2329;
+  letter-spacing: -0.01em;
+}
+.event-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.01em;
+}
+.event-chip--vision {
+  background: #ecfdf5;
+  color: #059669;
+  border: 1px solid rgba(16, 185, 129, 0.22);
+}
+.event-chip--yolo {
+  background: #eff6ff;
+  color: #2563eb;
+  border: 1px solid rgba(59, 130, 246, 0.2);
+}
+.event-condition {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #334155;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.event-condition--zone {
+  color: #475569;
+}
+.event-zone-label {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 11px;
+  font-weight: 500;
+}
+.event-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #64748b;
+}
+.event-meta-camera {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  color: #475569;
+  font-weight: 500;
+}
+.event-meta-camera .el-icon {
+  flex: none;
+  font-size: 13px;
+  color: #94a3b8;
+}
+.event-meta-camera span,
+.event-meta-model {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.event-meta-sep {
+  color: #cbd5e1;
+  flex: none;
+}
+.event-time {
+  font-size: 12.5px;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.event-review-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: filter 0.14s ease, box-shadow 0.14s ease;
+}
+.event-review-pill .el-icon {
+  font-size: 12px;
+}
+.event-review-pill:hover {
+  filter: brightness(0.96);
+  box-shadow: 0 0 0 1px currentColor;
+}
+.event-review-pill.is-success {
+  background: #ecfdf5;
+  color: #059669;
+  border-color: rgba(16, 185, 129, 0.22);
+}
+.event-review-pill.is-warning {
+  background: #fffbeb;
+  color: #b45309;
+  border-color: rgba(245, 158, 11, 0.28);
+}
+.event-review-pill.is-danger {
+  background: #fef2f2;
+  color: #dc2626;
+  border-color: rgba(239, 68, 68, 0.24);
+}
+.event-review-pill.is-muted {
+  background: #f1f5f9;
+  color: #475569;
+  border-color: #e2e8f0;
+}
+.event-review-pill.is-primary {
+  background: #eff6ff;
+  color: #2563eb;
+  border-color: rgba(59, 130, 246, 0.22);
+}
+.event-source-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: #f0fdf4;
+  border: 1px solid rgba(16, 185, 129, 0.2);
+  color: #047857;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.event-source-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #10b981;
+}
+.event-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.event-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.event-status-pill.is-primary {
+  background: #eff6ff;
+  color: #2563eb;
+}
+.event-status-pill.is-warning {
+  background: #fffbeb;
+  color: #b45309;
+}
+.event-status-pill.is-success {
+  background: #ecfdf5;
+  color: #059669;
+}
+.event-status-pill.is-muted {
+  background: #f1f5f9;
+  color: #64748b;
+}
+.event-muted-text {
+  color: #94a3b8;
+  font-size: 12.5px;
+}
+.event-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
 }
 .rule-card-heading { min-width: 0; }
 .rule-card-title-row {

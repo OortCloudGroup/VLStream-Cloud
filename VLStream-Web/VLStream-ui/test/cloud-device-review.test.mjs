@@ -6,6 +6,7 @@ import { computed, reactive, ref, watch, effectScope } from 'vue'
 import { parse, compileScript, compileTemplate } from 'vue/compiler-sfc'
 import { detectionClassForSearch, detectionClassLabel } from '../src/i18n/detectionClasses.js'
 import * as review from '../src/views/DecisionAI/cloudAi/cloudReview.mjs'
+import * as eventDisplay from '../src/views/DecisionAI/cloudAi/cloudEventDisplay.mjs'
 
 const options = [
   { id: '-1', visionProvider: true, available: true, modelName: 'Qwen3-VL' },
@@ -88,8 +89,8 @@ test('drawer hides the off-state hint and explains the current detection rule wh
 function mount(t, overrides = {}) {
   const calls = []
   const deps = {
-    CloudVisionRules: {}, CloudVisionEditor: {}, CloudCameraList: {}, CloudReviewEditor: {}, AudioMonitorPanel: {}, CloudDeviceEvidence: {}, CloudDetectionPlayback: {}, VideoPlay: {}, LineCrossingDialog: {}, PassageReport: {},
-    ...review, detectionClassForSearch, currentLocale: ref('zh-CN'), computed, ref, watch, onMounted() {}, onUnmounted() {}, useRouter: () => ({}),
+    CloudVisionRules: {}, CloudVisionEditor: {}, CloudCameraList: {}, CloudReviewEditor: {}, AudioMonitorPanel: {}, CloudDeviceEvidence: {}, CloudDetectionPlayback: {}, VideoPlay: {}, Picture: {}, Refresh: {}, Search: {}, VideoCamera: {}, ZoomIn: {}, LineCrossingDialog: {}, PassageReport: {},
+    ...review, ...eventDisplay, detectionClassForSearch, detectionClassLabel, currentLocale: ref('zh-CN'), computed, ref, watch, onMounted() {}, onUnmounted() {}, useRouter: () => ({}),
     canAccessPage: () => true, menuPermissions: ref([]), translatePhrase: text => text,
     cloudError: error => error.message, ElMessage: { success() {} }, ElMessageBox: { confirm: async () => true },
     authManager: { getIdentitySnapshot: () => 1, isIdentityCurrent: () => true },
@@ -272,4 +273,28 @@ test('only a visible YOLO drawer retries failed checks, and checks stop during a
   page.pollVisual()
   await flush()
   assert.equal(count, 3)
+})
+
+test('deleting a YOLO binding confirms, calls deleteBinding, clears active drawers and steps back from an empty page', async t => {
+  const deleted = []
+  let reloaded = 0
+  const { page } = mount(t, {
+    cloudDevice: {
+      deleteBinding: async row => { deleted.push(row.id) },
+      list: async () => { reloaded++; return { records: [], total: 0 } }
+    }
+  })
+  const row = { id: 'b-1', revision: 4, enabled: true }
+  page.bindings.value = [row]
+  page.bindingPage.value = 2
+  page.checked.value = [row]
+  page.preview.value = row
+  page.calibrating.value = row
+  await page.removeBinding(row)
+  assert.deepEqual(deleted, ['b-1'])
+  assert.equal(page.bindingPage.value, 1)
+  assert.deepEqual(page.checked.value, [])
+  assert.equal(page.preview.value, null)
+  assert.equal(page.calibrating.value, null)
+  assert.equal(reloaded, 1)
 })

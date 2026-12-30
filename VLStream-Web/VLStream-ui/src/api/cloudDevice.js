@@ -15,6 +15,8 @@ export const cloudDevice = {
   saveVision: data => call(request, { url: '/cloud-device/vision', method: 'post', data }),
   changeVision: (row, data) => call(request, { url: '/cloud-device/vision/' + encodeURIComponent(row.id),
     method: 'put', data: { ...data, revision: row.revision } }),
+  deleteVision: row => call(request, { url: '/cloud-device/vision/' + encodeURIComponent(row.id),
+    method: 'delete', params: { revision: row.revision } }),
   cameras: () => call(request, { url: '/cloud-device/cameras' }),
   cameraDetails: (protocol, ids) => call(wvpRequest, {
     url: '/video/cloud-ai/devices/' + encodeURIComponent(protocol) + '/selected', params: { ids: ids.join(',') }
@@ -50,6 +52,7 @@ export const cloudDevice = {
   passageReport: day => call(request, { url: '/cloud-device/passage-report', params: { day } }),
   save: data => call(request, { url: '/cloud-device/bindings', method: 'post', data }),
   toggle: row => call(request, { url: `/cloud-device/bindings/${encodeURIComponent(row.id)}/enabled`, method: 'put', data: { revision: row.revision, enabled: !row.enabled } }),
+  deleteBinding: row => call(request, { url: `/cloud-device/bindings/${encodeURIComponent(row.id)}`, method: 'delete', params: { revision: row.revision } }),
   async bind(selection) {
     const identity = authManager.getIdentitySnapshot()
     const grant = await call(wvpRequest, { url: '/video/cloud-ai/grants', method: 'post', data: selection })
