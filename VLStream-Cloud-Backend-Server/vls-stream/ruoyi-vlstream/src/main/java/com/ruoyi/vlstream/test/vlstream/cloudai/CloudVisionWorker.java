@@ -36,13 +36,13 @@ public class CloudVisionWorker {
         long now = System.currentTimeMillis();
         String scope = scopeWatch.scope(devices::executionScope);
         if (scope == null) return;
-        List<Map<String,Object>> rows = jdbc.queryForList("SELECT * FROM vls_cloud_vision_rule WHERE scope=? AND enabled=1 "
+        List<Map<String,Object>> rows = jdbc.queryForList("SELECT * FROM vls_cloud_vision_rule WHERE scope=? AND enabled=1 AND deleted_at=0 "
             + "AND lease_until<=? AND retry_at<=? ORDER BY retry_at,create_time LIMIT ?", scope, now, now, capacity - readers.size());
         for (Map<String,Object> row : rows) {
             String id = row.get("id").toString(), lease = UUID.randomUUID().toString();
             if (readers.containsKey(id)) continue;
             if (jdbc.update("UPDATE vls_cloud_vision_rule SET lease_key=?,lease_until=?,state='CONNECTING',message=NULL "
-                    + "WHERE id=? AND scope=? AND enabled=1 AND revision=? AND lease_until<=?",
+                    + "WHERE id=? AND scope=? AND enabled=1 AND deleted_at=0 AND revision=? AND lease_until<=?",
                     lease, now + 90000, id, scope, row.get("revision"), now) != 1) continue;
             Thread thread = new Thread(() -> run(row, lease), "vision-" + id);
             thread.setDaemon(true);
@@ -53,7 +53,7 @@ public class CloudVisionWorker {
 
     private boolean current(Map<String,Object> row, String lease, long ttl) {
         long now = System.currentTimeMillis();
-        return !closing && jdbc.update("UPDATE vls_cloud_vision_rule SET lease_until=? WHERE id=? AND enabled=1 "
+        return !closing && jdbc.update("UPDATE vls_cloud_vision_rule SET lease_until=? WHERE id=? AND enabled=1 AND deleted_at=0 "
             + "AND revision=? AND lease_key=? AND lease_until>?", now + ttl, row.get("id"), row.get("revision"), lease, now) == 1;
     }
 
@@ -91,24 +91,37 @@ public class CloudVisionWorker {
             VisionCadence cadence = new VisionCadence(local, targetMs);
             stage = "无法获取视频源，请检查设备和授权";
             JsonNode source = sources.resolve(grant, tenant, actor, lease);
-            stage = "视频处理环境不可用";
+            stage = "无法启动视频进程，请检查服务端 Python 环境和临时目录";
             window.live(source, VisionCadence.MAX_INTERVAL_MS);
             poolKey = local ? "builtin" : "relay:" + tenant + ":" + row.get("provider_id");
             VisionCadence.Pool pool = pools.join(poolKey);
             long heartbeat = 0;
             long deadline = System.currentTimeMillis() + 60000;
+            boolean retry = false;
+            long started = 0;
             while (!closing) {
                 long tick = System.currentTimeMillis();
                 if (tick >= heartbeat) {
                     if (!current(row, lease, 90000)) return;
                     heartbeat = tick + 1500;
                 }
-                stage = "取流或解码超时，请检查摄像机和媒体服务";
-                if (!window.alive() || System.currentTimeMillis() > deadline) throw new IllegalStateException();
-                if (!window.ready()) { Thread.sleep(100); continue; }
+                if (!window.alive()) {
+                    stage = window.exitReason();
+                    throw new IllegalStateException();
+                }
+                stage = "无法读取视频片段，请检查服务端临时存储";
+                if (!window.ready()) {
+                    if (System.currentTimeMillis() > deadline) {
+                        stage = "等待视频片段超时，请检查摄像机和媒体服务";
+                        throw new IllegalStateException();
+                    }
+                    Thread.sleep(100);
+                    continue;
+                }
                 // Include revalidation, contention for inference slots, the request and publishing.
                 // Idle time waiting for a new clip must never inflate the estimated workload.
-                long started = System.nanoTime();
+                if (retry) Thread.sleep(500);
+                else started = System.nanoTime();
                 while (!pool.acquire()) {
                     if (!current(row, lease, 90000)) return;
                 }
@@ -127,11 +140,20 @@ public class CloudVisionWorker {
                     boolean video = "VIDEO".equals(VisionCapabilities.mode(p));
                     String prompt = prompt(row, video);
                     stage = "模型调用失败或返回格式异常";
-                    result = video ? client.reviewVideo(p, prompt, window.clip()) : client.review(p, prompt, window.frames());
-                    pool.sample(java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - occupied));
+                    result = video ? client.reviewLiveVideo(p, prompt, window.clip()) : client.review(p, prompt, window.frames());
+                } catch (OpenAiVisionClient.LiveVisionFailure failureOnClip) {
+                    stage = failureOnClip.getMessage();
+                    if (!local || retry || !failureOnClip.retryable) throw failureOnClip;
+                    // Leave this segment unacknowledged. Release the slot and recheck the
+                    // lease, source and provider before one retry, while capture continues.
+                    log.warn("Cloud vision rule {} retrying current clip: {}", id, stage);
+                    retry = true;
+                    continue;
                 } finally {
+                    pool.sample(java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - occupied));
                     pool.release();
                 }
+                retry = false;
                 if (!current(row, lease, 90000)) return;
                 stage = "模型已变更或授权不可用";
                 provider(row);
@@ -142,7 +164,10 @@ public class CloudVisionWorker {
                 deadline = System.currentTimeMillis() + 20000L;
             }
         } catch (Exception unavailable) {
-            if (!closing) failure = stage + "，稍后自动重试";
+            if (!closing) {
+                failure = stage + "，稍后自动重试";
+                log.warn("Cloud vision rule {}: {} ({})", id, stage, unavailable.getClass().getSimpleName());
+            }
         } finally {
             if (poolKey != null) pools.leave(poolKey);
             try {

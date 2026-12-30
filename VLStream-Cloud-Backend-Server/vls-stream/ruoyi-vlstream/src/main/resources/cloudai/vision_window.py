@@ -10,7 +10,15 @@ from collections import deque
 from pathlib import Path
 from queue import Empty, SimpleQueue
 
-import av
+# Exit codes match VisionWindow.exitReason. Never forward native exceptions or source URLs.
+DEPENDENCIES, OPEN_FAILED, DECODE_FAILED, EXPORT_FAILED, RTC_FAILED = range(41, 46)
+try:
+    import av
+    from PIL import Image
+except (ImportError, OSError):
+    if __name__ == '__main__':
+        sys.exit(DEPENDENCIES)
+    raise
 
 FPS = 6
 SECONDS = 6
@@ -82,10 +90,13 @@ class Window:
             Path('missed.tmp').write_text(str(self.missed), encoding='ascii')
             os.replace('missed.tmp', 'missed')
             return
-        writing = Path('writing')
-        writing.mkdir()
-        self.export(writing)
-        writing.rename(Path('segments') / f'{self.sequence:012d}')
+        try:
+            writing = Path('writing')
+            writing.mkdir()
+            self.export(writing)
+            writing.rename(Path('segments') / f'{self.sequence:012d}')
+        except Exception as exc:
+            raise ExportError from exc
         self.outstanding += 1
 
     def export(self, folder=Path('.')):
@@ -145,6 +156,10 @@ def archive(center):
         window.export()
 
 
+class ExportError(Exception):
+    pass
+
+
 def live(config):
     source = config['source']
     window = Window(True, config['maxIntervalMs'] / 1000)
@@ -170,18 +185,57 @@ def live(config):
                    'rw_timeout': '10000000'}
         if source['type'] == 'RTSP':
             options['rtsp_transport'] = 'tcp'
-        with av.open(source['url'], options=options, timeout=12) as video:
+        try:
+            video = av.open(source['url'], options=options, timeout=12)
+        except (OSError, ValueError, av.error.FFmpegError):
+            return OPEN_FAILED
+        with video:
             video.streams.video[0].thread_count = 2
             for frame in video.decode(video=0):
                 window.push(frame, time.monotonic())
     else:
-        raise ValueError('Unsupported source')
+        return OPEN_FAILED
+    # Unexpected EOF on a continuous source must also reconnect.
+    return DECODE_FAILED
+
+
+def run_live(config):
+    try:
+        return live(config)
+    except ImportError:
+        return DEPENDENCIES
+    except ExportError:
+        return EXPORT_FAILED
+    except Exception:
+        return RTC_FAILED if config['source'].get('type') == 'CAMERA_RTC' else DECODE_FAILED
+
+
+def self_test():
+    """Exercise the same conversions as live capture without accessing a camera or model."""
+    import tempfile
+    import aiohttp
+    import aiortc
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        window = Window(False)
+        for i in range(FPS):
+            image = Image.new('RGB', (96, 64), (10 * i, 10, 20))
+            window.push(av.VideoFrame.from_image(image), i / FPS)
+        window.export(folder)
+        with av.open(str(folder / 'window.mp4')) as media:
+            if media.streams.audio or len(list(media.decode(video=0))) != FPS:
+                raise RuntimeError('Video round trip failed')
+        with Image.open(folder / '3.jpg') as still:
+            still.verify()
+    print('Vision media OK', av.__version__, Image.__version__, aiortc.__version__, aiohttp.__version__)
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--self-test']:
+        self_test()
+        sys.exit(0)
     config = json.loads(sys.stdin.buffer.readline())
     if config.get('sample'):
-        from PIL import Image
         sample = Window(0)
         for n in range(4):
             with Image.open(f'{n}.jpg') as still:
@@ -189,6 +243,7 @@ if __name__ == '__main__':
                     sample.frames.append((n + i / FPS, still.copy()))
         sample.export()
     elif 'source' in config:
-        live(config)
+        # A daemon thread can be blocked reading the control pipe during interpreter shutdown.
+        os._exit(run_live(config))
     else:
         archive(config['center'])

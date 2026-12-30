@@ -29,8 +29,8 @@ public final class VisionWindow implements AutoCloseable {
                 Files.copy(in, root.resolve(file));
             }
         }
-        ProcessBuilder builder = new ProcessBuilder(System.getenv().getOrDefault("VLS_VISION_PYTHON", "python"),
-            "-B", "vision_window.py").directory(root.toFile());
+        ProcessBuilder builder = new ProcessBuilder(interpreter(System.getenv()), "-B", "vision_window.py")
+            .directory(root.toFile());
         // Camera addresses and native decoder errors must never appear in logs or command lines.
         builder.redirectErrorStream(true);
         builder.redirectOutput(new File(File.separatorChar == '\\' ? "NUL" : "/dev/null"));
@@ -39,6 +39,14 @@ public final class VisionWindow implements AutoCloseable {
         input.write((config.toString() + "\n").getBytes(StandardCharsets.UTF_8));
         input.flush();
         if (!config.has("source")) input.close();
+    }
+
+    static String interpreter(Map<String,String> env) {
+        for (String key : Arrays.asList("VLS_VISION_PYTHON", "PLATFORM_RECORDING_PYTHON")) {
+            String path = env.get(key);
+            if (path != null && !path.trim().isEmpty()) return path.trim();
+        }
+        return File.separatorChar == '\\' ? "python" : "python3";
     }
 
     public void live(JsonNode source, int maxIntervalMs) throws IOException {
@@ -83,6 +91,20 @@ public final class VisionWindow implements AutoCloseable {
         return Files.exists(marker) ? Long.parseLong(new String(Files.readAllBytes(marker), StandardCharsets.US_ASCII)) : 0;
     }
     public boolean alive() { return child != null && child.isAlive(); }
+    /** Only fixed codes cross the process boundary. Native errors may contain camera credentials. */
+    public String exitReason() {
+        return exitReason(child.exitValue());
+    }
+    static String exitReason(int code) {
+        switch (code) {
+            case 41: return "服务端视频处理依赖缺失或版本不兼容";
+            case 42: return "无法打开视频流，请检查摄像机连接和取流授权";
+            case 43: return "视频流中断或无法解码，请检查视频源和编码格式";
+            case 44: return "服务端无法生成视频片段，请检查编码器和临时存储";
+            case 45: return "CameraRTC 连接中断，请检查信令和媒体网络";
+            default: return "服务端视频进程异常退出（" + code + "），请检查视频处理环境";
+        }
+    }
     public long capturedAt() throws IOException {
         return Long.parseLong(new String(Files.readAllBytes(active.resolve("ready")), StandardCharsets.US_ASCII));
     }

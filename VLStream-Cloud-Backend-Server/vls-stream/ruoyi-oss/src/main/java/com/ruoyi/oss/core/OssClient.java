@@ -191,6 +191,12 @@ public class OssClient {
         return object.getObjectContent();
     }
 
+    /** Inclusive byte range. Read from S3 directly instead of discarding the beginning of a recording. */
+    public InputStream getObjectContent(String path, long start, long end) {
+        return client.getObject(new GetObjectRequest(properties.getBucketName(), path)
+            .withRange(start, end)).getObjectContent();
+    }
+
     public String getUrl() {
         return buildUrl(resolveEndpointAlias(properties.getEndpoint(), endpointAlias),
             resolveEndpointAlias(properties.getDomain(), endpointAlias));

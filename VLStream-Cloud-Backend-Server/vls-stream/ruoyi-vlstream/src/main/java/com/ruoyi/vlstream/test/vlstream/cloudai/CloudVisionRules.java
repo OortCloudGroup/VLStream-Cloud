@@ -41,7 +41,7 @@ public class CloudVisionRules {
             + "model_name AS modelName, prompt, input_mode AS inputMode, delay_seconds AS delaySeconds, missed_windows AS missedWindows, origin, enabled, "
             + "target_interval_ms AS targetIntervalMs, confidence_percent AS confidencePercent, "
             + "revision, state, message, last_check AS lastCheck, CAST(last_event_id AS CHAR) AS eventId, lease_until "
-            + "FROM vls_cloud_vision_rule WHERE " + OWNER + " ORDER BY create_time DESC,id",
+            + "FROM vls_cloud_vision_rule WHERE " + OWNER + " AND deleted_at=0 ORDER BY create_time DESC,id",
             CloudAiService.tenant(), CloudAiService.actor(), devices.executionScope());
         for (Map<String,Object> row : rows) {
             JsonNode camera = devices.read(row.remove("camera_json").toString());
@@ -120,7 +120,7 @@ public class CloudVisionRules {
     private String uniqueKey(String tenant, String actor, String scope, JsonNode camera, Input input, String exclude) {
         // Old rules included the removed state/change option in the uniqueness key.
         String key = fingerprint(camera, input);
-        if (!jdbc.queryForList("SELECT id FROM vls_cloud_vision_rule WHERE " + OWNER + " AND fingerprint IN (?,?) AND id<>? FOR UPDATE",
+        if (!jdbc.queryForList("SELECT id FROM vls_cloud_vision_rule WHERE " + OWNER + " AND deleted_at=0 AND fingerprint IN (?,?) AND id<>? FOR UPDATE",
                 tenant, actor, scope, key, fingerprint(camera, input, true), exclude).isEmpty())
             throw new ServiceException("这路视频已有相同条件，请在「已配置算法」中修改或启用", 409);
         return key;
@@ -131,7 +131,7 @@ public class CloudVisionRules {
         String tenant = CloudAiService.tenant(), actor = CloudAiService.actor(), scope = devices.executionScope();
         devices.lockOwner(tenant, actor, scope);
         List<Map<String,Object>> found = jdbc.queryForList("SELECT * FROM vls_cloud_vision_rule WHERE " + OWNER
-            + " AND id=? AND revision=? FOR UPDATE", tenant, actor, scope, id, input.revision);
+            + " AND deleted_at=0 AND id=? AND revision=? FOR UPDATE", tenant, actor, scope, id, input.revision);
         if (found.size() != 1 || input.enabled == null) throw new ServiceException("配置已变更，请刷新后操作", 409);
         Map<String,Object> row = found.get(0);
         JsonNode camera = devices.read(row.get("camera_json").toString());
@@ -157,5 +157,21 @@ public class CloudVisionRules {
             && Objects.equals(input.prompt, row.get("prompt"));
         jdbc.update("UPDATE vls_cloud_vision_rule SET enabled=?,revision=revision+1,matched=?,retry_at=0,state=?,message=NULL,delay_seconds=0,missed_windows=0,last_check=NULL WHERE id=?",
             input.enabled, keepMatch, input.enabled ? "QUEUED" : "DISABLED", id);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void delete(String id, int revision) {
+        String tenant = CloudAiService.tenant(), actor = CloudAiService.actor(), scope = devices.executionScope();
+        devices.lockOwner(tenant, actor, scope);
+        List<Map<String,Object>> found = jdbc.queryForList("SELECT id,fingerprint,revision FROM vls_cloud_vision_rule WHERE " + OWNER
+            + " AND deleted_at=0 AND id=? FOR UPDATE", tenant, actor, scope, id);
+        if (found.size() != 1) throw new ServiceException("配置不存在或无权操作", 403);
+        Map<String,Object> row = found.get(0);
+        if (((Number)row.get("revision")).intValue() != revision) throw new ServiceException("配置已变更，请刷新后操作", 409);
+        Long previous = jdbc.queryForObject("SELECT COALESCE(MAX(deleted_at),0) FROM vls_cloud_vision_rule WHERE " + OWNER
+            + " AND fingerprint=?", Long.class, tenant, actor, scope, row.get("fingerprint"));
+        long deletedAt = Math.max(System.currentTimeMillis(), (previous == null ? 0L : previous) + 1L);
+        jdbc.update("UPDATE vls_cloud_vision_rule SET deleted_at=?,enabled=0,revision=revision+1,matched=0,retry_at=0,"
+            + "state='DISABLED',message=NULL,delay_seconds=0,missed_windows=0 WHERE id=?", deletedAt, id);
     }
 }

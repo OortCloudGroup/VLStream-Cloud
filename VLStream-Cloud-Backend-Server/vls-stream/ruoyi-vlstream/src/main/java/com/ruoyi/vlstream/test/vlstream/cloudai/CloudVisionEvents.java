@@ -39,7 +39,7 @@ public class CloudVisionEvents {
         String tenant = (String)rule.get("tenant_id"), ruleId = (String)rule.get("id");
         if (!tenant.equals(TenantContextHolder.getTenantId())) throw new IllegalStateException();
         List<Map<String,Object>> locked = jdbc.queryForList("SELECT matched FROM vls_cloud_vision_rule WHERE id=? AND tenant_id=? "
-            + "AND actor_id=? AND scope=? AND enabled=1 AND revision=? AND lease_key=? AND lease_until>? FOR UPDATE",
+            + "AND actor_id=? AND scope=? AND enabled=1 AND deleted_at=0 AND revision=? AND lease_key=? AND lease_until>? FOR UPDATE",
             ruleId, tenant, rule.get("actor_id"), rule.get("scope"), rule.get("revision"), lease, System.currentTimeMillis());
         if (locked.isEmpty()) return;
         boolean matched = CloudVisionRules.flag(locked.get(0).get("matched"));
@@ -81,7 +81,7 @@ public class CloudVisionEvents {
         event.setId(IdUtil.getSnowflakeNextId());
         event.setMqttMessageId("cloud-ai:" + id);
         event.setDeviceEventId(id);
-        event.setEventType("大模型直检");
+        event.setEventType(CloudDeviceEvents.VISION_EVENT_TYPE);
         event.setEventDesc(StringUtils.left(rule.get("prompt") + " · " + result.getReason(), 250));
         event.setEventData(detail.toString());
         event.setReportDevice(device.getDeviceId());

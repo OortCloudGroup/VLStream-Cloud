@@ -84,12 +84,43 @@ class OpenAiVisionClientTest {
             assertEquals("Bearer vision-test-key", authorization.get());
             assertEquals(provider.getModelName(), request.get().getStr("model"));
             assertEquals(3, request.get().getJSONArray("messages").getJSONObject(0).getJSONArray("content").size());
+            assertFalse(request.get().containsKey("response_format"));
             assertEquals(1024, request.get().getInt("max_tokens").intValue());
+            // Minimal MP4 container accepted by the same video track validator as a real clip.
+            byte[] clip = java.nio.ByteBuffer.allocate(69)
+                .putInt(16).put("ftyp".getBytes(StandardCharsets.US_ASCII)).putLong(0)
+                .putInt(44).put("moov".getBytes(StandardCharsets.US_ASCII))
+                .putInt(36).put("trak".getBytes(StandardCharsets.US_ASCII))
+                .putInt(28).put("mdia".getBytes(StandardCharsets.US_ASCII))
+                .putInt(20).put("hdlr".getBytes(StandardCharsets.US_ASCII)).putLong(0)
+                .put("vide".getBytes(StandardCharsets.US_ASCII))
+                .putInt(9).put("mdat".getBytes(StandardCharsets.US_ASCII)).put((byte) 1).array();
+            assertEquals("CONFIRMED", client.reviewLiveVideo(provider, "watch", clip).getDecision());
+            JSONObject format = request.get().getJSONObject("response_format");
+            assertEquals("json_schema", format.getStr("type"));
+            JSONObject schema = format.getJSONObject("json_schema").getJSONObject("schema");
+            assertEquals(3, schema.getJSONArray("required").size());
+            assertEquals(3, schema.getJSONObject("properties").getJSONObject("decision").getJSONArray("enum").size());
+            client.testVideo(provider, "describe", clip);
+            assertFalse(request.get().containsKey("response_format"));
+            answer.set("private-invalid-response");
+            OpenAiVisionClient.LiveVisionFailure invalid = assertThrows(OpenAiVisionClient.LiveVisionFailure.class,
+                () -> client.reviewLiveVideo(provider, "watch", clip));
+            assertTrue(invalid.retryable);
+            assertFalse(invalid.getMessage().contains("private"));
             answer.set("");
             assertThrows(ServiceException.class, () -> client.test(provider, "test", Collections.singletonList(jpg)));
             assertThrows(ServiceException.class, () -> client.testVideo(provider, "test", jpg));
         } finally { server.stop(0); }
     }
+
+	@Test
+	void liveVideoRetriesOnlyTransientStatusCodes() {
+		for (int code : new int[]{400, 401, 403, 413, 422})
+			assertFalse(OpenAiVisionClient.LiveVisionFailure.http(code).retryable);
+		for (int code : new int[]{408, 429, 502, 503, 504})
+			assertTrue(OpenAiVisionClient.LiveVisionFailure.http(code).retryable);
+	}
 
 	@Test
 	void readsRealCataloguePathWithStoredKeyAndDeduplicatesModels() throws Exception {

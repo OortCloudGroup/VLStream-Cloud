@@ -24,7 +24,9 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("dev")
 class CloudDeviceEventsTest {
@@ -47,7 +49,7 @@ class CloudDeviceEventsTest {
             for (boolean vision : new boolean[]{false, true}) {
                 String table = vision ? "vls_cloud_vision_rule" : "vls_cloud_device_binding";
                 String id = vision ? "direct" : "gpu";
-                when(jdbc.queryForList("SELECT id FROM " + table + " WHERE id=? AND tenant_id=? AND actor_id=? AND scope=?",
+                when(jdbc.queryForList("SELECT id FROM " + table + " WHERE id=? AND tenant_id=? AND actor_id=? AND scope=? AND deleted_at=0",
                     String.class, id, "tenant", "operator", "env:single")).thenReturn(Collections.singletonList(id));
                 Map<String,Object> found = new HashMap<>();
                 found.put("eventId", "9007199254740993");
@@ -78,5 +80,16 @@ class CloudDeviceEventsTest {
         assertEquals("CAM-123", CloudDeviceEvents.eventDeviceId(camera));
         camera.remove("deviceId");
         assertThrows(ServiceException.class, () -> CloudDeviceEvents.eventDeviceId(camera));
+    }
+
+    @Test
+    void legacyVisionEventTypeNormalizesAndMatchesDetectionSearch() {
+        assertEquals("大模型检测", CloudDeviceEvents.normalizeEventType("大模型直检"));
+        assertEquals("大模型检测", CloudDeviceEvents.normalizeEventType(" 大模型直检 "));
+        assertEquals("未戴安全帽", CloudDeviceEvents.normalizeEventType("未戴安全帽"));
+        assertTrue(CloudDeviceEvents.matchesVisionSearch("大模型检测"));
+        assertTrue(CloudDeviceEvents.matchesVisionSearch("大模型直检"));
+        assertTrue(CloudDeviceEvents.matchesVisionSearch("LLM detection"));
+        assertFalse(CloudDeviceEvents.matchesVisionSearch("未戴安全帽"));
     }
 }

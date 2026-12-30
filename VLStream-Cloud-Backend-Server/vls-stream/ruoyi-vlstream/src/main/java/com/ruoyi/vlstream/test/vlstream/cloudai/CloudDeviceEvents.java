@@ -142,19 +142,41 @@ public class CloudDeviceEvents {
         }
     }
 
+    static final String LEGACY_VISION_EVENT_TYPE = "大模型直检";
+    static final String VISION_EVENT_TYPE = "大模型检测";
+
+    static Object normalizeEventType(Object value) {
+        if (value == null) return null;
+        return LEGACY_VISION_EVENT_TYPE.equals(String.valueOf(value).trim()) ? VISION_EVENT_TYPE : value;
+    }
+
+    static boolean matchesVisionSearch(String query) {
+        if (query == null) return false;
+        String term = query.trim();
+        if (term.isEmpty()) return false;
+        String lower = term.toLowerCase(Locale.ROOT);
+        return term.contains(VISION_EVENT_TYPE) || term.contains(LEGACY_VISION_EVENT_TYPE)
+            || "大模型".equals(term) || lower.contains("llm detection");
+    }
+
     public Map<String,Object> page(int page, int size, String search, String detectionClass, boolean canReview) {
         CloudAiService.actor(); size = Math.max(1, Math.min(100,size));
         List<Object> args = new ArrayList<>(); args.add(CloudAiService.tenant()); args.add(service.executionScope()); args.add(CloudAiService.actor());
         String where = visibleWhere(canReview);
         if (search != null && !search.trim().isEmpty()) {
             // Native columns and JSON text have different collations on upgraded tenants.
+            String trimmed = search.trim();
             StringJoiner match = new StringJoiner(" OR ", " AND (", ")");
             for (String field : Arrays.asList(EVENT_TYPE, DESCRIPTION, DEVICE,
                     "JSON_UNQUOTE(JSON_EXTRACT(c.detail_json,'$.cameraName'))",
                     "JSON_UNQUOTE(JSON_EXTRACT(c.detail_json,'$.detections[*].zoneName'))",
                     "JSON_UNQUOTE(JSON_EXTRACT(c.detail_json,'$.observation.zoneName'))")) {
                 match.add(field + " COLLATE utf8mb4_general_ci LIKE ?");
-                args.add("%" + search.trim() + "%");
+                args.add("%" + trimmed + "%");
+            }
+            if (matchesVisionSearch(trimmed)) {
+                match.add("JSON_UNQUOTE(JSON_EXTRACT(c.detail_json,'$.source')) = ?");
+                args.add("CLOUD_VISION");
             }
             if (detectionClass != null && !detectionClass.trim().isEmpty()) {
                 match.add(EVENT_TYPE + " COLLATE utf8mb4_general_ci = ?");
@@ -179,7 +201,7 @@ public class CloudDeviceEvents {
     public Map<String,Object> latest(String ruleId, boolean vision, boolean canReview) {
         String tenant = CloudAiService.tenant(), actor = CloudAiService.actor(), scope = service.executionScope();
         String table = vision ? "vls_cloud_vision_rule" : "vls_cloud_device_binding";
-        List<String> owned = jdbc.queryForList("SELECT id FROM " + table + " WHERE id=? AND tenant_id=? AND actor_id=? AND scope=?",
+        List<String> owned = jdbc.queryForList("SELECT id FROM " + table + " WHERE id=? AND tenant_id=? AND actor_id=? AND scope=? AND deleted_at=0",
             String.class, ruleId, tenant, actor, scope);
         if (owned.isEmpty() || (vision && !canReview)) throw new ServiceException("配置不存在或无权查看", 403);
 
@@ -192,6 +214,7 @@ public class CloudDeviceEvents {
             tenant, scope, actor, owned.get(0));
         if (rows.isEmpty()) return Collections.emptyMap();
         Map<String,Object> row = rows.get(0);
+        row.put("eventType", normalizeEventType(row.get("eventType")));
         row.put("reviewPending", CloudAiReviewPublisher.pending(row));
         row.remove("review_pending");
         return row;
@@ -200,7 +223,7 @@ public class CloudDeviceEvents {
     public Map<String, Object> calibration(String bindingId, String scope) {
         String tenant = CloudAiService.tenant(), actor = CloudAiService.actor();
         List<String> bindings = jdbc.queryForList("SELECT id FROM vls_cloud_device_binding "
-            + "WHERE id=? AND tenant_id=? AND actor_id=? AND scope=?", String.class, bindingId, tenant, actor, scope);
+            + "WHERE id=? AND tenant_id=? AND actor_id=? AND scope=? AND deleted_at=0", String.class, bindingId, tenant, actor, scope);
         if (bindings.isEmpty()) throw new ServiceException("配置不存在或无权读取标定画面", 403);
         List<Map<String,Object>> rows = jdbc.queryForList("SELECT c.original_media_id,c.detected_at" + from() + visibleWhere(false)
             + " AND c.original_media_id IS NOT NULL AND JSON_UNQUOTE(JSON_EXTRACT(c.detail_json,'$.bindingId'))=?"
@@ -242,6 +265,7 @@ public class CloudDeviceEvents {
         Object taskId = row.remove("review_task_id");
         if (canReview && taskId != null) row.put("reviewTaskId", taskId.toString());
         if (!canReview) row.remove("reviewStatus");
+        row.put("event_type", normalizeEventType(row.get("event_type")));
         row.put("reviewPending", CloudAiReviewPublisher.pending(row));
         row.remove("review_pending");
         row.put("detail", service.read(String.valueOf(row.remove("detail_json")))); row.remove("tenant_id"); row.remove("event_id");

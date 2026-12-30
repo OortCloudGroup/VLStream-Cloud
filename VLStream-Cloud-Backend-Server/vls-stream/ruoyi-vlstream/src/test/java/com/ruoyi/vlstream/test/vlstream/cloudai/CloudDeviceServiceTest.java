@@ -61,7 +61,7 @@ class CloudDeviceServiceTest {
             verifyNoInteractions(models, jdbc);
             batch.review.providerId = -1L;
             String sql = "UPDATE vls_cloud_device_binding SET review_provider_id=?,review_prompt=?,revision=revision+1 "
-                + "WHERE id=? AND tenant_id=? AND actor_id=? AND scope=? AND revision=?";
+                + "WHERE id=? AND tenant_id=? AND actor_id=? AND scope=? AND deleted_at=0 AND revision=?";
             when(jdbc.update(sql, -1L, "入口", id, "tenant", "operator", "local:single", 3)).thenReturn(1, 0);
             service.changeReviews(batch);
             verify(models).requireVisual(-1L);
@@ -379,6 +379,61 @@ class CloudDeviceServiceTest {
             request.operationId = UUID.randomUUID().toString();
             request.config.nodeId = 9L;
             assertThrows(com.ruoyi.common.exception.ServiceException.class, () -> deviceService.apply(request));
+        } finally {
+            TenantContextHolder.clear();
+            SaTokenContextForThreadLocalStorage.clearBox();
+            SaManager.setSaTokenContext(previous);
+        }
+    }
+
+    @Test void deleteBindingSoftDeletesAndOnlyReconfiguresGpuWhenEnabled() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        ComputeSharedQueueService queue = mock(ComputeSharedQueueService.class);
+        when(queue.executionEnvironment()).thenReturn("local");
+        CloudDeviceService service = new CloudDeviceService(jdbc, new ObjectMapper(), null, null, queue,
+            null, null, null, null, null);
+        ReflectionTestUtils.setField(service, "executionMode", "single");
+        SaTokenContext previous = SaManager.getSaTokenContext();
+        try {
+            SaManager.setSaTokenContext(new SaTokenContextForThreadLocal());
+            MockHttpServletRequest http = new MockHttpServletRequest();
+            SaTokenContextForThreadLocalStorage.setBox(new SaRequestForServlet(http),
+                new SaResponseForServlet(new MockHttpServletResponse()), new SaStorageForServlet(http));
+            SaHolder.getStorage().set(LoginHelper.USER_KEY, "operator");
+            TenantContextHolder.setTenantId("tenant");
+
+            Map<String, Object> disabledRow = new HashMap<>();
+            disabledRow.put("id", "bind-off");
+            disabledRow.put("group_id", "grp-1");
+            disabledRow.put("camera_key", "cam-1");
+            disabledRow.put("algorithm_id", "alg-1");
+            disabledRow.put("enabled", 0);
+            disabledRow.put("revision", 2);
+            when(jdbc.queryForList(contains("FROM vls_cloud_device_binding"), eq("bind-off"), eq("tenant"), eq("operator"), eq("local:single")))
+                .thenReturn(Collections.singletonList(disabledRow));
+            when(jdbc.queryForObject(contains("MAX(deleted_at)"), eq(Long.class), eq("tenant"), eq("operator"), eq("local:single"), eq("cam-1"), eq("alg-1")))
+                .thenReturn(0L);
+            assertThrows(ServiceException.class, () -> service.deleteBinding("bind-off", 1));
+            service.deleteBinding("bind-off", 2);
+            verify(jdbc).update(startsWith("UPDATE vls_cloud_device_binding SET deleted_at=?"), anyLong(), eq("bind-off"));
+            assertTrue(mockingDetails(jdbc).getInvocations().stream().noneMatch(call ->
+                String.valueOf((Object) call.getArgument(0)).contains("UPDATE vls_cloud_device_group")));
+
+            Map<String, Object> enabledRow = new HashMap<>(disabledRow);
+            enabledRow.put("id", "bind-on");
+            enabledRow.put("enabled", 1);
+            when(jdbc.queryForList(contains("FROM vls_cloud_device_binding"), eq("bind-on"), eq("tenant"), eq("operator"), eq("local:single")))
+                .thenReturn(Collections.singletonList(enabledRow));
+            Map<String, Object> group = new HashMap<>();
+            group.put("resource_json", "{}");
+            group.put("scope", "local:single");
+            group.put("revision", 3);
+            when(jdbc.queryForMap(contains("FROM vls_cloud_device_group"), eq("grp-1"))).thenReturn(group);
+            when(jdbc.queryForList(contains("WHERE group_id=? AND enabled=1 AND deleted_at=0"), eq("grp-1"))).thenReturn(Collections.emptyList());
+
+            service.deleteBinding("bind-on", 2);
+            verify(jdbc).update(startsWith("UPDATE vls_cloud_device_binding SET deleted_at=?"), anyLong(), eq("bind-on"));
+            verify(jdbc).update(startsWith("UPDATE vls_cloud_device_group SET revision=revision+1"), eq("grp-1"));
         } finally {
             TenantContextHolder.clear();
             SaTokenContextForThreadLocalStorage.clearBox();

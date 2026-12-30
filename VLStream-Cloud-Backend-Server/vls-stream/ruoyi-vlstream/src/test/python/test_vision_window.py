@@ -1,5 +1,7 @@
 """Verify live continuity with synthetic pixels, never a camera URL."""
+import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -9,7 +11,7 @@ import av
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'main/resources/cloudai'))
-from vision_window import Window, MAX_PENDING, archive
+from vision_window import Window, MAX_PENDING, archive, self_test
 
 
 class VisionWindowTest(unittest.TestCase):
@@ -21,6 +23,27 @@ class VisionWindowTest(unittest.TestCase):
     def tearDown(self):
         os.chdir(self.base)
         self.temp.cleanup()
+
+    def test_image_and_video_round_trip_leaves_no_files(self):
+        self_test()
+        self.assertEqual([], list(Path.cwd().iterdir()))
+
+    def test_missing_dependencies_and_failed_open_have_distinct_safe_codes(self):
+        script = Path(__file__).resolve().parents[2] / 'main/resources/cloudai/vision_window.py'
+        for options, expected in [(['-S'], 41), ([], 42)]:
+            with self.subTest(expected=expected), subprocess.Popen(
+                    [sys.executable, '-B', *options, str(script)], stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                try:
+                    # Never contact a real camera. Keep the control pipe open like the Java worker.
+                    source = {'type': 'RTSP', 'url': 'file:///private-test-address'}
+                    proc.stdin.write((json.dumps({'source': source, 'maxIntervalMs': 7000}) + '\n').encode())
+                    proc.stdin.flush()
+                    self.assertEqual(expected, proc.wait(timeout=12))
+                    self.assertNotIn(b'private-test-address', proc.stdout.read() + proc.stderr.read())
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
 
     @staticmethod
     def push(window, start, seconds, interval_ms=None):

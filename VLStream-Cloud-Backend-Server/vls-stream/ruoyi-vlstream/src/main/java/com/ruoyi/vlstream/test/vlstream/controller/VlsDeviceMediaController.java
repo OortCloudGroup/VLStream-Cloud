@@ -13,6 +13,7 @@ import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.ruoyi.vlstream.test.vlstream.pojo.dto.DeviceMediaUploadRequest;
 import com.ruoyi.vlstream.test.vlstream.pojo.dto.DeviceMediaUploadResponse;
 import com.ruoyi.vlstream.test.vlstream.service.DeviceMediaUploadService;
+import com.ruoyi.vlstream.test.vlstream.service.EventMediaAccess;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springblade.core.tool.api.R;
@@ -25,7 +26,10 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.annotation.Resource;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 import javax.validation.Valid;
+import java.io.IOException;
 
 /**
  * Direct-to-MinIO upload grants and private event image access.
@@ -37,6 +41,18 @@ public class VlsDeviceMediaController {
 
 	@Resource
 	private DeviceMediaUploadService uploadService;
+
+    @Resource
+    private EventMediaAccess mediaAccess;
+
+    // Native image/video elements present the short-lived ticket instead of the application's auth headers.
+    @SaIgnore
+    @GetMapping("/public/content")
+    @Operation(summary = "凭短期访问凭证读取已绑定的事件媒体")
+    public void content(@RequestParam(value = "ticket", required = false) String ticket,
+                        HttpServletRequest request, HttpServletResponse response) throws IOException {
+        mediaAccess.serve(ticket, request, response);
+    }
 
 	/**
 	 * LAN test endpoint. It is deliberately controlled by

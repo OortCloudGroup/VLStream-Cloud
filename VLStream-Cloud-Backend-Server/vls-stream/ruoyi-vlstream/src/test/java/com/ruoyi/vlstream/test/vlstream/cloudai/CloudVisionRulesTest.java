@@ -75,7 +75,9 @@ class CloudVisionRulesTest {
             + "model_name VARCHAR,prompt VARCHAR,change_only BOOLEAN,interval_seconds INT,origin VARCHAR,enabled BOOLEAN,"
             + "state VARCHAR,input_mode VARCHAR,target_interval_ms INT NOT NULL,confidence_percent INT NOT NULL,"
             + "delay_seconds INT DEFAULT 0,missed_windows INT DEFAULT 0,revision INT DEFAULT 1,matched BOOLEAN DEFAULT FALSE,"
-            + "message VARCHAR,last_check BIGINT,last_event_id BIGINT,lease_until BIGINT DEFAULT 0,retry_at BIGINT,create_time BIGINT)");
+            + "message VARCHAR,last_check BIGINT,last_event_id BIGINT,lease_until BIGINT DEFAULT 0,retry_at BIGINT,"
+            + "deleted_at BIGINT NOT NULL DEFAULT 0,create_time BIGINT,"
+            + "CONSTRAINT uk_cloud_vision_rule UNIQUE(tenant_id,actor_id,scope,fingerprint,deleted_at))");
         CloudVisionRules rules = new CloudVisionRules(devices, sources, providers, jdbc);
         SaTokenContext previous = SaManager.getSaTokenContext();
         try {
@@ -113,6 +115,14 @@ class CloudVisionRulesTest {
             assertPolicy(rules, "VIDEO", 90, 0);
             rules.change(id, input(7, 6, 80, 0));
             assertPolicy(rules, "FRAMES", 80, 0);
+            assertThrows(ServiceException.class, () -> rules.delete(id, 6));
+            rules.delete(id, 7);
+            assertTrue(rules.list().isEmpty());
+            assertTrue(jdbc.queryForObject("SELECT deleted_at FROM vls_cloud_vision_rule WHERE id=?", Long.class, id) > 0);
+            String recreated = rules.create(input(7, 0, 80, 0)).get(0);
+            assertEquals(1, rules.list().size());
+            rules.delete(recreated, 1);
+            assertTrue(rules.list().isEmpty());
         } finally {
             TenantContextHolder.clear();
             SaTokenContextForThreadLocalStorage.clearBox();

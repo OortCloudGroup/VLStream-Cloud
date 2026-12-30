@@ -23,4 +23,10 @@ public class CloudVisionController {
         rules.change(id, input);
         return R.data(true);
     }
+
+    @DeleteMapping("/{id}")
+    public R<?> delete(@PathVariable String id, @RequestParam int revision) {
+        rules.delete(id, revision);
+        return R.success("规则已删除，历史告警仍保留");
+    }
 }

@@ -22,6 +22,7 @@ import com.ruoyi.vlstream.test.vlstream.pojo.dto.DeviceMediaUploadResponse;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.DeviceMediaUpload;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.DeviceInfo;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import lombok.extern.slf4j.Slf4j;
 
@@ -55,6 +56,12 @@ public class DeviceMediaUploadService {
 
 	@Resource
 	private VlsDeviceMediaProperties properties;
+
+    @Value("${VLSTREAM_DEVICE_MEDIA_VIEW_BASE_URL:}")
+    private String viewBaseUrl;
+
+    @Resource
+    private EventMediaAccess mediaAccess;
 
 	@Resource
 	private WvpVlStreamDeviceResolver wvpDeviceResolver;
@@ -189,6 +196,7 @@ public class DeviceMediaUploadService {
 			throw new ServiceException("事件媒体不存在或尚未绑定");
 		}
 		int safeSeconds = Math.max(60, Math.min(seconds, 3600));
+        if (download && StringUtils.isNotBlank(viewBaseUrl)) return mediaAccess.issue(viewBaseUrl, upload, safeSeconds, true);
         if (download) return storedClient(upload).getPrivateUrl(viewObjectKey(upload), safeSeconds,
             properties.getPublicEndpoint(), true);
         return signViewUrl(upload, safeSeconds);
@@ -235,6 +243,7 @@ public class DeviceMediaUploadService {
     }
 
     String signViewUrl(DeviceMediaUpload upload, int seconds) {
+        if (StringUtils.isNotBlank(viewBaseUrl)) return mediaAccess.issue(viewBaseUrl, upload, seconds, false);
         return generatePrivateViewUrl(storedClient(upload), viewObjectKey(upload), seconds);
     }
 

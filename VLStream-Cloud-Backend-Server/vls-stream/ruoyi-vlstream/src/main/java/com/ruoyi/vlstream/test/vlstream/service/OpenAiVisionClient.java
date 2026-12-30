@@ -250,6 +250,56 @@ public class OpenAiVisionClient {
 		return parseDecision(complete(provider, videoRequest(provider, prompt, video), "短视频分析", null));
 	}
 
+	private static final String LIVE_VIDEO = "内置视觉持续检测";
+
+	/** Only the built-in live service has been verified with constrained JSON output. */
+	public VisionDecision reviewLiveVideo(LlmProvider provider, String prompt, byte[] video) {
+		if (!provider.isVisionProvider()) return reviewVideo(provider, prompt, video);
+		if (!Boolean.TRUE.equals(provider.getEnabled())) throw new ServiceException("视觉模型已禁用");
+		JSONObject body = JSONUtil.parseObj(videoRequest(provider, prompt, video));
+		JSONObject fields = new JSONObject()
+			.set("reason", new JSONObject().set("type", "string"))
+			.set("decision", new JSONObject().set("type", "string")
+				.set("enum", new String[]{"confirmed", "rejected", "uncertain"}))
+			.set("confidence", new JSONObject().set("type", "number").set("minimum", 0).set("maximum", 1));
+		JSONObject schema = new JSONObject().set("type", "object").set("properties", fields)
+			.set("required", new String[]{"reason", "decision", "confidence"}).set("additionalProperties", false);
+		body.set("response_format", new JSONObject().set("type", "json_schema")
+			.set("json_schema", new JSONObject().set("name", "vision_decision").set("strict", true).set("schema", schema)));
+		String raw;
+		try {
+			raw = complete(provider, body.toString(), LIVE_VIDEO, null);
+		} catch (ServiceException failure) {
+			if (Integer.valueOf(504).equals(failure.getCode()))
+				throw new LiveVisionFailure("内置视觉服务响应超时", true);
+			if (Integer.valueOf(502).equals(failure.getCode()))
+				throw new LiveVisionFailure("内置视觉服务通信失败或响应无效", true);
+			if (StringUtils.startsWith(failure.getMessage(), LIVE_VIDEO))
+				throw new LiveVisionFailure("内置视觉模型未返回完整判断", true);
+			throw failure;
+		}
+		try {
+			return parseDecision(raw);
+		} catch (ServiceException invalid) {
+			// Do not expose arbitrary model output, even in background worker logs.
+			throw new LiveVisionFailure("内置视觉模型返回的判断格式无效", true);
+		}
+	}
+
+	public static final class LiveVisionFailure extends RuntimeException {
+		public final boolean retryable;
+
+		private LiveVisionFailure(String reason, boolean retryable) {
+			super(reason);
+			this.retryable = retryable;
+		}
+
+		static LiveVisionFailure http(int status) {
+			return new LiveVisionFailure("内置视觉服务返回 HTTP " + status,
+				status == 408 || status == 429 || status >= 500 || status < 0);
+		}
+	}
+
 	private String videoRequest(LlmProvider provider, String prompt, byte[] video) {
 		if (provider.isVisionProvider() && !Boolean.TRUE.equals(provider.getAuthorized()))
 			throw new ServiceException("请先授权内置视觉模型");
@@ -398,6 +448,7 @@ public class OpenAiVisionClient {
 			if (toolPlan) exposeRelayRequestId(connection.getHeaderField("X-Oneapi-Request-Id"));
 			if (status < 200 || status >= 300) {
 				if (provider.isVisionProvider()) {
+					if (LIVE_VIDEO.equals(operation)) throw LiveVisionFailure.http(status);
 					String tip = status == 401 ? "请联系管理员检查服务密钥" :
 						(status == 413 || status == 400 ? "请缩短输入或减小图片后重新提交" : "请稍后再试");
 					throw new ServiceException("内置视觉服务返回 HTTP " + status + "，" + tip, 502);
@@ -445,7 +496,7 @@ public class OpenAiVisionClient {
 				throw new ServiceException(operation + "模型未返回有效文本或输出超过处理限制");
 			}
 			return (String) content;
-		} catch (ServiceException | UncheckedIOException | VideoSquareScenePatch.Mismatch exception) {
+		} catch (ServiceException | LiveVisionFailure | UncheckedIOException | VideoSquareScenePatch.Mismatch exception) {
 			// A closed preview connection or an unusable edit cancels upstream work without another response.
 			throw exception;
 		} catch (SocketTimeoutException exception) {

@@ -109,7 +109,7 @@ public class CloudDevicePassages {
         }
         if (day.equals(today)) {
             List<Map<String, Object>> bindings = jdbc.queryForList("SELECT id,camera_json,rule_json FROM vls_cloud_device_binding "
-                + "WHERE tenant_id=? AND actor_id=? AND scope=? AND JSON_CONTAINS_PATH(rule_json,'one','$.lineCrossing') "
+                + "WHERE tenant_id=? AND actor_id=? AND scope=? AND deleted_at=0 AND JSON_CONTAINS_PATH(rule_json,'one','$.lineCrossing') "
                 + "ORDER BY id", tenant, actor, scope);
             for (Map<String, Object> binding : bindings) {
                 JsonNode rule = service.read(String.valueOf(binding.get("rule_json")));

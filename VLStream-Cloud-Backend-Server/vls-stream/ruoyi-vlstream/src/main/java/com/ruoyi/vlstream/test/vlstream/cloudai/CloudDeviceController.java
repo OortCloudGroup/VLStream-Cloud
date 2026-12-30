@@ -56,6 +56,11 @@ public class CloudDeviceController {
     }
     public static class Toggle { public int revision;public boolean enabled; }
     @PutMapping("/bindings/{id}/enabled") public R<?> enabled(@PathVariable String id,@RequestBody Toggle body){service.enabled(id,body.revision,body.enabled);return R.success("配置已保存，正在应用");}
+    @DeleteMapping("/bindings/{id}")
+    public R<?> deleteBinding(@PathVariable String id, @RequestParam int revision) {
+        service.deleteBinding(id, revision);
+        return R.success("规则已删除，历史告警与通行日报仍保留");
+    }
     @GetMapping("/events") public R<?> events(@RequestParam(defaultValue="1") int page, @RequestParam(defaultValue="20") int size,
                                              @RequestParam(required=false) String search,
                                              @RequestParam(required=false) String detectionClass) {

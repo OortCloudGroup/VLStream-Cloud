@@ -174,7 +174,7 @@ public class CloudDeviceService {
                 throw new ServiceException("请提供有效的算法配置及版本");
             Review review = request.review;
             int count = jdbc.update("UPDATE vls_cloud_device_binding SET review_provider_id=?,review_prompt=?,revision=revision+1 "
-                    + "WHERE id=? AND tenant_id=? AND actor_id=? AND scope=? AND revision=?",
+                    + "WHERE id=? AND tenant_id=? AND actor_id=? AND scope=? AND deleted_at=0 AND revision=?",
                 review.enabled ? review.providerId : null, review.enabled ? StringUtils.trimToNull(review.promptTemplate) : null,
                 target.getKey(), tenant, actor, scope, target.getValue());
             if (count != 1) throw new ServiceException("配置已变更或无权操作，请刷新后重试", 409);
@@ -227,7 +227,7 @@ public class CloudDeviceService {
         String tenant = tenant(), actor = actor(), scope = executionScope();
         lockOwner(tenant, actor, scope);
         Integer enabled = jdbc.queryForObject("SELECT COUNT(*) FROM vls_cloud_device_binding "
-            + "WHERE tenant_id=? AND actor_id=? AND scope=? AND enabled=1 "
+            + "WHERE tenant_id=? AND actor_id=? AND scope=? AND enabled=1 AND deleted_at=0 "
             + "AND JSON_UNQUOTE(JSON_EXTRACT(camera_json,'$.protocol'))=? "
             + "AND JSON_UNQUOTE(JSON_EXTRACT(camera_json,'$.deviceRowId'))=?",
             Integer.class, tenant, actor, scope, protocol, id);
@@ -244,10 +244,10 @@ public class CloudDeviceService {
             }
         }
         Integer live = jdbc.queryForObject("SELECT COUNT(*) FROM vls_cloud_vision_rule WHERE tenant_id=? AND actor_id=? "
-            + "AND scope=? AND protocol=? AND device_row_id=? AND (enabled=1 OR lease_until>?)",
+            + "AND scope=? AND protocol=? AND device_row_id=? AND ((enabled=1 AND deleted_at=0) OR lease_until>?)",
             Integer.class, tenant, actor, scope, protocol, deviceRowId, System.currentTimeMillis());
         if (live != null && live > 0)
-            throw new ServiceException("请先停用大模型直检，并等待检测结束", 409);
+            throw new ServiceException("请先停用大模型检测，并等待检测结束", 409);
         jdbc.update("DELETE FROM vls_cloud_managed_camera WHERE tenant_id=? AND actor_id=? AND scope=? AND protocol=? AND device_row_id=?",
             tenant, actor, scope, protocol, deviceRowId);
     }
@@ -277,7 +277,7 @@ public class CloudDeviceService {
         }
         List<Map<String,Object>> conflicts=new ArrayList<>();
         for(JsonNode camera:config.path("cameras")) for(JsonNode model:config.path("models")) {
-            List<Map<String,Object>> existing=jdbc.queryForList("SELECT id,revision FROM vls_cloud_device_binding WHERE tenant_id=? AND actor_id=? AND scope=? AND camera_key=? AND algorithm_id=?",tenant,actor,scope,cameraKey(camera),model.path("algorithmId").asText());
+            List<Map<String,Object>> existing=jdbc.queryForList("SELECT id,revision FROM vls_cloud_device_binding WHERE tenant_id=? AND actor_id=? AND scope=? AND camera_key=? AND algorithm_id=? AND deleted_at=0",tenant,actor,scope,cameraKey(camera),model.path("algorithmId").asText());
             if(!existing.isEmpty()) {
                 Map<String,Object> old=existing.get(0);
                 if(input.updates==null || !Objects.equals(input.updates.get(String.valueOf(old.get("id"))),((Number)old.get("revision")).intValue())) {
@@ -293,7 +293,7 @@ public class CloudDeviceService {
         Set<String> changed = new TreeSet<>();
         if (input.config.enabled) changed.add(group);
         for(JsonNode camera:config.path("cameras")) for(JsonNode model:config.path("models")) {
-            List<Map<String,Object>> existing=jdbc.queryForList("SELECT id,group_id,rule_json,enabled FROM vls_cloud_device_binding WHERE tenant_id=? AND actor_id=? AND scope=? AND camera_key=? AND algorithm_id=?",tenant,actor,scope,cameraKey(camera),model.path("algorithmId").asText());
+            List<Map<String,Object>> existing=jdbc.queryForList("SELECT id,group_id,rule_json,enabled FROM vls_cloud_device_binding WHERE tenant_id=? AND actor_id=? AND scope=? AND camera_key=? AND algorithm_id=? AND deleted_at=0",tenant,actor,scope,cameraKey(camera),model.path("algorithmId").asText());
             ObjectNode rule=((ObjectNode)model).deepCopy();rule.put("sampleFps",input.config.sampleFps);rule.put("preSeconds",input.config.preSeconds);rule.put("postSeconds",input.config.postSeconds);
             String bindingId = existing.isEmpty() ? UUID.randomUUID().toString() : String.valueOf(existing.get(0).get("id"));
             if(existing.isEmpty()) jdbc.update("INSERT INTO vls_cloud_device_binding(id,tenant_id,actor_id,scope,group_id,camera_key,algorithm_id,camera_json,rule_json,enabled) VALUES(?,?,?,?,?,?,?,?,?,?)",bindingId,tenant,actor,scope,group,cameraKey(camera),model.path("algorithmId").asText(),camera.toString(),rule.toString(),input.config.enabled);
@@ -337,7 +337,7 @@ public class CloudDeviceService {
         jdbc.queryForList("SELECT tenant_id FROM vls_cloud_device_owner WHERE tenant_id=? AND actor_id=? AND scope=? FOR UPDATE",
             tenant, actor, scope);
         List<Map<String,Object>> rows = jdbc.queryForList("SELECT group_id,revision,rule_json,enabled FROM vls_cloud_device_binding "
-            + "WHERE id=? AND tenant_id=? AND actor_id=? AND scope=? FOR UPDATE", bindingId, tenant, actor, scope);
+            + "WHERE id=? AND tenant_id=? AND actor_id=? AND scope=? AND deleted_at=0 FOR UPDATE", bindingId, tenant, actor, scope);
         if (rows.isEmpty()) throw new ServiceException("配置不存在或无权操作", 403);
         Map<String,Object> binding = rows.get(0);
         if (((Number)binding.get("revision")).intValue() != revision) throw new ServiceException("配置已变更，请刷新后操作", 409);
@@ -374,7 +374,7 @@ public class CloudDeviceService {
     public void enabled(String id,int revision,boolean enabled) {
         String tenant=tenant(),actor=actor(),scope=executionScope();
         jdbc.queryForMap("SELECT * FROM vls_cloud_device_owner WHERE tenant_id=? AND actor_id=? AND scope=? FOR UPDATE",tenant,actor,scope);
-        List<Map<String,Object>> rows=jdbc.queryForList("SELECT * FROM vls_cloud_device_binding WHERE id=? AND tenant_id=? AND actor_id=? AND scope=? FOR UPDATE",id,tenant,actor,scope);
+        List<Map<String,Object>> rows=jdbc.queryForList("SELECT * FROM vls_cloud_device_binding WHERE id=? AND tenant_id=? AND actor_id=? AND scope=? AND deleted_at=0 FOR UPDATE",id,tenant,actor,scope);
         if(rows.isEmpty()) throw new ServiceException("配置不存在或无权操作",403);
         Map<String,Object> row=rows.get(0);if(((Number)row.get("revision")).intValue()!=revision) throw new ServiceException("配置已变更，请刷新后操作",409);
         if (enabled) {
@@ -385,9 +385,31 @@ public class CloudDeviceService {
         aggregate(String.valueOf(row.get("group_id")));
         changed(String.valueOf(row.get("group_id")));
     }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteBinding(String id, int revision) {
+        String tenant = tenant(), actor = actor(), scope = executionScope();
+        lockOwner(tenant, actor, scope);
+        List<Map<String,Object>> rows = jdbc.queryForList("SELECT id,group_id,camera_key,algorithm_id,enabled,revision FROM vls_cloud_device_binding "
+            + "WHERE id=? AND tenant_id=? AND actor_id=? AND scope=? AND deleted_at=0 FOR UPDATE", id, tenant, actor, scope);
+        if (rows.isEmpty()) throw new ServiceException("配置不存在或无权操作", 403);
+        Map<String,Object> row = rows.get(0);
+        if (((Number) row.get("revision")).intValue() != revision) throw new ServiceException("配置已变更，请刷新后操作", 409);
+        Long previous = jdbc.queryForObject("SELECT COALESCE(MAX(deleted_at),0) FROM vls_cloud_device_binding "
+            + "WHERE tenant_id=? AND actor_id=? AND scope=? AND camera_key=? AND algorithm_id=?",
+            Long.class, tenant, actor, scope, row.get("camera_key"), row.get("algorithm_id"));
+        long deletedAt = Math.max(System.currentTimeMillis(), (previous == null ? 0L : previous) + 1L);
+        jdbc.update("UPDATE vls_cloud_device_binding SET deleted_at=?,enabled=0,revision=revision+1 WHERE id=?", deletedAt, id);
+        if (bindingEnabled(row)) {
+            String groupId = String.valueOf(row.get("group_id"));
+            aggregate(groupId);
+            changed(groupId);
+        }
+    }
+
     public Map<String,Object> page(int page,int size,boolean canReview) {
         size=Math.min(100,Math.max(1,size));String tenant=tenant(),actor=actor(),scope=executionScope();
-        List<Map<String,Object>> rows=jdbc.queryForList("SELECT b.*,g.node_id,g.resource_json,g.revision AS desired_revision,r.snapshot_json,r.cancel_requested,r.state,r.message,r.detail_json FROM vls_cloud_device_binding b JOIN vls_cloud_device_group g ON g.id=b.group_id LEFT JOIN vls_cloud_device_run r ON r.id=g.run_id WHERE b.tenant_id=? AND b.actor_id=? AND b.scope=? ORDER BY b.create_time DESC,b.id LIMIT ? OFFSET ?",tenant,actor,scope,size,(Math.max(1,page)-1L)*size);
+        List<Map<String,Object>> rows=jdbc.queryForList("SELECT b.*,g.node_id,g.resource_json,g.revision AS desired_revision,r.snapshot_json,r.cancel_requested,r.state,r.message,r.detail_json FROM vls_cloud_device_binding b JOIN vls_cloud_device_group g ON g.id=b.group_id LEFT JOIN vls_cloud_device_run r ON r.id=g.run_id WHERE b.tenant_id=? AND b.actor_id=? AND b.scope=? AND b.deleted_at=0 ORDER BY b.create_time DESC,b.id LIMIT ? OFFSET ?",tenant,actor,scope,size,(Math.max(1,page)-1L)*size);
         for(Map<String,Object> row:rows) {
             row.put("camera",read(String.valueOf(row.remove("camera_json"))));ObjectNode rule=(ObjectNode)read(String.valueOf(row.remove("rule_json")));rule.remove(Arrays.asList("path","sha256","size"));row.put("rule",rule);
             row.put("campusRules", CloudCampusRules.choices(rule.path("labels")));
@@ -413,13 +435,13 @@ public class CloudDeviceService {
             row.remove("snapshot_json");row.remove("cancel_requested");row.remove("desired_revision");
             row.remove("tenant_id");row.remove("actor_id");row.remove("camera_key");row.remove("scope");row.remove("detail_json");
         }
-        Map<String,Object> result=new LinkedHashMap<>();result.put("records",rows);result.put("total",jdbc.queryForObject("SELECT COUNT(*) FROM vls_cloud_device_binding WHERE tenant_id=? AND actor_id=? AND scope=?",Long.class,tenant,actor,scope));return result;
+        Map<String,Object> result=new LinkedHashMap<>();result.put("records",rows);result.put("total",jdbc.queryForObject("SELECT COUNT(*) FROM vls_cloud_device_binding WHERE tenant_id=? AND actor_id=? AND scope=? AND deleted_at=0",Long.class,tenant,actor,scope));return result;
     }
     ObjectNode aggregate(String group) {
         Map<String,Object> row=jdbc.queryForMap("SELECT * FROM vls_cloud_device_group WHERE id=?",group);
         ObjectNode result=(ObjectNode)read(String.valueOf(row.get("resource_json")));
         Map<String,JsonNode> cameras=new LinkedHashMap<>(),models=new LinkedHashMap<>();ArrayNode rules=json.createArrayNode();int pre=0,post=1;
-        for(Map<String,Object> binding:jdbc.queryForList("SELECT * FROM vls_cloud_device_binding WHERE group_id=? AND enabled=1 ORDER BY id",group)) {
+        for(Map<String,Object> binding:jdbc.queryForList("SELECT * FROM vls_cloud_device_binding WHERE group_id=? AND enabled=1 AND deleted_at=0 ORDER BY id",group)) {
             JsonNode camera=read(String.valueOf(binding.get("camera_json")));ObjectNode rule=(ObjectNode)read(String.valueOf(binding.get("rule_json")));
             // Canonical camera key prevents separate grants from decoding the same stream twice.
             String key=String.valueOf(binding.get("camera_key"));cameras.putIfAbsent(key,camera);rule.put("cameraKey",cameras.get(key).path("grantId").asText());rule.put("bindingId",String.valueOf(binding.get("id")));
