@@ -210,7 +210,7 @@ async function previewImport(flow, api, check, text) {
 function askFormat(flow) {
     flow.stage = 'format'
     return reply('请说明导入' + projectLabel(flow.project) + '的标注格式：无标注、VLS 归档' +
-        (flow.project.annotationType === 'object_detection' ? '或 YOLO 检测框 ZIP。' : '。'))
+        (flow.project.annotationType === 'object_detection' ? '或小模型检测框 ZIP。' : '。'))
 }
 async function sourcePage(flow, api, check, page) {
     const result = await api.listDatasetSources({ page })
@@ -534,7 +534,7 @@ export function createAssistantDatasetFlows(loadApi) {
         } else if (flow.stage === 'format') {
             if (/^(?:无标注|没有标注|none)$/i.test(text)) flow.format = 'none'
             else if (/^VLS(?:\s*归档)?$/i.test(text)) flow.format = 'vls'
-            else if (flow.project.annotationType === 'object_detection' && /^YOLO(?:\s*检测框)?(?:\s*ZIP)?$/i.test(text)) flow.format = 'yolo'
+            else if (flow.project.annotationType === 'object_detection' && /^(?:小模型|YOLO)(?:\s*检测框)?(?:\s*ZIP)?$/i.test(text)) flow.format = 'yolo'
             else return reply('请从当前数据集支持的标注格式中选择，或回复“取消”。')
             if (remote(flow.operation)) {
                 flow.stage = 'confirm'

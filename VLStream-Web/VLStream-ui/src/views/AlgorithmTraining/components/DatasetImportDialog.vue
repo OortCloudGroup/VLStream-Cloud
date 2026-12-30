@@ -2,7 +2,7 @@
   <el-dialog :model-value="modelValue" :title="$tp('导入数据')" width="min(1000px, 94vw)" :close-on-click-modal="!uploading && !submitting" :before-close="close" @closed="emit('update:modelValue', false)">
     <el-form label-width="110px" class="import-config">
       <el-form-item :label="$tp('数据标注状态')"><el-radio-group v-model="annotated" :disabled="uploading"><el-radio :label="false">{{ $tp('无标注信息') }}</el-radio><el-radio :label="true">{{ $tp('有标注信息') }}</el-radio></el-radio-group></el-form-item>
-      <el-form-item v-if="annotated" :label="$tp('标注格式')"><el-select v-model="annotationFormat" :disabled="uploading"><el-option :label="$tp('VLS 样本归档（vls-samples.json）')" value="vls" /><el-option v-if="annotationType === 'object_detection'" :label="$tp('YOLO 检测框 ZIP')" value="yolo" /></el-select></el-form-item>
+      <el-form-item v-if="annotated" :label="$tp('标注格式')"><el-select v-model="annotationFormat" :disabled="uploading"><el-option :label="$tp('VLS 样本归档（vls-samples.json）')" value="vls" /><el-option v-if="annotationType === 'object_detection'" :label="$tp('小模型检测框 ZIP')" value="yolo" /></el-select></el-form-item>
       <el-form-item :label="$tp('导入方式')"><el-select v-model="method" :disabled="uploading" @change="loadSources"><el-option :label="$tp('本地导入')" value="local" /><el-option :label="$tp('S3 对象存储')" value="s3" /><el-option :label="$tp('公开文件链接')" value="public" /></el-select></el-form-item>
     </el-form>
     <template v-if="method === 'local'">

@@ -7,7 +7,7 @@
         @change="update('enabled', $event)" />
     </div>
     <div class="review-flow" v-if="!compact">
-      <span><el-icon><Aim /></el-icon> {{ $tp('YOLO 检测') }}</span>
+      <span><el-icon><Aim /></el-icon> {{ $tp('小模型检测') }}</span>
       <el-icon><ArrowRight /></el-icon>
       <span v-if="modelValue.enabled" class="step-review"><el-icon><View /></el-icon> {{ $tp('大模型复核') }}</span>
       <el-icon v-if="modelValue.enabled"><ArrowRight /></el-icon>
@@ -52,14 +52,14 @@ const props = defineProps({ modelValue: { type: Object, required: true }, option
   loading: Boolean, disabled: Boolean, compact: Boolean, rule: Object, error: String })
 const emit = defineEmits(['update:modelValue', 'retry'])
 const help = computed(() => {
-  if (!props.modelValue.enabled) return props.compact ? '' : t('只运行 YOLO 检测，命中后直接告警。')
+  if (!props.modelValue.enabled) return props.compact ? '' : t('只运行小模型检测，命中后直接告警。')
   const rule = props.rule
   if (!rule?.confidence || !rule.reportInterval) {
     return t('复核告警录像，确认后才告警，存疑或重试失败转人工。')
   }
   const classes = rule.classes.length ? rule.classes : Object.keys(rule.labels)
   const label = classes.length === 1 && detectionClassLabel(rule.labels[classes[0]], currentLocale.value)
-  return t('YOLO 检出「{target}」且置信度达 {threshold}% 时送审。确认后才告警，存疑转人工。同类上报间隔 {seconds} 秒。', {
+  return t('小模型检出「{target}」且置信度达 {threshold}% 时送审。确认后才告警，存疑转人工。同类上报间隔 {seconds} 秒。', {
     target: label || t(rule.classes.length ? '所选类别' : '全部类别'),
     threshold: Number((rule.confidence * 100).toFixed(2)),
     seconds: rule.reportInterval

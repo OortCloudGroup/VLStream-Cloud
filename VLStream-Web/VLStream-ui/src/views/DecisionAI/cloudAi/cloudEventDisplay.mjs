@@ -1,6 +1,16 @@
 export const LEGACY_VISION_EVENT_TYPE = '大模型直检'
 export const VISION_EVENT_TYPE = '大模型检测'
 
+// Both camera inference engines store their evidence in the cloud device event service.
+export function hasCloudDeviceEvidence(eventData) {
+  try {
+    const data = typeof eventData === 'string' ? JSON.parse(eventData) : eventData
+    return data?.source === 'CLOUD_DEVICE' || data?.source === 'CLOUD_VISION'
+  } catch {
+    return false
+  }
+}
+
 export function normalizeCloudEventType(eventType, detail = null) {
   const raw = typeof eventType === 'string' ? eventType.trim() : ''
   if (raw === LEGACY_VISION_EVENT_TYPE) return VISION_EVENT_TYPE

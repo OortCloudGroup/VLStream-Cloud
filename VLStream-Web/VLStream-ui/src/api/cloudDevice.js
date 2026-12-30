@@ -53,6 +53,28 @@ export const cloudDevice = {
   save: data => call(request, { url: '/cloud-device/bindings', method: 'post', data }),
   toggle: row => call(request, { url: `/cloud-device/bindings/${encodeURIComponent(row.id)}/enabled`, method: 'put', data: { revision: row.revision, enabled: !row.enabled } }),
   deleteBinding: row => call(request, { url: `/cloud-device/bindings/${encodeURIComponent(row.id)}`, method: 'delete', params: { revision: row.revision } }),
+  flows: params => call(request, { url: '/cloud-device/flows', params }),
+  flowModels: (refresh = false, includePreset = false) => call(request, { url: '/cloud-device/flows/models', method: 'post', params: { refresh, includePreset }, timeout: 240000 }),
+  flowCompute: () => call(request, { url: '/cloud-device/flows/compute' }),
+  passageRules: modelId => call(request, { url: '/cloud-device/flows/models/' + encodeURIComponent(String(modelId)) + '/passage-rules' }),
+  flowModelLabels: modelId => call(request, { url: '/cloud-device/flows/models/' + encodeURIComponent(String(modelId)) + '/labels' }),
+  flowProviders: () => call(request, { url: '/cloud-device/flows/providers' }),
+  saveFlow: data => call(request, { url: '/cloud-device/flows', method: 'post', data }),
+  updateFlow: (id, data) => call(request, {
+    url: '/cloud-device/flows/' + encodeURIComponent(id),
+    method: 'put',
+    data
+  }),
+  toggleFlow: row => call(request, {
+    url: `/cloud-device/flows/${encodeURIComponent(row.id)}/enabled`,
+    method: 'put',
+    data: { revision: row.revision, enabled: !row.enabled }
+  }),
+  deleteFlow: row => call(request, {
+    url: `/cloud-device/flows/${encodeURIComponent(row.id)}`,
+    method: 'delete',
+    params: { revision: row.revision }
+  }),
   async bind(selection) {
     const identity = authManager.getIdentitySnapshot()
     const grant = await call(wvpRequest, { url: '/video/cloud-ai/grants', method: 'post', data: selection })

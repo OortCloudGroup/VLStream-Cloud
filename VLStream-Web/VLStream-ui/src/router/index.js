@@ -382,7 +382,7 @@ const routes = [
         path: '/container-instances',
         name: 'ContainerInstances',
         component: () => import('@/views/AIComputingScheduling/MyTrainingTasks.vue'),
-        meta: { title: '训练任务', icon: '容器实例' }
+        meta: { title: '算力任务', icon: '容器实例' }
       },
       {
         path: '/compute-market', name: 'ComputeMarket',

@@ -1,36 +1,81 @@
 <template>
-  <DeviceClassificationLayout protocol-type="VLSTREAM" readonly @filter-change="classificationFilter" :selected-device-keys="[]">
+  <DeviceClassificationLayout protocol-type="VLSTREAM" readonly @filter-change="classificationFilter" :show-assignment="false">
     <div class="algorithm-arrangement tenant_Page draHeaPB">
-      <div class="tenant_content">
+      <div class="tenant_content arrangement-shell">
         <div class="arrangement-toolbar">
-          <div><strong>{{ $tp('算法配置') }}</strong><span>{{ $tp('选择摄像机，统一部署算法模型') }}</span></div>
-          <el-button type="primary" :disabled="!selectedDevices.length || selectedDevices.length > 20" @click="configure(selectedDevices)">{{ $tp('批量配置') }} ({{ selectedDevices.length }}/20)</el-button>
+          <div class="toolbar-title">
+            <strong>{{ $tp('算法配置') }}</strong>
+          </div>
+          <div class="toolbar-actions">
+            <span class="selected-count" :class="{ active: selectedDevices.length > 0 && selectedDevices.length <= 20, over: selectedDevices.length > 20 }">
+              {{ $tp('已选') }} {{ selectedDevices.length }}/20
+            </span>
+            <el-button
+              v-if="canReview"
+              type="primary"
+              plain
+              :disabled="!selectedDevices.length || selectedDevices.length > 20"
+              @click="configureReview(selectedDevices)"
+            >
+              {{ $tp('批量设置复核') }}
+            </el-button>
+            <el-button
+              type="primary"
+              :disabled="!selectedDevices.length || selectedDevices.length > 20"
+              @click="configure(selectedDevices, true)"
+            >
+              {{ $tp('批量下发') }}
+            </el-button>
+          </div>
         </div>
-        <el-alert :title="$tp('选择设备后，使用设备详情相同的模型选择页。选中的每个模型均下发到每台设备，逐项校验权限及在线状态，最终结果以设备回执为准。')" type="info" :closable="false" show-icon />
+
         <div class="arrangement-filters">
           <el-input v-model="query.keyword" clearable :placeholder="$tp('设备名称 / ID / 序列号')" @keyup.enter="search" />
-          <el-button @click="search">{{ $tp('搜索') }}</el-button>
+          <el-button type="primary" plain @click="search">{{ $tp('搜索') }}</el-button>
           <el-button @click="reset">{{ $tp('重置') }}</el-button>
-          <span>{{ $tp('翻页或筛选会清空本页选择') }}</span>
         </div>
-        <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
-        <el-table ref="deviceTable" v-loading="loading" :data="devices" row-key="deviceId" stripe class="new_table" @selection-change="selectedDevices = $event">
-          <el-table-column type="selection" width="48" />
-          <el-table-column type="index" :label="$tp('序号')" width="60" />
-          <el-table-column prop="deviceName" :label="$tp('设备名称')" min-width="150" show-overflow-tooltip />
-          <el-table-column prop="deviceId" :label="$tp('设备ID')" min-width="180" show-overflow-tooltip />
-          <el-table-column prop="deviceModel" :label="$tp('设备型号')" min-width="140" />
-          <el-table-column :label="$tp('在线状态')" width="100"><template #default="{ row }"><el-tag :type="row.online ? 'success' : 'info'">{{ $tp(row.online ? '在线' : '离线') }}</el-tag></template></el-table-column>
-          <el-table-column :label="$tp('设备上报模型')" min-width="170" show-overflow-tooltip><template #default="{ row }">{{ reportedModels(row) }}</template></el-table-column>
-          <el-table-column :label="$tp('操作')" width="160" fixed="right"><template #default="{ row }">
-            <el-button link type="primary" :disabled="!row.online" @click="playDevice(row)">{{ $tp('播放') }}</el-button>
-            <el-button link type="primary" @click="configure([row])">{{ $tp('配置') }}</el-button>
-          </template></el-table-column>
-        </el-table>
+
+        <div v-if="loadError" class="load-error-bar">
+          <el-alert :title="loadError" type="error" :closable="false" show-icon />
+          <el-button type="primary" plain size="small" @click="loadDevices">{{ $tp('重试') }}</el-button>
+        </div>
+
+        <div class="table-wrap">
+          <el-table ref="deviceTable" v-loading="loading" :data="devices" row-key="deviceId" stripe height="100%" class="arrangement-table" @selection-change="selectedDevices = $event">
+            <el-table-column type="selection" width="40" />
+            <el-table-column :label="$tp('设备名称')" min-width="197">
+              <template #default="{ row }">
+                <div class="device-cell" data-i18n-ignore>
+                  <span :title="row.deviceName">{{ row.deviceName || row.deviceId }}</span>
+                  <small v-if="row.deviceName" :title="row.deviceId">{{ row.deviceId }}</small>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column prop="deviceModel" :label="$tp('设备型号')" min-width="125" show-overflow-tooltip />
+            <el-table-column :label="$tp('在线状态')" width="76">
+              <template #default="{ row }">
+                <el-tag size="small" :type="row.online ? 'success' : 'info'" effect="light">{{ $tp(row.online ? '在线' : '离线') }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column :label="$tp('设备已装小模型')" min-width="121" show-overflow-tooltip>
+              <template #default="{ row }"><span class="model-cell" data-i18n-ignore>{{ reportedModels(row) }}</span></template>
+            </el-table-column>
+            <el-table-column :label="$tp('操作')" :width="actionWidth" fixed="right">
+              <template #default="{ row }">
+                <div class="row-ops">
+                  <el-button link type="primary" :disabled="!row.online" @click="playDevice(row)">{{ $tp('播放') }}</el-button>
+                  <el-button link type="primary" @click="configure([row])">{{ $tp('下发模型') }}</el-button>
+                  <LlmReviewScopeButton v-if="canReview" type="DEVICE" :target-id="row.deviceId" :row-id="row.id" :label="row.deviceName || row.deviceId" />
+                </div>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
         <div class="paginationBox"><el-pagination v-model:current-page="query.pageNum" v-model:page-size="query.pageSize" :page-sizes="[10,20,50]" :total="total" layout="total, prev, pager, next, sizes" @current-change="loadDevices" @size-change="search" /></div>
       </div>
     </div>
-    <DeviceModelDrawer v-model="showDeployment" :devices="targets" />
+    <DeviceModelDrawer v-model="showDeployment" :single-model="batchDeployment" :devices="targets" @submitted="submittedInDrawer = true" />
+    <DeviceReviewDialog v-if="canReview && reviewTargets.length" :devices="reviewTargets" @close="reviewTargets = []" />
     <el-dialog
       v-model="videoDialogVisible"
       :title="$tp('视频播放')"
@@ -94,30 +139,48 @@
   </DeviceClassificationLayout>
 </template>
 <script setup>
-import { ref, computed, onMounted, onUnmounted, nextTick, watch, shallowRef } from 'vue'
+import { ref, computed, defineAsyncComponent, onMounted, onUnmounted, nextTick, watch, shallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
 import Hls from 'hls.js'
-import { translatePhrase as uiText } from '@/i18n'
+import { currentLocale, translatePhrase as uiText } from '@/i18n'
+import { canAccessPage } from '@/utils/menuAccess.mjs'
+import { menuPermissions } from '@/utils/menuAccessState'
 import DeviceClassificationLayout from '@/components/DeviceClassificationLayout/index.vue'
+import LlmReviewScopeButton from '@/components/LlmReviewScopeButton.vue'
 import DeviceModelDrawer from '@/views/VideoAggregation/components/DeviceModelDrawer.vue'
 import { getMqttDevicePage, getMqttDeviceStreams } from '@/api/vlstreamMqttDevice'
+import { queryDeviceModels } from '@/api/deviceModels'
+import { parseSnapshot } from '@/utils/deviceStateDisplay'
+import { formatModelLabel, refreshOnlineInventories } from '@/utils/deviceReview.mjs'
 import { captureComputeIdentity } from '@/utils/computeIdentityRequest'
 import { ensureWebRTCBackendConfig, WEBRTC_SERVER_BASE_URL } from '@/api/webrtc'
 import { getStreamType, getYouTubeEmbedUrl } from '@/views/VideoAggregation/deviceUtils.js'
 import { CAMERA_RTC_SOCKET_URL, ensureOPlayer } from '@/utils/oplayer'
 
+const DeviceReviewDialog = defineAsyncComponent(() => import('@/components/DeviceReviewDialog.vue'))
+const reviewTargets = ref([])
+const batchDeployment = ref(false)
 const query = ref({ pageNum: 1, pageSize: 10, keyword: '', protocolType: 'VLSTREAM' })
 const devices = ref([]), selectedDevices = ref([]), total = ref(0), loading = ref(false), loadError = ref('')
-const deviceTable = ref(null), showDeployment = ref(false), targets = ref([])
+const deviceTable = ref(null), showDeployment = ref(false), targets = ref([]), submittedInDrawer = ref(false)
+const canReview = computed(() => Array.isArray(menuPermissions.value) && canAccessPage('/llm-review-tasks', menuPermissions.value))
+const canReadModels = computed(() => Array.isArray(menuPermissions.value) && canAccessPage('/vlstream/device', menuPermissions.value))
+const liveModels = ref(new Map())
+const actionWidth = computed(() => currentLocale.value.startsWith('zh')
+  ? (canReview.value ? 166 : 124)
+  : (canReview.value ? 222 : 156))
 let listSequence = 0, identityTimer
 let identity = captureComputeIdentity()
 const errorMessage = ex => ex?.data?.msg || ex?.response?.data?.msg || ex?.message || uiText('设备服务不可用')
 function identityCurrent() { try { identity.assertCurrent(); return true } catch { return false } }
 function reportedModels(row) {
-  try {
-    const models = JSON.parse(row.modelsJson || 'null')
-    return Array.isArray(models) ? models.map(model => model.modelName || model.modelId).join('、') || uiText('无模型') : uiText('未上报')
-  } catch { return uiText('未上报') }
+  const models = (canReadModels.value && row.online && liveModels.value.get(row.deviceId)) || parseSnapshot(row.modelsJson)
+  if (!models) return uiText('未上报')
+  return models.map(model => {
+    const id = model?.modelId ?? model?.algorithmId
+    if (model?.modelName && model.modelName !== id) return formatModelLabel(model.modelName, uiText('小模型'))
+    return model?.modelName || model?.fileName || (typeof id === 'string' || Number.isSafeInteger(id) ? id : '')
+  }).filter(Boolean).join('、') || uiText('无模型')
 }
 async function loadDevices() {
   const sequence = ++listSequence
@@ -129,14 +192,29 @@ async function loadDevices() {
     requestIdentity.assertCurrent()
     if (sequence !== listSequence) return
     if (!Array.isArray(result?.rows)) throw new Error('设备列表格式不正确')
+    liveModels.value.clear()
     devices.value = result.rows; total.value = Number(result.total || 0)
+    // Most heartbeats list built-ins only. Paint the rows immediately, then fill in downloaded models.
+    void refreshOnlineInventories(devices.value, queryDeviceModels,
+      () => sequence === listSequence && identityCurrent() && canReadModels.value,
+      (row, models) => liveModels.value.set(row.deviceId, models))
   } catch (ex) { if (sequence === listSequence && identityCurrent()) { devices.value = []; total.value = 0; loadError.value = errorMessage(ex) } }
   finally { if (sequence === listSequence) loading.value = false }
 }
 function search() { query.value.pageNum = 1; loadDevices() }
 function reset() { query.value = { pageNum: 1, pageSize: 10, keyword: '', protocolType: 'VLSTREAM' }; loadDevices() }
 function classificationFilter(filter) { Object.assign(query.value, filter, { pageNum: 1 }); loadDevices() }
-function configure(rows) { if (!identityCurrent() || !rows.length || rows.length > 20) return; targets.value = rows.map(row => ({ ...row })); showDeployment.value = true }
+function configure(rows, batch = false) {
+  if (!identityCurrent() || !rows.length || rows.length > 20) return
+  submittedInDrawer.value = false
+  batchDeployment.value = batch
+  targets.value = rows.map(row => ({ ...row }))
+  showDeployment.value = true
+}
+function configureReview(rows) {
+  if (!canReview.value || !identityCurrent() || !rows.length || rows.length > 20) return
+  reviewTargets.value = rows.map(({ deviceId }) => ({ deviceId }))
+}
 async function playDevice(device) {
   const requestIdentity = captureComputeIdentity()
   try {
@@ -412,14 +490,21 @@ const handleVideoClose = async () => {
   currentVideoDevice.value = null
 }
 
-
+watch(showDeployment, open => {
+  if (!open && submittedInDrawer.value) {
+    submittedInDrawer.value = false
+    if (identityCurrent()) loadDevices()
+  }
+})
 watch(videoDialogVisible, visible => { if (!visible) stopPlayback() })
 onMounted(() => {
   loadDevices()
   identityTimer = setInterval(() => {
     if (identityCurrent()) return
     listSequence++; devices.value = []; selectedDevices.value = []
-    targets.value = []; total.value = 0; loading.value = false; showDeployment.value = false
+    liveModels.value.clear()
+    reviewTargets.value = []
+    targets.value = []; total.value = 0; loading.value = false; showDeployment.value = false; submittedInDrawer.value = false
     videoDialogVisible.value = false; stopPlayback(); identity = captureComputeIdentity()
     loadError.value = uiText('登录身份或租户已变化，请重新加载设备；已发送任务请回原账号核实')
   }, 500)
@@ -427,16 +512,36 @@ onMounted(() => {
 onUnmounted(() => { listSequence++; clearInterval(identityTimer); stopPlayback() })
 </script>
 <style scoped>
-.algorithm-arrangement { padding:20px; }
-.arrangement-toolbar,.arrangement-filters { display:flex; align-items:center; gap:12px; margin-bottom:18px; flex-wrap:wrap; }
-.arrangement-toolbar { justify-content:space-between; }
-.arrangement-toolbar strong { font-size:18px; margin-right:18px; }
-.arrangement-toolbar span,.arrangement-filters span { color:#909399; font-size:13px; }
-.arrangement-filters { margin-top:18px; }
-.arrangement-filters .el-input { width:260px; }
-.arrangement-filters .el-select { width:300px; }
-.paginationBox { display:flex; justify-content:flex-end; margin-top:20px; }
-.video-dialog-content { height:60vh; background:#000; display:flex; align-items:center; justify-content:center; }
-.video-element { width:100%; height:100%; border:0; }
-.video-empty { color:#fff; }
+.algorithm-arrangement { padding: 0; box-sizing: border-box; min-width: 0; background: #fff; }
+.arrangement-shell { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.arrangement-toolbar,.toolbar-title,.toolbar-actions,.arrangement-filters,.load-error-bar,.row-ops { display: flex; align-items: center; }
+.arrangement-toolbar { justify-content: space-between; gap: 12px; flex-wrap: wrap; min-height: 36px; }
+.toolbar-title { min-width: 0; }
+.toolbar-title strong { font-size: 18px; line-height: 1.35; color: #182538; font-weight: 600; letter-spacing: -0.01em; }
+.toolbar-actions { gap: 10px; flex-wrap: wrap; }
+.toolbar-actions .el-button,.arrangement-filters .el-button { margin-left: 0; }
+.selected-count { font-size: 13px; color: #64748b; font-variant-numeric: tabular-nums; white-space: nowrap; margin-right: 2px; }
+.selected-count.active { color: #2463eb; font-weight: 500; }
+.selected-count.over { color: #d13b3b; font-weight: 500; }
+.arrangement-filters { gap: 8px; flex-wrap: wrap; }
+.arrangement-filters .el-input { width: 260px; max-width: 100%; }
+.load-error-bar { gap: 10px; }
+.load-error-bar .el-alert { flex: 1; }
+.table-wrap { min-width: 0; width: 100%; flex: 1; min-height: 170px; overflow: hidden; }
+.device-cell { display: grid; gap: 2px; width: 100%; line-height: 18px; min-width: 0; }
+.device-cell span { font-weight: 500; }
+.device-cell small { font-size: 11px; color: #697a91; font-family: ui-monospace, Consolas, monospace; }
+.device-cell > *, .model-cell { min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.table-wrap :deep(.el-table .cell) { padding: 0 8px; }
+.table-wrap :deep(.el-table .cell.el-tooltip) { display: block; line-height: var(--td-min-height); text-overflow: ellipsis; }
+.row-ops { gap: 8px; flex-wrap: nowrap; }
+.row-ops :deep(.el-button.is-link) { margin: 0 !important; padding-inline: 2px; }
+.paginationBox { display: flex; justify-content: flex-end; flex: 0 0 auto; margin-top: 4px; }
+.video-dialog-content { height: 60vh; background: #000; display: flex; align-items: center; justify-content: center; }
+.video-element { width: 100%; height: 100%; border: 0; }
+.video-empty { color: #fff; }
+
+@media (max-width: 760px) {
+  .arrangement-filters .el-input { width: 100%; flex: 1 1 200px; }
+}
 </style>

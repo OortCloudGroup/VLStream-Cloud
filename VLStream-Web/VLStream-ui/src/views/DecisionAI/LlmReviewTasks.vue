@@ -50,14 +50,24 @@
       </div>
     </div>
 
-    <el-drawer v-model="detailVisible" :title="$tp('复核详情')" size="560px">
+    <el-drawer v-model="detailVisible" :title="$tp('复核详情')" size="min(620px, 94vw)">
       <div v-loading="detailLoading" class="detail-content">
-        <el-button v-if="detail" :loading="detailLoading" @click="openDetail(detail)">{{ $tp('刷新复核结果') }}</el-button>
+        <div v-if="detail" class="detail-toolbar">
+          <el-button :loading="detailLoading" @click="openDetail(detail)">{{ $tp('刷新复核结果') }}</el-button>
+        </div>
         <video v-if="mediaUrl && snapshot.videoOnly" :src="mediaUrl" controls muted playsinline class="event-image" />
         <el-image v-else-if="mediaUrl" :src="mediaUrl" fit="contain" class="event-image" :preview-src-list="[mediaUrl]" />
-        <el-descriptions v-if="detail" :column="1" border>
+        <DetectionStepTrace
+          v-if="detail && hasFlowData"
+          title="节点判断过程"
+          :flow-name="reviewFlow?.flowName || reviewFlow?.name || ''"
+          :flow-revision="reviewFlow?.flowRevision ?? reviewFlow?.revision ?? null"
+          :steps="reviewTraceSteps"
+          max-height="320px"
+        />
+        <el-descriptions v-if="detail" :column="1" border class="detail-descriptions">
           <el-descriptions-item v-if="detail.sourceMessageId?.startsWith('cloud-device:')" :label="$tp('云端智能')">
-            {{ $tp('YOLO 检测') }} → {{ $tp('大模型复核') }}
+            {{ $tp('小模型检测') }} → {{ $tp('大模型复核') }}
           </el-descriptions-item>
           <el-descriptions-item :label="$tp('复核状态')">{{ statusLabel(detail.reviewStatus) }}</el-descriptions-item>
           <el-descriptions-item v-if="snapshot.deviceModelId" :label="$tp('设备模型 ID')">
@@ -67,7 +77,7 @@
             <span data-i18n-ignore>{{ snapshot.providerName }} / {{ snapshot.modelName }}</span>
           </el-descriptions-item>
           <el-descriptions-item v-if="snapshot.evidenceMode" :label="$tp('复核依据')">
-            {{ $tp(({ IMAGE: '抓拍图片', FRAMES: '多帧对比', VIDEO: '短视频', TRACK_FRAMES: '跟踪与多帧', TRACK_VIDEO: '跟踪与短视频' })[snapshot.evidenceMode]) }}
+            {{ $tp(({ IMAGE: '抓拍图片', FRAMES: '多帧对比', VIDEO: '短视频', TRACK_FRAMES: '跟踪与多帧', TRACK_VIDEO: '跟踪与短视频' })[snapshot.evidenceMode] || snapshot.evidenceMode) }}
           </el-descriptions-item>
           <el-descriptions-item v-if="snapshot.decisionThreshold != null" :label="$tp('复核置信度阈值')">
             {{ Number((snapshot.decisionThreshold * 100).toFixed(2)) }}%
@@ -78,10 +88,16 @@
           </el-descriptions-item>
           <el-descriptions-item :label="$tp('模型结论')">{{ detail.decision || '-' }}</el-descriptions-item>
           <el-descriptions-item :label="$tp('置信度')">{{ detail.confidence ?? '-' }}</el-descriptions-item>
-          <el-descriptions-item :label="$tp('判断原因')">{{ detail.reason || '-' }}</el-descriptions-item>
-          <el-descriptions-item :label="$tp('错误信息')">{{ detail.lastError || '-' }}</el-descriptions-item>
-          <el-descriptions-item :label="$tp('正式事件 ID')">{{ detail.formalEventId || '-' }}</el-descriptions-item>
-          <el-descriptions-item :label="$tp('原始响应')"><pre>{{ detail.rawResponse || '-' }}</pre></el-descriptions-item>
+          <el-descriptions-item :label="$tp('判断原因')"><span data-i18n-ignore>{{ detail.reason || '-' }}</span></el-descriptions-item>
+          <el-descriptions-item :label="$tp('错误信息')"><span data-i18n-ignore>{{ detail.lastError || '-' }}</span></el-descriptions-item>
+          <el-descriptions-item :label="$tp('正式事件 ID')"><span data-i18n-ignore>{{ detail.formalEventId || '-' }}</span></el-descriptions-item>
+          <el-descriptions-item :label="$tp('原始响应')">
+            <details v-if="hasFlowData && detail.rawResponse" class="raw-details">
+              <summary>{{ $tp('查看原始响应') }}</summary>
+              <pre data-i18n-ignore>{{ formattedRawResponse }}</pre>
+            </details>
+            <pre v-else data-i18n-ignore>{{ detail.rawResponse || '-' }}</pre>
+          </el-descriptions-item>
         </el-descriptions>
         <div v-if="detail && canManualReview(detail.reviewStatus)" class="manual-actions">
           <el-button type="danger" @click="manual('REJECTED')">{{ $tp('确认误报') }}</el-button>
@@ -104,7 +120,9 @@ import {
   getLlmReviewTasks,
   submitLlmManualDecision
 } from '@/api/llmReview'
+import DetectionStepTrace from './cloudAi/DetectionStepTrace.vue'
 
+const ACTIVE_REVIEW_STATUSES = new Set(['PENDING', 'PROCESSING', 'RETRY'])
 const statusOptions = [
   { label: '待复核', value: 'PENDING' },
   { label: '复核中', value: 'PROCESSING' },
@@ -123,9 +141,211 @@ const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref(null)
 const snapshot = computed(() => {
-  try { return JSON.parse(detail.value?.configSnapshotJson || '{}') || {} } catch { return {} }
+  const raw = detail.value?.configSnapshotJson
+  if (!raw) return {}
+  if (typeof raw === 'object' && !Array.isArray(raw)) return raw
+  try {
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  } catch {
+    return {}
+  }
 })
 const mediaUrl = ref('')
+
+function isTraceStepObject(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return false
+  return (
+    'kind' in item ||
+    'hit' in item ||
+    'uncertain' in item ||
+    'modelName' in item ||
+    'modelId' in item ||
+    'confidence' in item ||
+    'reason' in item
+  )
+}
+
+function normalizeStepWhen(when) {
+  const value = typeof when === 'string' ? when.trim().toUpperCase() : ''
+  return value === 'ALWAYS' || value === 'HIT' ? value : null
+}
+
+function normalizeStepKind(kind) {
+  return String(kind || '').trim().toUpperCase()
+}
+
+function resolveTraceOutcome(traceItem, fallbackStatus = 'UNKNOWN') {
+  if (!traceItem) return fallbackStatus
+  if (traceItem.uncertain === true) return 'UNCERTAIN'
+  if (traceItem.hit === true) return 'HIT'
+  if (traceItem.hit === false) return 'MISS'
+  return fallbackStatus
+}
+
+const reviewFlow = computed(() => {
+  const flow = snapshot.value?.reviewFlow
+  return flow && typeof flow === 'object' && !Array.isArray(flow) ? flow : null
+})
+
+const reviewFlowSteps = computed(() => (
+  Array.isArray(reviewFlow.value?.steps)
+    ? reviewFlow.value.steps.filter(step => step && typeof step === 'object' && !Array.isArray(step))
+    : []
+))
+
+const parsedRawTrace = computed(() => {
+  const raw = detail.value?.rawResponse
+  if (!raw) return []
+  let parsed = null
+  if (Array.isArray(raw)) {
+    parsed = raw
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (!trimmed.startsWith('[')) return []
+    try {
+      parsed = JSON.parse(trimmed)
+    } catch {
+      return []
+    }
+  }
+  if (!Array.isArray(parsed) || !parsed.length) return []
+  const valid = parsed.some(isTraceStepObject) && parsed.every(item => item == null || isTraceStepObject(item))
+  return valid ? parsed : []
+})
+
+const hasFlowData = computed(() => (
+  reviewFlowSteps.value.length > 0 ||
+  parsedRawTrace.value.length > 0 ||
+  (reviewFlow.value != null && typeof reviewFlow.value.deviceAlert === 'boolean')
+))
+
+const formattedRawResponse = computed(() => {
+  const raw = detail.value?.rawResponse
+  if (!raw) return '-'
+  if (typeof raw !== 'string') {
+    try { return JSON.stringify(raw, null, 2) } catch { return String(raw) }
+  }
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2)
+  } catch {
+    return raw
+  }
+})
+
+const reviewTraceSteps = computed(() => {
+  if (!hasFlowData.value) return []
+  const flow = reviewFlow.value
+  const configuredSteps = reviewFlowSteps.value
+  const trace = parsedRawTrace.value
+  const unrunStatus = ACTIVE_REVIEW_STATUSES.has(detail.value?.reviewStatus) ? 'PENDING' : 'SKIPPED'
+  const result = []
+
+  const deviceTrace = trace[0] || null
+  const deviceStatus = deviceTrace ? resolveTraceOutcome(deviceTrace, 'HIT') : 'HIT'
+  let deviceAlertState = null
+  if (typeof flow?.deviceAlert === 'boolean') {
+    if (!flow.deviceAlert) {
+      deviceAlertState = 'NO_ALERT'
+    } else if (deviceStatus === 'MISS' || deviceStatus === 'UNCERTAIN') {
+      deviceAlertState = 'NOT_TRIGGERED'
+    } else {
+      deviceAlertState = deviceTrace ? 'TRIGGERED' : 'CONFIGURED'
+    }
+  } else if (deviceTrace && (deviceStatus === 'MISS' || deviceStatus === 'UNCERTAIN')) {
+    deviceAlertState = 'NOT_TRIGGERED'
+  }
+
+  result.push({
+    stepNumber: 1,
+    origin: 'DEVICE',
+    kind: deviceTrace?.kind || 'SMALL',
+    modelName: deviceTrace?.modelName || '',
+    modelId: deviceTrace?.modelId || snapshot.value?.deviceModelId || '',
+    status: deviceStatus,
+    score: deviceTrace?.confidence ?? null,
+    threshold: deviceTrace?.threshold ?? deviceTrace?.confidenceThreshold ?? null,
+    alertState: deviceAlertState,
+    when: null,
+    reason: deviceTrace?.reason || '',
+    prompt: '',
+    isTriggerStep: deviceAlertState === 'TRIGGERED'
+  })
+
+  const cloudTrace = trace.slice(1)
+  // The runtime stops at the first closed edge. A trace is always a prefix, even for repeated models.
+  for (let i = 0; i < configuredSteps.length; i++) {
+    const cfg = configuredSteps[i]
+    const cfgWhen = normalizeStepWhen(cfg.when)
+    const traceItem = cloudTrace[i]
+    const executed = traceItem != null
+    const status = executed ? resolveTraceOutcome(traceItem) : unrunStatus
+
+    const alertCfg = typeof cfg.alert === 'boolean'
+      ? cfg.alert
+      : (typeof traceItem?.alert === 'boolean' ? traceItem.alert : null)
+    let alertState = null
+    if (alertCfg === false) {
+      alertState = 'NO_ALERT'
+    } else if (alertCfg === true) {
+      if (!executed) alertState = 'CONFIGURED'
+      else if (status === 'HIT') alertState = 'TRIGGERED'
+      else if (status === 'MISS' || status === 'UNCERTAIN') alertState = 'NOT_TRIGGERED'
+      else alertState = 'CONFIGURED'
+    } else if (executed && (status === 'MISS' || status === 'UNCERTAIN')) {
+      alertState = 'NOT_TRIGGERED'
+    }
+
+    result.push({
+      stepNumber: i + 2,
+      origin: 'CLOUD',
+      kind: traceItem?.kind || cfg.kind || '',
+      modelName: traceItem?.modelName || cfg.modelName || '',
+      modelId: traceItem?.modelId || cfg.modelId || '',
+      status,
+      score: executed ? (traceItem.confidence ?? null) : null,
+      threshold: cfg.confidence ?? traceItem?.threshold ?? traceItem?.confidenceThreshold ?? null,
+      alertState,
+      when: cfgWhen,
+      reason: executed ? (traceItem.reason || '') : '',
+      prompt: typeof cfg.prompt === 'string' ? cfg.prompt : '',
+      isTriggerStep: alertState === 'TRIGGERED'
+    })
+  }
+
+  let traceCursor = configuredSteps.length
+  while (traceCursor < cloudTrace.length) {
+    const traceItem = cloudTrace[traceCursor]
+    traceCursor += 1
+    if (!traceItem) continue
+    const status = resolveTraceOutcome(traceItem, 'UNKNOWN')
+    let alertState = null
+    if (typeof traceItem.alert === 'boolean') {
+      if (!traceItem.alert) alertState = 'NO_ALERT'
+      else if (status === 'HIT') alertState = 'TRIGGERED'
+      else if (status === 'MISS' || status === 'UNCERTAIN') alertState = 'NOT_TRIGGERED'
+    } else if (status === 'MISS' || status === 'UNCERTAIN') {
+      alertState = 'NOT_TRIGGERED'
+    }
+    result.push({
+      stepNumber: result.length + 1,
+      origin: 'CLOUD',
+      kind: traceItem.kind || '',
+      modelName: traceItem.modelName || '',
+      modelId: traceItem.modelId || '',
+      status,
+      score: traceItem.confidence ?? null,
+      threshold: traceItem.threshold ?? traceItem.confidenceThreshold ?? null,
+      alertState,
+      when: null,
+      reason: traceItem.reason || '',
+      prompt: '',
+      isTriggerStep: alertState === 'TRIGGERED'
+    })
+  }
+
+  return result
+})
 
 const statusLabel = status => statusOptions.find(item => item.value === status)?.label || status
 const statusType = status => ({ CONFIRMED: 'success', REJECTED: 'info', ERROR: 'danger', MANUAL_REVIEW: 'warning' }[status] || 'primary')
@@ -193,8 +413,23 @@ onMounted(load)
 .filters { margin-bottom: 8px; }
 .filters :deep(.el-form-item) { margin-bottom: 8px; }
 .pagination { display: flex; justify-content: flex-end; margin-top: 14px; }
-.detail-content { min-height: 300px; }
-.event-image { width: 100%; height: 280px; margin-bottom: 18px; background: #f5f7fa; }
-.manual-actions { display: flex; justify-content: flex-end; margin-top: 20px; }
-pre { margin: 0; white-space: pre-wrap; word-break: break-all; }
+.detail-content { min-height: 300px; display: flex; flex-direction: column; gap: 14px; }
+.detail-toolbar { display: flex; align-items: center; justify-content: flex-start; gap: 8px; }
+.event-image { width: 100%; height: 260px; background: #f5f7fa; border-radius: 6px; }
+.detail-descriptions :deep(.el-descriptions__table) { table-layout: fixed; width: 100%; }
+.detail-descriptions :deep(.el-descriptions__label) { width: 124px; word-break: break-word; }
+.detail-descriptions :deep(.el-descriptions__content) { overflow-wrap: anywhere; word-break: break-word; }
+.raw-details summary { cursor: pointer; color: #2563eb; user-select: none; }
+.raw-details pre { margin-top: 6px; max-height: 220px; overflow: auto; padding: 8px; border-radius: 6px; background: #f8fafc; border: 1px solid #e2e8f0; font-size: 12px; line-height: 1.45; }
+.manual-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+pre { margin: 0; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
+
+@media (max-height: 820px) {
+  .event-image { height: 210px; }
+}
+
+@media (max-width: 560px) {
+  .event-image { height: 190px; }
+  .detail-descriptions :deep(.el-descriptions__label) { width: 96px; }
+}
 </style>

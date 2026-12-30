@@ -190,7 +190,9 @@
         <el-alert v-if="modelError" :title="modelError" type="warning" :closable="false" show-icon />
         <el-table v-loading="modelBusy === 'query'" :data="reportedModels" border scrollbar-always-on :empty-text="liveModels !== null ? $tp('设备当前无模型') : detailDevice?.modelsJson == null ? $tp('设备尚未上报模型信息') : $tp('设备上报的模型列表为空')">
           <el-table-column prop="modelId" :label="$tp('模型 ID')" min-width="140" show-overflow-tooltip />
-          <el-table-column prop="modelName" :label="$tp('模型名称')" min-width="140" show-overflow-tooltip />
+          <el-table-column prop="modelName" :label="$tp('模型名称')" min-width="140" show-overflow-tooltip>
+            <template #default="{ row }">{{ displayModelName(row) }}</template>
+          </el-table-column>
           <el-table-column prop="format" :label="$tp('格式')" width="90" />
           <el-table-column :label="$tp('状态')" width="100"><template #default="{ row }">{{ modelStatusText(row.status) }}</template></el-table-column>
           <el-table-column :label="$tp('操作')" width="85" fixed="right">
@@ -283,6 +285,7 @@ import RtcPlayer from '@/components/rtcPlayer/index.vue'
 import { capabilityText, deviceBootTimeText, deviceOnlineDurationText, deviceLocationText, formatDeviceTime, modelStatusText, parseSnapshot } from '@/utils/deviceStateDisplay'
 import { parseCameraRtcConfig } from '@/utils/oplayer'
 import { queryDeviceModels, deleteDeviceModel } from '@/api/deviceModels'
+import { formatModelLabel } from '@/utils/deviceReview.mjs'
 import { getDeviceModelTasks } from '@/api/deviceModelCatalog'
 import { captureComputeIdentity } from '@/utils/computeIdentityRequest'
 import { deviceDeploymentRows } from '@/utils/deviceModelDeployment.mjs'
@@ -472,12 +475,17 @@ async function refreshModels() {
   } finally { if (session === modelSession) modelBusy.value = '' }
 }
 
+function displayModelName(model) {
+  return model.modelName && model.modelName !== model.modelId
+    ? formatModelLabel(model.modelName, uiText('小模型')) : model.modelId
+}
+
 async function removeModel(model) {
   const session = modelSession
   const deviceId = detailDevice.value?.deviceId
   if (modelBusy.value || !detailDevice.value?.online || !model.modelId) return
   try {
-    await ElMessageBox.confirm(uiText('确认从当前设备删除“{value0}”？运行中的模型将先停止再卸载，平台模型库文件保留。', { value0: model.modelName || model.modelId }), uiText('删除设备模型'), { type: 'warning' })
+    await ElMessageBox.confirm(uiText('确认从当前设备删除“{value0}”？运行中的模型将先停止再卸载，平台模型库文件保留。', { value0: displayModelName(model) }), uiText('删除设备模型'), { type: 'warning' })
   } catch { return }
   if (session !== modelSession || modelBusy.value) return
   modelBusy.value = `delete:${model.modelId}`

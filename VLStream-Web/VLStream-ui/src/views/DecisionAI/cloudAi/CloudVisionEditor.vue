@@ -112,7 +112,7 @@ async function save(enabled) {
       if (!authManager.isIdentityCurrent(identity)) return
       await cloudDevice.saveVision({ ...data, cameras: grants.map(item => item.grantId), origin: props.square ? 'SQUARE' : 'CLOUD' })
     }
-    ElMessage.success(t(enabled ? '后台检测已提交，可在「已配置算法」中管理' : '配置已停用'))
+    ElMessage.success(t(enabled ? '后台检测已提交，可在对应摄像机的配置中管理' : '配置已停用'))
     emit('saved')
   } catch (e) { error.value = t(cloudError(e)) }
   finally { busy.value = false; emit('busy', false) }

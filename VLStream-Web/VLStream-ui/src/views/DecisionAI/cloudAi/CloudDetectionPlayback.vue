@@ -33,7 +33,7 @@
       <aside>
         <section class="rule-summary">
           <div class="heading">
-            <strong>{{ $tp(vision ? '大模型检测' : 'YOLO 检测') }}</strong>
+            <strong>{{ $tp(vision ? '大模型检测' : '小模型检测') }}</strong>
             <el-tag :type="tag" size="small">{{ $tp(statusError ? '状态待确认' : stopped ? '检测已停用' : status || '等待应用') }}</el-tag>
           </div>
           <p class="model" data-i18n-ignore>{{ vision ? row.modelName : row.rule.name }}</p>

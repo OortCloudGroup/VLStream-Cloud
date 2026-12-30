@@ -1410,7 +1410,7 @@ const handleSaveDataset = async (row) => {
       }
       await loadData(() => !datasetPageDisposed)
       if (datasetPageDisposed) return
-      ElMessage.success(uiText('训练数据集已生成，现在可以导出 YOLO ZIP'))
+      ElMessage.success(uiText('训练数据集已生成，现在可以导出小模型 ZIP'))
       console.log('数据集文件创建成功')
     } else {
       ElMessage.error(response.msg || response.message || uiText('生成数据集失败'))
@@ -1444,7 +1444,7 @@ const handleImportData = (row) => {
 }
 const handleExportData = async (row) => {
   if (!row.datasetPath?.trim()) {
-    ElMessage.warning(uiText('请先点击该行“生成”，成功后再导出 YOLO ZIP'))
+    ElMessage.warning(uiText('请先点击该行“生成”，成功后再导出小模型 ZIP'))
     return
   }
   try {

@@ -368,6 +368,7 @@ import CloudEventEvidence from './cloudAi/CloudEventEvidence.vue'
 import AudioMonitorEvidence from './cloudAi/AudioMonitorEvidence.vue'
 import { isAudioEvent, isMonitorSource } from '@/utils/audioMonitor.mjs'
 import CloudDeviceEvidence from './cloudAi/CloudDeviceEvidence.vue'
+import { hasCloudDeviceEvidence } from './cloudAi/cloudEventDisplay.mjs'
 import EventLlmReviewButton from './EventLlmReviewButton.vue'
 import {ElMessage, ElMessageBox} from 'element-plus'
 import {Document, Monitor, Location, Clock, User, Picture, Plus, CircleCheck, Headset} from '@element-plus/icons-vue'
@@ -403,12 +404,7 @@ const isCloudEvent = computed(() => {
     return (typeof value === 'string' ? JSON.parse(value) : value)?.source === 'CLOUD_AI'
   } catch { return false }
 })
-const isCloudDeviceEvent = computed(() => {
-  try {
-    const value = selectedEvent.value?.eventData
-    return (typeof value === 'string' ? JSON.parse(value) : value)?.source === 'CLOUD_DEVICE'
-  } catch { return false }
-})
+const isCloudDeviceEvent = computed(() => hasCloudDeviceEvidence(selectedEvent.value?.eventData))
 
 // form
 const feedbackForm = ref({

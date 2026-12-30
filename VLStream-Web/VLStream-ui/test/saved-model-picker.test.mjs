@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { pairKey, attemptResult } from '../src/utils/savedModelDispatch.mjs'
+import { isAudioAlgorithm, isAudioAnnotationType } from '../src/utils/algorithmTaxonomy.mjs'
+import { cloneReviewFlow, reviewFlowSummary } from '../src/utils/deviceReview.mjs'
+import { pairKey, attemptResult, shouldPollAttempt } from '../src/utils/savedModelDispatch.mjs'
 
 const source = readFileSync(new URL('../src/views/VideoAggregation/components/DeviceModelDrawer.vue', import.meta.url), 'utf8')
   .split('<script setup>')[1].split('</script>')[0].replace(/^import .*$/gm, '')
@@ -29,10 +31,12 @@ function fixture(overrides = {}, single = false) {
     captureComputeIdentity: () => { const original = revision; return { assertCurrent() { if (original !== revision) throw new Error('changed') } } },
     setTimeout: fn => { timers.set(++serial, fn); return serial }, clearTimeout: id => timers.delete(id),
     setInterval: fn => { timers.set(++serial, fn); return serial }, clearInterval: id => timers.delete(id),
-    pairKey, attemptResult, ...api
+    menuPermissions: { value: [] }, canAccessPage: () => true, defineAsyncComponent: load => load,
+    isAudioAlgorithm, isAudioAnnotationType, cloneReviewFlow, reviewFlowSummary,
+    pairKey, attemptResult, shouldPollAttempt, ...api
   }
-  const vm = new Function(...Object.keys(dependencies), source + '\nreturn {selected,results,submitting,targetDevices,pendingModels,retryablePairs,uncertainPairs,toggleModel,submitSelection,retryFailed,recoverUncertain,closeDrawer,refreshResults};')(...Object.values(dependencies))
-  const change = async visible => { props.modelValue = visible; await watchers[0].callback([visible, (props.devices || [props.device]).map(item => item.deviceId).join('|')]) }
+  const vm = new Function(...Object.keys(dependencies), source + '\nreturn {openReviewEditor,receiveReview,clearReviewFlow,selected,results,submitting,targetDevices,pendingModels,retryablePairs,uncertainPairs,toggleModel,submitSelection,retryFailed,recoverUncertain,closeDrawer,refreshResults};')(...Object.values(dependencies))
+  const change = async visible => { props.modelValue = visible; await watchers.find(item => Array.isArray(item.get)).callback([visible, (props.devices || [props.device]).map(item => item.deviceId).join('|')]) }
   return { vm, props, calls, events, timers, models, change, async open() { await change(true); models.forEach(vm.toggleModel) }, switchIdentity() { revision++ }, unmount() { unmount() } }
 }
 
@@ -106,9 +110,96 @@ test('status labels never call submitted/downloaded/unknown deployment success; 
   assert.throws(() => attemptResult({requestId:'a'}))
 })
 
+test('review status never claims deployment success when hardware failed or is unconfirmed', () => {
+  for (const reviewState of ['WAITING', 'FAILED', 'CONFLICT']) {
+    const failed = attemptResult({ requestId:'a', state:'FAILED', reviewState })
+    assert.equal(failed.reviewMessage, '端侧未部署成功，复核未激活')
+  }
+  assert.doesNotMatch(attemptResult({ requestId:'a', state:'UNKNOWN', reviewState:'FAILED' }).reviewMessage, /已生效/)
+  assert.match(attemptResult({ requestId:'a', state:'SUCCESS', reviewState:'FAILED' }).reviewMessage, /端侧模型已生效/)
+})
+
 test('offline or denied status refresh explains uncertainty without enabling a new attempt', async () => {
   const f = fixture({getSavedModelAttempt: async () => {throw new Error('设备已离线或权限已撤销')}}, true)
   await f.open(); await f.vm.submitSelection(); await f.vm.refreshResults()
   assert.equal(f.vm.retryablePairs.value.length,0)
   assert.ok(Object.values(f.vm.results.value).every(item => item.state === 'uncertain' && /离线/.test(item.message)))
+})
+
+test('only the selected hardware model includes its independent cloud review suffix for each device', async () => {
+  const calls = []
+  const f = fixture({ submitSavedModelAttempt: async (...args) => {
+    calls.push(args)
+    return { code: 200, data: { requestId: args[0] + args[1], state: 'PUBLISHED' } }
+  } })
+  await f.open()
+  const review = { deviceAlert: false, steps: [
+    { kind: 'SMALL', modelId: '-912345678912345678', annotationType: 'semantic_segmentation', classes: [1], minAreaRatio: 0.12 },
+    { kind: 'JEV', providerId: '9', when: 'ALWAYS', alert: true }
+  ] }
+  f.vm.openReviewEditor(f.models[0])
+  f.vm.receiveReview(review)
+  review.steps[0].classes.push(2)
+  await f.vm.submitSelection()
+  assert.equal(calls.length, 4)
+  assert.equal(new Set(calls.map(args => args[2])).size, 1)
+  assert.deepEqual(calls.map(args => args.length), [4, 4, 3, 3])
+  assert.deepEqual(calls[0][3].steps[0].classes, [1])
+  assert.equal(calls[0][3].steps[0].minAreaRatio, 0.12)
+  assert.notEqual(calls[0][3], calls[1][3])
+  assert.deepEqual(calls.map(args => args[0]), ['1', '1', '2', '2'])
+})
+
+test('removing a review suffix before dispatch keeps the original hardware-only request', async () => {
+  const calls = []
+  const f = fixture({ submitSavedModelAttempt: async (...args) => {
+    calls.push(args)
+    return { code: 200, data: { requestId: 'hardware', state: 'PUBLISHED' } }
+  } }, true)
+  await f.open()
+  f.vm.toggleModel(f.models[1])
+  f.vm.openReviewEditor(f.models[0])
+  f.vm.receiveReview({ steps: [{ kind: 'JEV' }] })
+  f.vm.clearReviewFlow('1')
+  await f.vm.submitSelection()
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].length, 3)
+})
+
+test('the batch action sends one small model with the same review to every camera, changing models clears the draft', async () => {
+  const commands = []
+  const f = fixture({ submitSavedModelAttempt: async (...args) => {
+    commands.push(args)
+    return { code: 200, data: { requestId: args[1], state: 'PUBLISHED' } }
+  } })
+  f.props.singleModel = true
+  await f.change(true)
+  f.vm.toggleModel(f.models[0])
+  f.vm.openReviewEditor(f.models[0])
+  f.vm.receiveReview({ steps: [{ kind: 'VISION' }] })
+  f.vm.toggleModel(f.models[1])
+  assert.deepEqual(f.vm.selected.value.map(item => item.id), ['2'])
+  f.vm.openReviewEditor(f.models[1])
+  f.vm.receiveReview({ deviceAlert: false, steps: [{ kind: 'JEV' }, { kind: 'SMALL' }] })
+  await f.vm.submitSelection()
+  assert.deepEqual(commands.map(([model, camera]) => [model, camera]), [['2','CAM-A'],['2','CAM-B']])
+  assert.equal(commands[0][2], commands[1][2])
+  assert.deepEqual(commands[0][3], commands[1][3])
+  assert.deepEqual(commands[0][3].steps.map(item => item.kind), ['JEV','SMALL'])
+})
+
+test('batch may send just the hardware model and never keeps a suffix from a different previous selection', async () => {
+  const commands = []
+  const f = fixture({ submitSavedModelAttempt: async (...args) => {
+    commands.push(args)
+    return { code: 200, data: { requestId: args[1], state: 'PUBLISHED' } }
+  } })
+  f.props.singleModel = true
+  await f.change(true)
+  f.vm.toggleModel(f.models[0])
+  f.vm.openReviewEditor(f.models[0])
+  f.vm.receiveReview({ steps: [{ kind: 'JEV' }] })
+  f.vm.toggleModel(f.models[1])
+  await f.vm.submitSelection()
+  assert.deepEqual(commands.map(args => [args[0], args.length]), [['2',3],['2',3]])
 })

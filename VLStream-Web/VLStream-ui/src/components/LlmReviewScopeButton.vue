@@ -1,8 +1,8 @@
 <template>
   <el-button v-if="canReview" link type="primary" :aria-expanded="visible"
-    :aria-label="label + ' · ' + $tp('大模型复核')" @click.stop="visible = true">{{ $tp('大模型复核') }}</el-button>
-  <DeviceReviewDialog v-if="canReview && visible && type === 'DEVICE'" :key="targetId" :row-id="rowId"
-    :device-id="targetId" :label="label" @close="visible = false" />
+    :aria-label="label + ' · ' + $tp(entryText)" @click.stop="visible = true">{{ $tp(entryText) }}</el-button>
+  <DeviceReviewDialog v-if="canReview && visible && type === 'DEVICE'" :key="targetId"
+    :device-id="targetId" @close="visible = false" />
   <LlmReviewSettingsDialog v-else-if="canReview && visible" :key="type + ':' + targetId" :type="type" :target-id="targetId"
     :label="label" @close="visible = false" />
 </template>
@@ -21,5 +21,6 @@ const props = defineProps({
   label: { type: String, required: true }
 })
 const canReview = computed(() => Array.isArray(menuPermissions.value) && canAccessPage('/llm-review-tasks', menuPermissions.value))
+const entryText = computed(() => props.type === 'DEVICE' ? '复核' : '大模型复核')
 const visible = ref(false)
 </script>

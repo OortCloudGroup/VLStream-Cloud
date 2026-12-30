@@ -11,7 +11,7 @@ const setup = compileScript(descriptor, { id: 'calibration' }).content
   .replace(/^import .*$/gm, '').replace('export default', 'return')
 const onvif = { protocol: 'ONVIF', deviceRowId: '30', type: 'RTSP' }
 
-function dialog(t, calibration, camera = onvif) {
+function dialog(t, calibration, camera = onvif, id = 'test') {
   let mount, unmount
   const deps = {
     ...rules, computed, ref, watch, defineAsyncComponent, PassageOverlay: {},
@@ -21,7 +21,8 @@ function dialog(t, calibration, camera = onvif) {
   }
   const component = new Function(...Object.keys(deps), setup)(...Object.values(deps))
   const scope = effectScope()
-  const binding = { id: 'test', camera, rule: { labels: { 0: 'person' } } }
+  const playback = { protocol: camera.protocol, rowId: camera.deviceRowId, streamId: camera.streamId, local: camera.type === 'RTSP' }
+  const binding = { id, camera, playback, rule: { labels: { 0: 'person' } } }
   const vm = scope.run(() => component.setup({ binding }, { expose() {}, emit() {} }))
   t.after(() => { unmount(); scope.stop() })
   return { vm, ready: mount() }
@@ -64,4 +65,13 @@ test('late lookup cannot start a stream after closing or cancelling', async t =>
     await ready
     assert.equal(vm.capturing.value, false)
   }
+})
+
+test('a new custom-camera flow captures its selected stream without looking up another binding', async t => {
+  let requested = false
+  const { vm, ready } = dialog(t, async () => { requested = true },
+    { protocol: 'CUSTOM', deviceRowId: '12', online: true }, null)
+  await ready
+  assert.equal(requested, false)
+  assert.equal(vm.capturing.value, true)
 })

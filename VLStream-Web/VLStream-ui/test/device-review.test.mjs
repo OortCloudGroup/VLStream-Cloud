@@ -2,10 +2,61 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { computed, nextTick, reactive, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import * as logic from '../src/utils/deviceReview.mjs'
 
+test('firmware model names use the small-model label without changing identifiers or filenames', () => {
+  const model = { modelId: 'local-lpr-italy-yolov9t-384', modelName: '意大利车牌检测（YOLOv9-T）' }
+  const [row] = logic.commonReviewModels([{ models: [model] }], '小模型')
+  assert.equal(row.modelId, model.modelId)
+  assert.equal(row.modelName, '意大利车牌检测（小模型 v9-T）')
+  assert.equal(model.modelName, '意大利车牌检测（YOLOv9-T）')
+  assert.equal(logic.formatModelLabel('YOLO 检测', '小模型'), '小模型 检测')
+  assert.equal(logic.formatModelLabel('myYOLO detector', 'small model'), 'myYOLO detector')
+  assert.equal(logic.formatModelLabel('yolov8n.om', '小模型'), 'yolov8n.om')
+  assert.equal(logic.formatModelLabel('yolov9-T-384', '小模型'), 'yolov9-T-384')
+  assert.equal(logic.formatModelLabel('YOLOv8n', 'small model'), 'small model v8n')
+  assert.equal(logic.commonReviewModels([{ models: [{modelId: 'YOLOv8n'}] }])[0].modelName, 'YOLOv8n')
+})
+
 const longId = '2084113252656033829'
+test('device list loads full inventories for online cameras only, with bounded concurrency and heartbeat fallback', async () => {
+  const rows = ['CAM-A', 'CAM-B', 'CAM-C', 'CAM-D', 'CAM-E', 'CAM-F', 'CAM-G'].map(deviceId =>
+    ({ deviceId, online: deviceId !== 'CAM-G', modelsJson: 'builtins' }))
+  const requests = [], updates = []
+  let active = 0, peak = 0
+  await logic.refreshOnlineInventories(rows, async (id, opts) => {
+    requests.push([id, opts.silentError])
+    peak = Math.max(peak, ++active)
+    await Promise.resolve()
+    active--
+    if (id === 'CAM-A') throw Error('old firmware')
+    if (id === 'CAM-B') return { code: 200, data: [] }
+    if (id === 'CAM-C') rows[2].modelsJson = 'new heartbeat'
+    if (id === 'CAM-D') rows[3].online = false
+    if (id === 'CAM-E') return { code: 403, data: [{ modelId: 'ignore' }] }
+    return { code: 200, data: [{ modelId: longId }] }
+  }, () => true, (row, models) => updates.push([row.deviceId, models]))
+  assert.equal(peak, 2)
+  assert.deepEqual(requests, rows.slice(0, 6).map(row => [row.deviceId, true]))
+  assert.deepEqual(updates, [['CAM-F', [{ modelId: longId }]]])
+})
+
+test('late inventory results are ignored after a page, device or tenant change', async () => {
+  const rows = ['a', 'b', 'c', 'd'].map(deviceId => ({ deviceId, online: true }))
+  const requests = [], updates = []
+  let current = true
+  await logic.refreshOnlineInventories(rows, async id => {
+    requests.push(id)
+    if (id === 'a') rows[0].deviceId = 'another'
+    await Promise.resolve()
+    if (id === 'b') current = false
+    return { code: 200, data: [{ modelId: longId }] }
+  }, () => current, row => updates.push(row))
+  assert.deepEqual(requests, ['a', 'b'])
+  assert.deepEqual(updates, [])
+})
+
 const inventory = [
   { modelId: 'builtin-helmet', modelName: '检测', status: 'running' },
   { modelId: longId, modelName: '检测', status: 'stopped' }
@@ -58,139 +109,155 @@ test('ALL covers future reports, SELECTED and OFF do not; inactive overrides rem
 })
 
 const script = readFileSync(new URL('../src/components/DeviceReviewDialog.vue', import.meta.url), 'utf8')
-  .split('<script setup>')[1].split('</script>')[0].replace(/^import .*$/gm, '')
+  .split('<script setup>')[1].split('</script>')[0].replace(/^import (?:\{[^}]+\}|[^\n]+?) from ['"][^'"]+['"]\s*$/gm, '')
 
-async function open(rule = initial, mocks = {}) {
-  const writes = [], actions = []
+const reviewFlow = { deviceAlert: false, steps: [{ kind: 'VISION', when: 'ALWAYS', alert: true, prompt: '复核' }] }
+async function open(ids = null, mocks = {}) {
+  const writes = [], actions = [], messages = []
   const deps = {
-    ...logic, computed, nextTick, reactive, ref, t: text => text, onMounted() {}, onBeforeUnmount() {},
-    defineProps: () => ({ deviceId: 'CAM-A', rowId: '8' }), defineEmits: () => action => actions.push(action),
+    ...logic, computed, defineAsyncComponent: () => ({}), ref, shallowRef, t: text => text,
+    onMounted() {}, onBeforeUnmount() {},
+    defineProps: () => ids ? { devices: ids.map(deviceId => ({ deviceId, online: false })) } : { deviceId: 'CAM-A' },
+    defineEmits: () => action => actions.push(action),
     authManager: { getIdentitySnapshot: () => 'tenant', isIdentityCurrent: id => id === 'tenant' },
-    ElMessage: { success() {} }, ElMessageBox: { confirm: () => actions.push('confirmed') },
-    getReviewOptions: async () => ({ code: 200, data: providers }),
-    getMqttDeviceDetail: async id => ({ data: { device: { id, deviceId: 'CAM-A', online: true, modelsJson: JSON.stringify(inventory) } } }),
-    queryDeviceModels: async () => ({ data: [] }),
-    parseSnapshot: value => JSON.parse(value),
-    reviewScopeSettings: async (type, id, identity, data) => {
-      assert.deepEqual([type, id, identity], ['DEVICE', 'CAM-A', 'tenant'])
-      if (!data) return { code: 200, data: rule }
-      writes.push(data)
-      return { code: 200, data: data.enabled }
+    ElMessage: { success() {}, error: msg => messages.push(msg) }, ElMessageBox: { confirm: () => actions.push('confirmed') },
+    getDeviceReviewFlows: async (deviceId, identity) => {
+      assert.equal(identity, 'tenant')
+      return { code: 200, data: { deviceId, revision: '7', models: inventory } }
+    },
+    saveDeviceReviewFlow: async (body, identity) => {
+      assert.equal(identity, 'tenant')
+      writes.push(body)
+      return { code: 200, data: body.targets.length }
     },
     ...mocks
   }
   const vm = new Function(...Object.keys(deps), script +
-    '\nreturn {load, save, form, toggle, reset, params, resetParams, paid, billingHint, canSave, conflict, error, inventory, inventoryError, activeRows, model, options, edit, editing, collapse}')(...Object.values(deps))
+    '\nreturn {load, close, openFlow, receiveReview, removeFlow, flowRow, groups, summary, error, loading, saving}')(...Object.values(deps))
   await vm.load()
-  assert.equal(vm.error.value, '')
-  return { ...vm, writes, actions, deps }
+  return { ...vm, writes, actions, deps, messages }
 }
 
-test('the dialog saves per-algorithm choices, restores them and resets just one override', async () => {
+test('only installed models are exposed and one confirmation saves only that model without enabling any other', async () => {
   const vm = await open()
-  assert.equal(vm.activeRows.value.length, 2)
-  assert.equal(vm.paid.value, false)
-  const [a, b] = vm.form.algorithms
-  vm.toggle(a, false)
-  await vm.edit(b)
-  Object.assign(b, { providerId: '9', promptTemplate: ' 仅看车辆 ' })
-  assert.equal(vm.paid.value, true)
-  assert.match(vm.billingHint.value, /整机模型免费.*其他模型可能产生费用/)
-  vm.form.mode = 'ALL'
-  vm.collapse()
-  assert.equal(vm.model(a).modelName, 'vision')
-  assert.equal(vm.model(b).modelName, 'custom')
-  vm.form.mode = 'SELECTED'
-  assert.equal(vm.activeRows.value.length, 1)
-  await vm.inventory(true)
-  assert.equal(vm.form.algorithms.length, 2)
-  await vm.save()
-  assert.deepEqual(vm.actions, ['close'])
-  assert.deepEqual(vm.writes, [{ enabled: true, mode: 'SELECTED', providerId: '-1', promptTemplate: '门内',
-    revision: '7', algorithms: [{ modelId: longId, modelName: '检测', providerId: '9', promptTemplate: '仅看车辆', selected: true }] }])
-  const restored = await open({ ...vm.writes[0], revision: '8' })
-  assert.deepEqual(restored.activeRows.value.map(row => row.modelId), [longId])
-  restored.reset(restored.form.algorithms[1])
-  assert.equal(restored.model(restored.form.algorithms[1]).modelName, 'vision')
-  assert.equal(restored.form.promptTemplate, '门内')
-  assert.equal(restored.form.algorithms[1].promptTemplate, '')
+  const [first, second] = vm.groups.value
+  assert.equal(second.modelId, longId)
+  assert.ok(first.disambiguate && second.disambiguate)
+  assert.equal(vm.summary(second), '未配置')
+  vm.openFlow(second)
+  assert.equal(vm.flowRow.value.modelId, longId)
+  await vm.receiveReview(reviewFlow)
+  assert.deepEqual(vm.writes, [{ targets: [{ deviceId: 'CAM-A', revision: '7' }], modelId: longId, reviewFlow }])
+  assert.equal(vm.flowRow.value, null)
+  assert.equal(vm.actions.length, 0)
 })
 
-test('new device needs a concrete provider and a nonempty selection, OFF works without authorization', async () => {
-  const vm = await open({ enabled: false, revision: '0', algorithms: [] })
-  vm.form.mode = 'SELECTED'
-  assert.equal(vm.canSave.value, false)
-  vm.form.providerId = '-1'
-  assert.equal(vm.canSave.value, false)
-  vm.toggle(vm.form.algorithms[1], true)
-  assert.equal(vm.canSave.value, true)
-  vm.options.value = []
-  assert.equal(vm.canSave.value, false)
-  vm.form.mode = 'OFF'
-  await vm.save()
-  assert.deepEqual(vm.actions, ['confirmed', 'close'])
-  assert.deepEqual(vm.writes, [{ mode: 'OFF', enabled: false, revision: '0' }])
-})
-
-test('reloaded OFF rule recovers the last saved selection, including a temporarily absent model', async () => {
-  const vm = await open({ ...initial, enabled: false, mode: 'OFF', algorithms: [
-    { modelId: 'history', selected: true, providerId: 9, promptTemplate: '旧要求' }
-  ] })
-  assert.equal(vm.activeRows.value.length, 0)
-  vm.form.mode = 'SELECTED'
-  assert.deepEqual(vm.activeRows.value.map(item => item.modelId), ['history'])
-  assert.equal(vm.model(vm.activeRows.value[0]).modelName, 'custom')
-  assert.equal(vm.activeRows.value[0].reported, false)
-  assert.equal(vm.canSave.value, true)
-})
-
-test('foreign inventory, changed identity, a cancelled stop and stale revisions cannot silently save', async () => {
-  const vm = await open(initial, {
-    getMqttDeviceDetail: async () => ({ data: { device: { id: 8, deviceId: 'another', modelsJson: JSON.stringify(inventory) } } }),
-    ElMessageBox: { confirm: () => Promise.reject('cancel') }
+test('batch review matches every device by exact ID, ignoring names, and uses all original revisions in a single write', async () => {
+  const vm = await open(['A', 'B'], {
+    getDeviceReviewFlows: async deviceId => ({ code: 200, data: { deviceId, revision: deviceId === 'A' ? '9' : 0,
+      models: deviceId === 'A' ? inventory : [{...inventory[1], modelName: '别名', reviewFlow, active: true },
+        { modelName: inventory[0].modelName, modelId: 'other' }] } })
   })
-  assert.match(vm.inventoryError.value, /无权访问/)
-  assert.equal(vm.form.algorithms.length, 0)
-  vm.form.mode = 'OFF'
-  await vm.save()
-  vm.form.mode = 'ALL'
-  vm.deps.authManager.isIdentityCurrent = () => false
-  await vm.save()
-  assert.deepEqual(vm.writes, [])
-  const stale = await open(initial, { reviewScopeSettings: async (type, id, who, data) => {
-    if (data) throw Object.assign(Error('stale'), { code: 409 })
-    return { code: 200, data: initial }
-  } })
-  await stale.save()
-  assert.equal(stale.conflict.value, true)
-  assert.equal(stale.canSave.value, false)
-  assert.deepEqual(stale.actions, [])
+  assert.equal(vm.groups.value.length, 1)
+  const row = vm.groups.value[0]
+  assert.ok(row.mixed)
+  assert.equal(row.reviewFlow, null)
+  vm.openFlow(row)
+  await vm.receiveReview(reviewFlow)
+  assert.deepEqual(vm.actions, ['confirmed', 'close'])
+  assert.deepEqual(vm.writes, [{ targets: [{ deviceId: 'A', revision: '9' }, { deviceId: 'B', revision: 0 }], modelId: longId, reviewFlow }])
 })
 
-test('per-algorithm thresholds and zero retries survive refresh, override the device and reset to the original policy', async () => {
-  const defaults = { [longId]: { decisionThreshold: '0.89', maxRetries: 1 } }
-  const vm = await open({ ...initial, defaults })
-  const [a,b] = vm.form.algorithms
-  assert.equal(logic.confidencePercent(vm.params(b).decisionThreshold), 89)
-  assert.equal(logic.confidencePercent(vm.params(a).decisionThreshold), 80)
-  Object.assign(vm.form, { decisionThreshold: 0.85, maxRetries: 3 })
-  Object.assign(b, { decisionThreshold: 0.97, maxRetries: 0 })
-  assert.deepEqual(vm.params(a), { decisionThreshold: 0.85, maxRetries: 3 })
-  await vm.inventory(true)
-  await vm.save()
-  const next = vm.writes[0]
-  assert.equal(next.algorithms.length, 1)
-  assert.equal(next.decisionThreshold, 0.85)
-  assert.equal(next.maxRetries, 3)
-  const restored = await open({ ...next, defaults })
-  const row = restored.form.algorithms[1]
-  assert.deepEqual(restored.params(row), { decisionThreshold: 0.97, maxRetries: 0 })
-  restored.reset(row)
-  assert.equal(restored.params(row).maxRetries, 3)
-  restored.resetParams(restored.form)
-  assert.equal(restored.params(row).maxRetries, 1)
-  for (const bad of [{ decisionThreshold: 1.05 }, { decisionThreshold: 0 }, { decisionThreshold: 0.8, maxRetries: 6 }]) {
-    Object.assign(row, bad)
-    assert.equal(restored.canSave.value, false)
+test('no common model and incomplete reads never downgrade the batch to a subset', async () => {
+  const disjoint = await open(['A', 'B'], {
+    getDeviceReviewFlows: async deviceId => ({ code: 200, data: { deviceId, revision: 0, models: [{ modelId: deviceId, modelName: 'same' }] } })
+  })
+  assert.deepEqual(disjoint.groups.value, [])
+  const foreign = await open(['A', 'B'], {
+    getDeviceReviewFlows: async () => ({ code: 200, data: { deviceId: 'A', revision: 0, models: inventory } })
+  })
+  assert.match(foreign.error.value, /刷新/)
+  assert.deepEqual(foreign.groups.value, [])
+  for (const invalid of [[], ['A','A'], Array.from({ length: 21 }, (_, i) => String(i))]) {
+    const vm = await open(invalid)
+    assert.match(vm.error.value, /选择/)
+    assert.deepEqual(vm.groups.value, [])
   }
+})
+
+test('a changed login cannot submit, and a conflict requires refreshing the original list', async () => {
+  const vm = await open()
+  vm.openFlow(vm.groups.value[0])
+  vm.deps.authManager.isIdentityCurrent = () => false
+  await vm.receiveReview(reviewFlow)
+  assert.deepEqual(vm.writes, [])
+  const stale = await open(null, { saveDeviceReviewFlow: async () => { throw Object.assign(Error('stale'), { code: 409 }) } })
+  stale.openFlow(stale.groups.value[0])
+  await stale.receiveReview(reviewFlow)
+  assert.deepEqual(stale.groups.value, [])
+  assert.equal(stale.flowRow.value, null)
+  assert.equal(stale.error.value, 'stale')
+  await stale.load()
+  assert.equal(stale.groups.value.length, 2)
+})
+
+test('validation failure keeps the edited draft, duplicate clicks do not submit, and removal must be explicit', async () => {
+  let attempts = 0
+  const vm = await open(null, {
+    getDeviceReviewFlows: async deviceId => ({ code: 200, data: { deviceId, revision: 3, models: [{ ...inventory[0], reviewFlow, active: true }] } }),
+    saveDeviceReviewFlow: async () => { attempts++; throw Error('invalid provider') }
+  })
+  const row = vm.groups.value[0]
+  vm.openFlow(row)
+  await Promise.all([vm.receiveReview(reviewFlow), vm.receiveReview(reviewFlow)])
+  assert.equal(attempts, 1)
+  assert.equal(vm.flowRow.value.modelId, row.modelId)
+  assert.deepEqual(vm.messages, ['invalid provider'])
+  vm.flowRow.value = null
+  vm.deps.ElMessageBox.confirm = () => Promise.reject('cancel')
+  await vm.removeFlow(row)
+  assert.equal(attempts, 1)
+  assert.equal(vm.saving.value, false)
+})
+
+test('device dialog stays limited to the installed model, review summary and flow operations', () => {
+  const template = readFileSync(new URL('../src/components/DeviceReviewDialog.vue', import.meta.url), 'utf8').split('<script setup>')[0]
+  assert.doesNotMatch(template, /全部开启|按算法开启|全部关闭|仅影响云端|整机默认|单模型|el-switch|#footer|设备名称|设备编号|device-id/)
+  assert.match(template, /配置流程/)
+  assert.match(template, /:can-review="true"/)
+})
+
+test('an installed-model batch does not enter the device deployment drawer or keep stale selections', () => {
+  const page = readFileSync(new URL('../src/views/DecisionAI/AlgorithmArrangement.vue', import.meta.url), 'utf8')
+  assert.match(page, /@click="configure\(selectedDevices, true\)"/)
+  assert.match(page, /:single-model="batchDeployment"/)
+  assert.match(page, /v-if="canReview && reviewTargets.length" :devices="reviewTargets"/)
+  assert.doesNotMatch(page, /class="new_table"|class="step-strip"/)
+  const body = page.slice(page.indexOf('function configure(rows'), page.indexOf('async function playDevice'))
+  let current = true
+  const refs = { canReview: ref(true), reviewTargets: ref([]), batchDeployment: ref(false), targets: ref([]),
+    showDeployment: ref(false), submittedInDrawer: ref(false), identityCurrent: () => current }
+  const api = new Function(...Object.keys(refs), body + '\nreturn {configure, configureReview}')(...Object.values(refs))
+  for (const bad of [[], new Array(21).fill({deviceId:'CAM-A'})]) {
+    api.configureReview(bad)
+    api.configure(bad, true)
+    assert.equal(refs.showDeployment.value, false)
+    assert.deepEqual(refs.reviewTargets.value, [])
+  }
+  const rows = [{deviceId:'CAM-A', online: false}, {deviceId:'CAM-B', online: true}]
+  refs.canReview.value = false
+  api.configureReview(rows)
+  refs.canReview.value = true
+  current = false
+  api.configureReview(rows)
+  assert.deepEqual(refs.reviewTargets.value, [])
+  current = true
+  api.configureReview(rows)
+  assert.equal(refs.showDeployment.value, false)
+  assert.deepEqual(refs.reviewTargets.value, [{deviceId:'CAM-A'}, {deviceId:'CAM-B'}])
+  api.configure(rows, true)
+  rows[0].deviceId = 'replaced'
+  assert.equal(refs.reviewTargets.value[0].deviceId, 'CAM-A')
+  assert.equal(refs.targets.value[0].deviceId, 'CAM-A')
+  assert.ok(refs.batchDeployment.value && refs.showDeployment.value)
 })

@@ -12,6 +12,14 @@ function enqueueAuthorization(action) {
   return pending
 }
 
+export function getDeviceReviewFlows(deviceId, identity) {
+  return requestForIdentity({ url: '/vlsLlmReview/device-flows', method: 'get', params: { deviceId } }, identity)
+}
+
+export function saveDeviceReviewFlow(data, identity) {
+  return requestForIdentity({ url: '/vlsLlmReview/device-flows', method: 'put', data, timeout: 120000 }, identity)
+}
+
 export function getLlmProviders() {
   return request({ url: '/vlsLlmReview/providers', method: 'get' })
 }
@@ -79,7 +87,7 @@ export function deleteLlmProvider(id) {
 }
 
 export function testLlmProvider(id, data) {
-  return request({ url: `/vlsLlmReview/providers/${id}/test`, method: 'post', data })
+  return request({ url: `/vlsLlmReview/providers/${id}/test`, method: 'post', data, silentError: true })
 }
 
 export function getAlgorithmLlmReviewConfig(algorithmId) {

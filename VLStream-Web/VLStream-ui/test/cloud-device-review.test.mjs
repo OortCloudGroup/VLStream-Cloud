@@ -5,7 +5,10 @@ import { readFileSync } from 'node:fs'
 import { computed, reactive, ref, watch, effectScope } from 'vue'
 import { parse, compileScript, compileTemplate } from 'vue/compiler-sfc'
 import { detectionClassForSearch, detectionClassLabel } from '../src/i18n/detectionClasses.js'
+import * as flowState from '../src/views/DecisionAI/cloudAi/cloudFlowState.mjs'
+import { resolvePlayback } from '../src/views/DecisionAI/cloudAi/cloudPlayback.mjs'
 import * as review from '../src/views/DecisionAI/cloudAi/cloudReview.mjs'
+import * as cameras from '../src/views/DecisionAI/cloudAi/managedCameras.mjs'
 import * as eventDisplay from '../src/views/DecisionAI/cloudAi/cloudEventDisplay.mjs'
 
 const options = [
@@ -54,10 +57,15 @@ function component(file) {
   const template = compileTemplate({ id: 'review', filename: file, source: descriptor.template.content,
     compilerOptions: { bindingMetadata: script.bindings } })
   assert.deepEqual(template.errors, [])
-  return script.content.replace(/^import .*$/gm, '').replace('export default', 'return')
+  return script.content.replace(/^import (?:\{[^}]+\}|[^\n]+?) from ['"][^'"]+['"]\s*$/gm, '').replace('export default', 'return')
 }
 const setup = component('CloudAlgorithmConfig')
+const workspace = component('cloudAi/CloudCameraWorkspace')
 const editor = component('cloudAi/CloudReviewEditor')
+const flowEditor = component('cloudAi/CloudFlowEditor')
+component('cloudAi/CloudFlowInspector')
+component('cloudAi/CloudFlowCanvas')
+component('cloudAi/LineCrossingDialog')
 
 test('drawer hides the off-state hint and explains the current detection rule when enabled', () => {
   const deps = {
@@ -86,9 +94,13 @@ test('drawer hides the off-state hint and explains the current detection rule wh
 })
 
 
-function mount(t, overrides = {}) {
+function mount(t, overrides = {}, target = setup) {
   const calls = []
   const deps = {
+    ...flowState, resolvePlayback, CloudFlowCanvas: {}, CloudFlowInspector: {}, Lock: {}, Close: {},
+    reactive, nextTick: fn => fn(), onBeforeUnmount() {}, t: text => text,
+    ...cameras, CloudCameraWorkspace: {}, CloudFlowEditor: {}, CloudMoreSettings: {}, ArrowDown: {}, ArrowRight: {}, ArrowLeft: {}, View: {}, EditPen: {}, Plus: {},
+    Bell: {}, Microphone: {}, formatTime: String, translateUiMessage: String,
     CloudVisionRules: {}, CloudVisionEditor: {}, CloudCameraList: {}, CloudReviewEditor: {}, AudioMonitorPanel: {}, CloudDeviceEvidence: {}, CloudDetectionPlayback: {}, VideoPlay: {}, Picture: {}, Refresh: {}, Search: {}, VideoCamera: {}, ZoomIn: {}, LineCrossingDialog: {}, PassageReport: {},
     ...review, ...eventDisplay, detectionClassForSearch, detectionClassLabel, currentLocale: ref('zh-CN'), computed, ref, watch, onMounted() {}, onUnmounted() {}, useRouter: () => ({}),
     canAccessPage: () => true, menuPermissions: ref([]), translatePhrase: text => text,
@@ -100,68 +112,43 @@ function mount(t, overrides = {}) {
       list: async () => ({ records: [] })
     }, ...overrides
   }
-  const instance = new Function(...Object.keys(deps), setup)(...Object.values(deps))
+  const instance = new Function(...Object.keys(deps), target)(...Object.values(deps))
   const scope = effectScope()
   t.after(() => scope.stop())
-  const page = scope.run(() => instance.setup({}, { expose() {} }))
+  const props = { camera: { protocol: 'VLSTREAM', id: '12' }, protocols: {}, canReview: deps.canAccessPage(),
+    targets: [{ id: '12', protocol: 'CUSTOM', deviceName: '北门', state: 'ONLINE' }], flow: {} }
+  const page = scope.run(() => instance.setup(props, { expose() {}, emit: (...args) => calls.push(args) }))
   return { page, calls }
 }
 
-test('dialog submits binding revisions and instructions together, without a GPU operation', async t => {
-  const { page, calls } = mount(t)
-  page.editReview([off, on])
-  await Promise.resolve()
-  assert.equal(page.canSaveReview.value, false)
-  page.draft.value.providerId = '-1'
-  page.draft.value.promptTemplate = '  北门  '
-  await page.saveReview()
-  assert.deepEqual(calls, [[{ a: 2, b: 4 }, { enabled: true, providerId: '-1', promptTemplate: '北门' }]])
-  assert.equal(page.reviewing.value.length, 0)
-  page.editReview([on])
-  page.draft.value.enabled = false
-  await page.saveReview()
-  assert.deepEqual(calls[1], [{ b: 4 }, { enabled: false }])
+const camera = (t, overrides) => mount(t, overrides, workspace)
+
+test('legacy bindings seed the flow editor without a separate review write', async t => {
+  const { page, calls } = camera(t, { cloudDevice: { flowProviders: async () => [{ id: '-1', kind: 'VISION' }] } })
+  const lineCrossing = { classId: 0, positiveIn: true, ax: .2, ay: .6, bx: .8, by: .6 }
+  await page.editBindingFlow({ ...on, rule: { name: '入口', modelId: 0, lineCrossing } })
+  assert.equal(calls.length, 1)
+  const [event, data] = calls[0]
+  assert.equal(event, 'edit-flow')
+  assert.equal(data.legacyBinding, true)
+  assert.equal(data.revision, on.revision)
+  assert.equal(data.steps[0].modelId, '0')
+  assert.deepEqual(data.steps[0].lineCrossing, lineCrossing)
+  assert.equal(data.steps[1].prompt, on.reviewPrompt)
+  assert.equal(data.steps[1].when, 'HIT')
 })
 
-test('missing permission, unavailable options and changed login prevent writes', async t => {
-  const denied = mount(t, { canAccessPage: () => false })
-  const stale = mount(t, { authManager: { getIdentitySnapshot: () => 1, isIdentityCurrent: () => false } })
-  const failed = mount(t, { getReviewOptions: async () => { throw Error('offline') } })
-  for (const { page, calls } of [denied, stale, failed]) {
-    page.editReview([on])
-    page.draft.value.promptTemplate = '新要求'
-    await Promise.resolve()
-    await page.saveReview()
+test('legacy conversion never drops a hidden review or switches accounts', async t => {
+  for (const allowed of [true, false]) {
+    let current = true
+    const { page, calls } = camera(t, {
+      canAccessPage: () => allowed,
+      authManager: { getIdentitySnapshot: () => 1, isIdentityCurrent: () => current },
+      cloudDevice: { flowProviders: async () => { current = false; return [] } }
+    })
+    await page.editBindingFlow({ ...on, rule: { modelId: 0 } })
     assert.deepEqual(calls, [])
   }
-  assert.equal(failed.page.reviewError.value, 'offline')
-  assert.equal(stale.page.reviewSaveError.value, '登录身份已变化')
-})
-
-test('new rules submit one review per selected model, separate from the GPU payload', async t => {
-  let request
-  const { page } = mount(t, { cloudDevice: {
-    bind: async () => ({ grantId: 'grant' }),
-    save: async value => { request = value; return { accepted: true } },
-    list: async () => ({ records: [] })
-  } })
-  page.nodeId.value = 'gpu'
-  page.gpuReady.value = true
-  page.models.value = ['first', 'other'].map(modelId => ({ modelId, available: true }))
-  page.targets.value = [{ id: 'camera', stream: 'main', protocol: 'VLSTREAM' }]
-  page.choose({ modelId: 'first' })
-  page.choose({ modelId: 'other' })
-  page.chosen.value[0].review.enabled = true
-  await Promise.resolve()
-  assert.equal(page.canSaveBindings.value, false)
-  page.chosen.value[0].review.providerId = '-1'
-  page.chosen.value[0].review.promptTemplate = '入口'
-  assert.equal(page.canSaveBindings.value, true)
-  await page.save(false)
-  assert.deepEqual(request.reviews, { first: { enabled: true, providerId: '-1', promptTemplate: '入口' } })
-  assert.equal(request.config.enabled, false)
-  assert.equal(request.config.models.length, 2)
-  assert.ok(!JSON.stringify(request.config).includes('入口'))
 })
 
 test('cloud event search retains the typed name while looking up its localized detection class', async t => {
@@ -176,109 +163,66 @@ test('cloud event search retains the typed name while looking up its localized d
   assert.equal(detectionClassForSearch('自定义区域', 'zh-CN'), undefined)
 })
 
-const flush = () => new Promise(resolve => setImmediate(resolve))
-const preset = available => ({ modelId: '0', systemPreset: true, available, labels: { 0: 'person', 2: 'car' } })
-const picker = (t, environment) => mount(t, {
-  cloudAi: { streams: async () => [{ supported: true }] },
-  cloudDevice: {
-    nodes: async () => [{ id: 'off', enabled: false }, { id: 'A', enabled: true }, { id: 'B', enabled: true }],
-    models: async () => [preset(false), { modelId: 'model', available: true }],
-    environment
-  }
-}).page
+const preset = { modelId: '0', name: '人车', source: 'PRESET', annotationType: 'object_detection',
+  available: true, labels: { 0: 'person', 2: 'car' } }
+function editorFor(t, flowModels = async () => [preset]) {
+  return mount(t, { cloudDevice: {
+    flowCompute: async () => ({ notice: '仅可查看市场' }), flowModels, passageRules: async () => []
+  } }, flowEditor).page
+}
 
-test('opening YOLO selects an enabled GPU and refreshes silently without wiping the alert draft', async t => {
-  const ids = []
-  let status = { ready: true, preset: preset(true) }
-  const page = picker(t, async id => {
-    ids.push(id)
-    if (status instanceof Error) throw status
-    return status
-  })
-  await page.openPicker([{ protocol: 'RTSP', id: '1' }])
-  await flush()
-  assert.deepEqual(ids, ['A'])
-  assert.equal(page.gpuReady.value, true)
-  assert.equal(page.models.value[0].available, true)
-  page.choose(page.models.value[0])
-  page.chosen.value[0].confidence = 0.91
-  page.chosen.value[0].review.promptTemplate = '门口'
-  assert.equal(page.canSaveBindings.value, true)
-  status = { ready: true, preset: preset(false) }
-  await page.refreshGpu()
-  assert.equal(page.canSaveBindings.value, false)
-  assert.equal(page.models.value[1].available, true)
-  status = new Error('GPU offline')
-  await page.refreshGpu()
-  assert.equal(page.gpuReady.value, false)
-  assert.equal(page.formError.value, '')
-  status = { ready: true, preset: preset(true) }
-  await page.refreshGpu()
-  assert.equal(page.canSaveBindings.value, true)
-  assert.equal(page.chosen.value[0].confidence, 0.91)
-  assert.equal(page.chosen.value[0].review.promptTemplate, '门口')
-  const view = readFileSync(new URL('../src/views/DecisionAI/CloudAlgorithmConfig.vue', import.meta.url), 'utf8')
-  assert.doesNotMatch(view, /检查运行环境|checkNode\(|GPU运行环境检查通过/)
+test('the camera editor explicitly requests built-ins and accepts preset zero without a GPU', async t => {
+  const requests = []
+  const page = editorFor(t, async (...args) => { requests.push(args); return [preset] })
+  await page.loadFlowModels()
+  assert.deepEqual(requests, [[false, true]])
+  assert.equal(page.models.value[0].modelId, '0')
+  assert.equal(page.computeNotice.value, '仅可查看市场')
+  assert.equal(page.smallModelsError.value, '')
 })
 
-test('switching GPUs guards against late results and avoids duplicate checks across engine switches', async t => {
-  const ids = [], release = {}
-  const page = picker(t, id => {
-    ids.push(id)
-    return new Promise(resolve => { release[id] = resolve })
-  })
-  await page.openPicker([{ protocol: 'RTSP', id: '1' }])
-  await flush()
-  page.nodeId.value = 'B'
-  page.engine.value = 'vision'
-  await page.refreshGpu()
-  page.engine.value = 'yolo'
-  await page.refreshGpu()
-  assert.deepEqual(ids, ['A', 'B'])
-  release.B({ ready: true, preset: preset(true) })
-  await flush()
-  release.A({ ready: false })
-  await flush()
-  assert.equal(page.nodeId.value, 'B')
-  assert.equal(page.gpuReady.value, true)
-  assert.equal(page.models.value[0].available, true)
-  page.opened.value = false
-  page.pollVisual()
-  await page.refreshGpu()
-  assert.deepEqual(ids, ['A', 'B'])
+test('calibration applies only to the selected camera step and survives a catalogue refresh', async t => {
+  const page = editorFor(t)
+  await page.loadFlowModels()
+  Object.assign(page.cameraTargets.value[0], { stream: 'main', streams: [{ supported: true }] })
+  page.handleInsert({ slotIndex: 0, kind: 'SMALL' })
+  page.handleUpdateStep({ index: 0, patch: { modelId: '0', confidence: .78 } })
+  await page.openPassage()
+  assert.equal(page.drawing.value.playback.protocol, 'CUSTOM')
+  const rule = { ax: .2, ay: .6, bx: .8, by: .6, classId: 0, positiveIn: true, keepAlerts: false }
+  page.applyPassage(rule)
+  page.handleInsert({ slotIndex: 1, kind: 'JEV' })
+  page.handleToggleWhen(1)
+  await page.loadFlowModels(true)
+  assert.equal(page.steps.value[1].when, 'HIT')
+  assert.equal(page.steps.value[0].confidence, .78)
+  assert.deepEqual(page.steps.value[0].lineCrossing, rule)
+  page.applyPassage(null)
+  assert.equal(page.steps.value[1].when, 'ALWAYS')
+  assert.ok(!editorFor(t).drawing.value)
 })
 
-test('only a visible YOLO drawer retries failed checks, and checks stop during a save', async t => {
-  let count = 0
-  const page = picker(t, async () => ({ ready: ++count > 1, preset: preset(true) }))
-  const now = Date.now()
-  t.mock.method(Date, 'now', () => now)
-  await page.openPicker([{ protocol: 'RTSP', id: '1' }])
-  await flush()
-  assert.equal(page.gpuReady.value, false)
-  page.pollVisual()
-  assert.equal(count, 1)
-  Date.now.mock.mockImplementation(() => now + 10001)
-  page.saving.value = true
-  page.pollVisual()
-  assert.equal(count, 1)
-  page.saving.value = false
-  page.pollVisual()
-  await flush()
-  assert.equal(page.gpuReady.value, true)
-  assert.equal(count, 2)
-  page.pollVisual()
-  assert.equal(count, 2)
-  Date.now.mock.mockImplementation(() => now + 41000)
-  page.pollVisual()
-  await flush()
-  assert.equal(count, 3)
+test('a stale catalogue cannot replace the latest result or restore stale choices', async t => {
+  let resolve, count = 0
+  const page = editorFor(t, () => count++ ? [] : new Promise(done => { resolve = done }))
+  const earlier = page.loadFlowModels()
+  await page.loadFlowModels(true)
+  resolve([preset])
+  await earlier
+  assert.deepEqual(page.models.value, [])
 })
 
-test('deleting a YOLO binding confirms, calls deleteBinding, clears active drawers and steps back from an empty page', async t => {
+test('failed catalogue blocks small model validation, not other flows', async t => {
+  const page = editorFor(t, async () => { throw new Error('offline') })
+  await page.loadFlowModels()
+  assert.equal(page.smallModelsError.value, 'offline')
+  assert.equal(page.models.value.length, 0)
+})
+
+test('deleting a small model binding confirms, calls deleteBinding, clears active drawers and steps back from an empty page', async t => {
   const deleted = []
   let reloaded = 0
-  const { page } = mount(t, {
+  const { page } = camera(t, {
     cloudDevice: {
       deleteBinding: async row => { deleted.push(row.id) },
       list: async () => { reloaded++; return { records: [], total: 0 } }
@@ -287,14 +231,10 @@ test('deleting a YOLO binding confirms, calls deleteBinding, clears active drawe
   const row = { id: 'b-1', revision: 4, enabled: true }
   page.bindings.value = [row]
   page.bindingPage.value = 2
-  page.checked.value = [row]
   page.preview.value = row
-  page.calibrating.value = row
   await page.removeBinding(row)
   assert.deepEqual(deleted, ['b-1'])
   assert.equal(page.bindingPage.value, 1)
-  assert.deepEqual(page.checked.value, [])
   assert.equal(page.preview.value, null)
-  assert.equal(page.calibrating.value, null)
   assert.equal(reloaded, 1)
 })

@@ -13,9 +13,9 @@ export const dispatchSelectedModel = (modelId, deviceId) => currentIdentityReque
   method: 'post', params: { deviceId }, timeout: 120000
 })
 
-export const submitSavedModelAttempt = (modelId, deviceId, operationId) => currentIdentityRequest({
+export const submitSavedModelAttempt = (modelId, deviceId, operationId, reviewFlow) => currentIdentityRequest({
   url: `/vlsModelDispatch/models/${computePathPart(modelId)}/attempt`,
-  method: 'post', params: { deviceId, operationId }, timeout: 120000
+  method: 'post', params: { deviceId, operationId }, ...(reviewFlow ? { data: { reviewFlow } } : {}), timeout: 120000
 })
 
 export const getSavedModelAttempt = (modelId, deviceId, operationId) => currentIdentityRequest({

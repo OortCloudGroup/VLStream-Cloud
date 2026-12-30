@@ -38,7 +38,7 @@
         <el-radio-button value="window">{{ $tp('仅当前窗口') }}</el-radio-button>
       </el-radio-group>
       <template v-if="canHost && hostingMode === 'cloud'">
-        <p>{{ $tp('关闭页面后继续检测，可在云端智能的「已配置算法」中启停。') }}</p>
+        <p>{{ $tp('关闭页面后继续检测，可在云端智能中打开对应摄像机的配置来启停。') }}</p>
         <el-alert v-if="streamError" type="error" :closable="false" :title="streamError" />
         <el-select v-if="streams.length > 1" v-model="target.stream" :disabled="submitting" :placeholder="$tp('选择视频源')">
           <el-option v-for="stream in streams" :key="stream.streamId || 'main'" :value="stream.streamId || 'main'" :label="stream.name || $tp('主码流')" />

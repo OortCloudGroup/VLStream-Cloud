@@ -8,10 +8,19 @@ import {
   cloudEventTitle,
   cloudVisionConfidenceText,
   eventStatusMeta,
+  hasCloudDeviceEvidence,
   isCloudVisionEvent,
   normalizeCloudEventType,
   reviewStatusTone
 } from '../src/views/DecisionAI/cloudAi/cloudEventDisplay.mjs'
+
+test('event management opens cloud camera evidence for GPU and direct vision flow events', () => {
+  assert.equal(hasCloudDeviceEvidence({ source: 'CLOUD_DEVICE' }), true)
+  assert.equal(hasCloudDeviceEvidence(JSON.stringify({ source: 'CLOUD_VISION', origin: 'FLOW', kind: 'JEV' })), true)
+  for (const data of [null, '{bad', { source: 'CLOUD_AI' }, { source: 'DEVICE' }]) {
+    assert.equal(hasCloudDeviceEvidence(data), false)
+  }
+})
 
 test('normalizeCloudEventType maps legacy 大模型直检 records to 大模型检测 without mutating YOLO labels', () => {
   assert.equal(normalizeCloudEventType(LEGACY_VISION_EVENT_TYPE), VISION_EVENT_TYPE)

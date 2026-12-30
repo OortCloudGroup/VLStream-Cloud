@@ -1,16 +1,16 @@
 <template>
-  <el-dialog v-model="visible" :title="$tp('通行规则')" class="passage-editor" append-to-body
-             width="min(96vw, 1580px)" align-center :show-close="!saving"
-             :close-on-press-escape="!saving" :close-on-click-modal="false"
+  <el-dialog v-model="visible" :title="$tp('画线与区域')" class="passage-editor" append-to-body
+             width="min(96vw, 1580px)" align-center
+             :close-on-click-modal="false"
              @close="cancelCapture" @closed="$emit('close')">
     <template #header="{ titleId, titleClass }">
       <div class="heading">
-        <strong :id="titleId" :class="titleClass">{{ $tp('通行规则') }}</strong>
+        <strong :id="titleId" :class="titleClass">{{ $tp('画线与区域') }}</strong>
         <span data-i18n-ignore><el-icon><VideoCamera /></el-icon>{{ binding.camera.name }}</span>
         <small data-i18n-ignore>{{ binding.rule.name }}</small>
       </div>
     </template>
-    <section class="workspace" :inert="saving || !enabled ? '' : null" :class="{ disabled: !enabled }">
+    <section class="workspace">
       <div class="studio">
         <div class="tools">
           <el-button :icon="Plus" :type="isZone && !selected.closed ? 'primary' : 'default'" plain
@@ -34,7 +34,10 @@
             <VlsDevicePlayer v-if="binding.camera.protocol === 'VLSTREAM'"
               :device="{ id: binding.camera.deviceRowId, online: binding.camera.online === true }"
               :stream-id="binding.camera.streamId" />
-            <RtspDevicePlayer v-else :device-id="binding.camera.deviceRowId" :protocol="binding.camera.protocol" />
+            <SquareProtocolDevicePlayer v-else-if="binding.camera.protocol === 'CUSTOM' || binding.playback.square"
+              :source="binding.playback" :device-name="binding.camera.name" />
+            <RtspDevicePlayer v-else-if="binding.playback.local" :device-id="binding.camera.deviceRowId" :protocol="binding.camera.protocol" />
+            <CloudChannelPlayer v-else :source="binding.playback" />
           </div>
           <div v-else-if="source || existing" class="picture" :style="{ '--ratio': aspect }">
             <img v-if="source" :key="source" :src="source" :alt="$tp('摄像机标定画面')" draggable="false" @load="imageLoaded" @error="imageFailed" />
@@ -76,7 +79,7 @@
           <el-form-item v-if="isZone" :label="$tp('区域名称')">
             <el-input v-model="selected.name" maxlength="32" />
           </el-form-item>
-          <el-form-item v-if="isZone && binding.campusRules?.length" :label="$tp('告警规则')">
+          <el-form-item v-if="isZone && binding.campusRules?.length" :label="$tp('触发条件')">
             <el-select :model-value="selected.campus || ''" :placeholder="$tp('普通入区')" filterable @change="selectCampus">
               <el-option value="" :label="$tp('普通入区')" />
               <el-option-group :label="$tp('智慧校园')">
@@ -109,7 +112,7 @@
             </div>
             <p v-if="campusRule">{{ $tp(campusRule.event) }} · {{ $tp(campusHints[campusRule.mode] || '连续帧数和停留时间均达标才计入。') }}</p>
             <p v-else>{{ $tp('连续帧数和停留时间均达标才计入。') }}</p>
-            <label class="toggle">{{ $tp(selected.campus ? '区域告警' : '入区告警') }}<el-switch v-model="selected.alerts" :aria-label="$tp(selected.campus ? '区域告警' : '入区告警')" /></label>
+            <label class="toggle">{{ $tp(selected.campus ? '条件成立时触发' : '入区时触发') }}<el-switch v-model="selected.alerts" :aria-label="$tp(selected.campus ? '条件成立时触发' : '入区时触发')" /></label>
           </template>
           <template v-else>
             <el-button :icon="Switch" :disabled="!selected.closed" @click="selected.positiveIn = !selected.positiveIn">{{ $tp('翻转方向') }}</el-button>
@@ -126,22 +129,15 @@
             </details>
           </template>
         </el-form>
-        <div class="general">
-          <label class="toggle">{{ $tp('保留全画面告警') }}<el-switch v-model="keepAlerts" :aria-label="$tp('保留全画面告警')" /></label>
-          <p>{{ $tp(campusRule ? '仅需校园区域告警时，请关闭全画面告警。' : '开启后，区域外也按原检测规则告警。') }}</p>
-        </div>
       </aside>
     </section>
     <template #footer>
       <div class="actions">
-        <el-switch v-model="enabled" :aria-label="$tp('启用统计')" :disabled="saving" />
-        <span>{{ $tp('启用统计') }}</span>
-        <small v-if="!enabled">{{ $tp('保存后移除通行规则，恢复原检测告警，历史日报仍可查询。') }}</small>
-        <small v-else-if="validation && (selected?.closed || selected?.points.length || shapes.length > 1)">{{ validation }}</small>
-        <small v-else-if="!binding.enabled">{{ $tp('算法已停用，启用后开始统计。') }}</small>
-        <small v-else>{{ $tp('启用后每秒至少采样 8 帧') }}</small>
-        <el-button :disabled="saving" @click="visible = false">{{ $tp('取消') }}</el-button>
-        <el-button type="primary" :disabled="!canSave" :loading="saving" @click="save">{{ $tp('保存规则') }}</el-button>
+        <el-button v-if="existing" link type="danger" @click="apply(null)">{{ $tp('移除规则') }}</el-button>
+        <small v-if="validation && (selected?.closed || selected?.points.length || shapes.length > 1)">{{ validation }}</small>
+        <small v-else>{{ $tp('过线、入区或满足区域条件后继续，通行计数独立保留。') }}</small>
+        <el-button @click="visible = false">{{ $tp('取消') }}</el-button>
+        <el-button type="primary" :disabled="!canSave" @click="apply(serializeShapes(shapes, false))">{{ $tp('应用到流程') }}</el-button>
       </div>
     </template>
   </el-dialog>
@@ -149,7 +145,8 @@
 
 <script setup>
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+const SquareProtocolDevicePlayer = defineAsyncComponent(() => import('@/views/VideoAggregation/components/SquareProtocolDevicePlayer.vue'))
+const CloudChannelPlayer = defineAsyncComponent(() => import('./CloudChannelPlayer.vue'))
 import { cloudDevice } from '@/api/cloudDevice'
 import { cloudError } from '@/api/cloudAi'
 import { formatTime } from './presentation'
@@ -164,13 +161,11 @@ const VlsDevicePlayer = defineAsyncComponent(() => import('@/components/VlsDevic
 const RtspDevicePlayer = defineAsyncComponent(() => import('@/components/RtspDevicePlayer.vue'))
 
 const props = defineProps({ binding: { type: Object, required: true } })
-const emit = defineEmits(['saved', 'close'])
+const emit = defineEmits(['apply', 'close'])
 const existing = props.binding.rule.lineCrossing
 const labels = Object.entries(props.binding.rule.labels || {})
 const defaultClass = labels.find(([, name]) => String(name).toLowerCase() === 'person') || labels[0]
 const visible = ref(true)
-const enabled = ref(true)
-const keepAlerts = ref(existing?.keepAlerts ?? false)
 const shapes = ref(readShapes(existing))
 if (!existing) shapes.value.push({ id: 'line', classId: Number(defaultClass?.[0] ?? 0), points: [], positiveIn: true, closed: false })
 const selection = ref(shapes.value[0]?.id)
@@ -183,9 +178,9 @@ const isZone = computed(() => !!selected.value && selected.value.id !== 'line')
 const campusRule = computed(() => props.binding.campusRules?.find(item => item.code === selected.value?.campus))
 const availableLabels = computed(() => labels.filter(([key]) => !campusRule.value || campusRule.value.classIds.includes(Number(key))))
 const campusHints = {
-  crowd: '区域内人数持续达到阈值后告警。',
+  crowd: '区域内人数持续达到阈值后触发。',
   absence: '仅累计连续收到画面且区域内无人的时间。',
-  stationary: '同一目标在区域内持续静止后告警。',
+  stationary: '同一目标在区域内持续静止后触发。',
   track: '标框图显示单镜头内最近的车辆轨迹。',
   climb: '检测区域内向上移动的人体，需回看核实攀爬行为。',
   change: '用连接后的首个无遮挡画面作参照，持续变化需人工核实。',
@@ -211,19 +206,13 @@ const capturing = ref(false)
 let captureTimer
 let captureVersion = 0
 let stopWaitingForFrame = () => {}
-const canCapture = computed(() => {
-  const camera = props.binding.camera
-  if (!camera.deviceRowId) return false
-  if (camera.protocol === 'VLSTREAM') return camera.streamId != null && camera.online === true
-  return ['RTSP', 'ONVIF'].includes(camera.protocol) && camera.type === 'RTSP' && camera.streamId == null
-})
+const canCapture = computed(() => !!props.binding.playback && props.binding.camera.online !== false)
 const source = computed(() => localUrl.value || remoteUrl.value)
 const dimensions = ref(null)
 const aspect = computed(() => dimensions.value ? dimensions.value.w / dimensions.value.h : 16 / 9)
 const capturedAt = ref(null)
 const imageMessage = ref('')
 const fetching = ref(true)
-const saving = ref(false)
 const error = ref('')
 let active = true
 
@@ -351,17 +340,18 @@ const validation = computed(() => {
   }
   return ''
 })
-const canSave = computed(() => !capturing.value && (enabled.value ? !validation.value : !!existing))
+const canSave = computed(() => !capturing.value && !validation.value)
 
 function tryAutoCapture() {
   // A manual capture, file selection or cancellation takes precedence over late image responses.
-  if (active && visible.value && enabled.value && !saving.value && !source.value && !captureVersion && canCapture.value) {
+  if (active && visible.value && !source.value && !captureVersion && canCapture.value) {
     startCapture()
   }
 }
 
 onMounted(async () => {
   try {
+    if (!props.binding.id) return
     const frame = await cloudDevice.calibration(props.binding.id)
     if (!active || !visible.value) return
     remoteUrl.value = frame?.url || ''
@@ -450,7 +440,6 @@ function captureFrame(video) {
   }
 }
 
-watch(enabled, value => { if (!value) cancelCapture() })
 function imageLoaded(event) {
   dimensions.value = { w: event.target.naturalWidth, h: event.target.naturalHeight }
 }
@@ -469,22 +458,9 @@ function imageFailed(event) {
   }
 }
 
-async function save() {
-  if (saving.value || !canSave.value) return
-  saving.value = true
-  error.value = ''
-  try {
-    const rule = enabled.value ? serializeShapes(shapes.value, keepAlerts.value) : null
-    await cloudDevice.setLineCrossing(props.binding.id, props.binding.revision, rule)
-    ElMessage.success(t('通行规则已保存'))
-    emit('saved')
-    visible.value = false
-  } catch (cause) {
-    error.value = cloudError(cause)
-    if (!enabled.value) ElMessage.error(error.value)
-  } finally {
-    saving.value = false
-  }
+function apply(rule) {
+  emit('apply', rule)
+  visible.value = false
 }
 
 onBeforeUnmount(() => {
@@ -548,7 +524,7 @@ small, p, .status { color: var(--el-text-color-secondary); font-size: 13px; line
 .rule span { flex: 1; }
 .rule small { max-width: 40%; }
 .rule .el-button { padding: 7px; color: var(--el-text-color-secondary); }
-.settings, .general { border-top: 1px solid var(--el-border-color-lighter); margin-top: 15px; padding-top: 14px; }
+.settings { border-top: 1px solid var(--el-border-color-lighter); margin-top: 15px; padding-top: 14px; }
 .settings { padding-bottom: 14px; }
 .settings .el-form-item { margin-bottom: 13px; }
 .settings :deep(.el-form-item__label) { margin: 0 0 6px; line-height: 20px; font-size: 13px; }
@@ -556,7 +532,6 @@ small, p, .status { color: var(--el-text-color-secondary); font-size: 13px; line
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; }
 .inspector p { margin: 4px 0; font-size: 12px; }
 .toggle { margin-top: 8px; color: var(--el-text-color-primary); font-size: 14px; }
-.general { margin-top: auto; padding: 5px 0 2px; }
 details { margin-top: 14px; }
 summary { cursor: pointer; font-size: 13px; }
 .coordinate-row { margin-top: 10px; font-size: 12px; }
