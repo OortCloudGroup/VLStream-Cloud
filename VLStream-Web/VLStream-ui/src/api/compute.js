@@ -20,6 +20,7 @@ export const checkComputePlatformAuthorization = accessToken => request({ url: '
 export const refreshComputeHealth = (id, platformToken) => platformToken === undefined
   ? currentIdentityRequest({ url: `/vlsCompute/nodes/${computePathPart(id)}/health-refresh`, method: 'post', timeout: 240000 })
   : request({ url: `/vlsCompute/nodes/${computePathPart(id)}/health-refresh`, method: 'post', timeout: 240000, ...platformProof(platformToken) })
+export const listComputeTasks = params => currentIdentityRequest({ url: '/vlsCompute/tasks', method: 'get', params })
 export const listMyTrainingTasks = params => currentIdentityRequest({ url: '/vlsCompute/my-trainings', method: 'get', params })
 export const recordComputeObservation = (id, data) => currentIdentityRequest({ url: `/vlsCompute/nodes/${computePathPart(id)}/observation`, method: 'put', data })
 export const listComputeSelection = createComputeSelectionLoader({
