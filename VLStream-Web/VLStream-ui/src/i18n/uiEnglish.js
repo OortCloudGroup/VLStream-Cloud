@@ -8,6 +8,8 @@ export const visionEnglish = {
   "仅预览，不会启动检测。": "Preview only. Detection stays off.",
   "最近检测结果": "Latest result",
   "最近检测事件": "Latest detection event",
+  "汇总 YOLO 检测与大模型检测告警，点击缩略图可放大预览画面。": "All YOLO and LLM detection alerts. Click a thumbnail to preview full size.",
+  "请先停用大模型检测，并等待检测结束": "Disable LLM detection and wait for it to stop.",
   "最近告警": "Latest alert",
   "暂时无法更新规则状态": "Unable to refresh rule status",
   "暂无检测结果": "No results yet",
@@ -49,8 +51,6 @@ export const visionEnglish = {
   "手动": "Manual",
   "自动": "Auto",
   "秒": "s",
-  "分析延迟约 {seconds} 秒": "Analysis is about {seconds} s behind",
-  "积压超限，{count} 段未分析": "Queue full. {count} clips missed",
   "复核告警录像，按模型能力使用短片或连续多帧。": "Review the recording as a clip or frame sequence, depending on the model.",
   "复核告警录像，确认后才告警，存疑或重试失败转人工。": "Review the recording before alerting. Uncertain results and failed retries go to a human reviewer.",
   "设备模型 ID": "Device model ID",
@@ -183,7 +183,13 @@ export const visionEnglish = {
   "用当前算法的推荐提示词替换已填写的内容？": "Replace your prompt with the suggested criteria for this algorithm?",
   "只复核本次事件。已经提交过的事件会打开原任务。": "Review only this event. If submitted before, its existing task will open.",
   "抓拍将发送给所选模型，可能产生用量费用。": "Snapshots go to the selected model. Usage charges may apply.",
-  "OortCloud 视觉": "OortCloud Vision"
+  "OortCloud 视觉": "OortCloud Vision",
+  "删除规则": "Delete rule",
+  "规则已删除": "Rule deleted",
+  "删除后将自动停用该大模型检测规则，历史告警与证据仍会保留，是否继续？": "Deleting this LLM detection rule will automatically stop it. Historical alerts and evidence will be kept. Continue?",
+  "删除该大模型检测规则？历史告警与证据仍会保留。": "Delete this LLM detection rule? Historical alerts and evidence will be kept.",
+  "删除后将自动停用此算法，同一 GPU 的其他配置将有序重连继续检测，历史告警与通行日报仍会保留，是否继续？": "Deleting this algorithm rule will stop it and smoothly reconnect other rules on the same GPU. Historical alerts and daily passage reports will be kept. Continue?",
+  "删除此算法配置？历史告警与通行日报仍会保留。": "Delete this algorithm configuration? Historical alerts and daily passage reports will be kept."
 }
 
 export const uiEnglish = {
@@ -3676,5 +3682,5 @@ export const uiEnglish = {
   "暂无可用 ONNX 产物": "No available ONNX artifacts",
   "请选择支持的非空音频文件，最大 500 MiB": "Choose a supported, non-empty audio file up to 500 MiB",
   "免费": "Free",
-  "暂不可用": "Unavailable",
+  "暂不可用": "Unavailable"
 }
