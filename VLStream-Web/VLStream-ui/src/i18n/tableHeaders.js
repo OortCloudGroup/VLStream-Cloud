@@ -969,7 +969,6 @@ Ultralytics 官方文档\tUltralytics official documentation
 复制\tCopy
 配置和管理AI算法的组合编排\tConfigure and manage AI algorithm orchestration
 新建编排\tNew orchestration
-查看 YOLO 事件的二次判断、失败原因与人工复核记录。\tReview secondary decisions, failure reasons, and manual review records for YOLO events.
 复核状态\tReview status
 请输入算法 ID\tEnter an algorithm ID
 场景列表\tScene list
@@ -1055,7 +1054,7 @@ HH时mm分ss秒\tHH:mm:ss
 支持单文件 ≤4 GiB 断点续传；更大的文件会继续尝试，受存储容量和文件内容限制。\tSupports resumable uploads for individual files up to 4 GiB. Larger files are attempted subject to storage capacity and file contents.
 S3 对象存储\tS3 object storage
 VLS 样本归档（vls-samples.json）\tVLS sample archive (vls-samples.json)
-YOLO 检测框 ZIP\tYOLO bounding-box ZIP
+小模型检测框 ZIP\tSmall model bounding-box ZIP
 从开始时间起按间隔取帧，结束时间不包含在内；时间范围超过视频时长时取到视频结尾。相同图片会跳过重复入库。\tExtract frames at intervals from the start time, excluding the end time. If the range exceeds the video duration, extraction stops at the end. Duplicate images are skipped.
 后台处理，任务进度可在“导入记录”查看，关闭页面不会中断已提交的切图任务。\tProcessing runs in the background. Track progress under Import history; closing the page does not interrupt submitted frame-extraction tasks.
 结束时间（秒）\tEnd time (seconds)

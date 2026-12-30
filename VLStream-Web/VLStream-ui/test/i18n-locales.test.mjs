@@ -193,7 +193,16 @@ test('all non-English locales have Element Plus loaders and valid custom locale 
 
 test('CloudAlgorithmConfig key phrases translate cleanly across representative locales', async () => {
   const keyPhrases = [
-    '已配置算法',
+    '摄像机配置',
+    '小模型',
+    '复核',
+    '检测流程',
+    '其他数据',
+    '多模态大模型',
+    'Jev 决策大模型',
+    '命中后继续',
+    '始终继续',
+    '最小画面占比',
     '检测事件',
     '待核验取流',
     '等待应用',
