@@ -14,6 +14,8 @@ import threading
 import time
 import uuid
 from cloud_ai_media import atomic_json, digest, file_evidence, FrameHistory, ReportIntervals, encode_clip, save_event_images
+from flow_inference import infer, load_weight
+from detection_flow import FlowWindow, ask, execute_steps, small_result, passage_result
 from line_crossing import LineCounter, PassageOutbox
 from gpu_shared_queue import context, confirmed_exit, process_alive, read_json, verify_physical_gpu
 
@@ -176,7 +178,7 @@ async def source_loop(root, original, history, detail, stop):
 
 
 def binding_rule(config, camera, model):
-    return next((rule for rule in config['rules'] if rule['cameraKey'] == camera and rule['modelId'] == model), None)
+    return next((rule for rule in config['rules'] if rule['cameraKey'] == camera and rule.get('modelId') == model), None)
 
 
 def inference_classes(rule, counting):
@@ -252,22 +254,36 @@ def prune_archived(root, value):
 async def detect(root, config, base_state):
     import torch
     import ultralytics
-    from ultralytics import YOLO
     if not torch.cuda.is_available() or torch.cuda.device_count() != 1:
         raise RuntimeError('CUDA_NOT_AVAILABLE')
     if ultralytics.__version__ != '8.3.240':
-        raise RuntimeError('YOLO_RUNTIME_VERSION_MISMATCH')
+        raise RuntimeError('SMALL_MODEL_RUNTIME_VERSION_MISMATCH')
     # Explicit CUDA use; no CPU fallback that could falsely report a GPU task as healthy.
     models = []
     for fixed in config['models']:
         path = root / 'models' / (fixed['modelId'] + '.pt')
         if not path.is_file() or digest(path) != fixed['sha256']:
             raise RuntimeError('MODEL_CHECKSUM_MISMATCH')
-        model = YOLO(str(path), task='detect')
-        if model.task != 'detect' or {str(k): v for k, v in model.names.items()} != fixed['labels']:
-            raise RuntimeError('MODEL_CLASS_CONTRACT_MISMATCH')
-        model.to('cuda:0')
-        models.append((fixed, model))
+        models.append((fixed, load_weight(fixed, path)))
+    if config.get('reviewStep'):
+        # A device already captured the event. Never pull the device stream or publish a second alarm.
+        import cv2
+        step = config['reviewStep']
+        if len(models) != 1 or step['modelId'] != models[0][0]['modelId']:
+            raise RuntimeError('REVIEW_MODEL_MISMATCH')
+        frame_file = root / 'review.jpg'
+        if digest(frame_file) != config['frameDigest']:
+            raise RuntimeError('REVIEW_FRAME_MISMATCH')
+        frame = cv2.imread(str(frame_file))
+        if frame is None:
+            raise RuntimeError('REVIEW_FRAME_INVALID')
+        if cancelled(root):
+            return 'CANCELLED'
+        fixed, model = models[0]
+        boxes = await asyncio.to_thread(infer, model, frame, step, fixed['labels'])
+        atomic_json(root / 'state.json', dict(base_state, state='RUNNING', startedAt=now(), heartbeatAt=now(),
+            reviewResult=small_result(step, fixed['labels'], boxes)))
+        return 'COMPLETED'
     captures = {source['grantId']: FrameHistory(config['preSeconds'] + config['postSeconds'] + 15) for source in config['cameras']}
     details = {source['grantId']: dict(name=source.get('name'), state='CONNECTING', inferences=0, failures=0) for source in config['cameras']}
     stop = asyncio.Event()
@@ -281,6 +297,108 @@ async def detect(root, config, base_state):
     start, deadline = None, config.get('plannedEnd')
     preparing_at = now()
     manifest_value = manifest(root)
+    flow_rules = [rule for rule in config['rules'] if rule.get('steps')]
+    weights = {fixed['modelId']: (fixed, model) for fixed, model in models}
+    flow_jobs, requests, flow_intervals, windows, waiting_clips = {}, set(), {}, {}, {}
+    gpu = asyncio.Lock()
+    failures = {}
+
+    def halted():
+        return stop.is_set() or cancelled(root) or deadline is not None and now() >= deadline
+
+    def success(key, pair_key, model_id, name):
+        nonlocal start, deadline
+        if start is None:
+            start = now()
+            if config.get('durationSeconds'):
+                deadline = start + config['durationSeconds'] * 1000
+        details[key].update(state='RUNNING', message='画面与检测正常', inferences=details[key]['inferences'] + 1)
+        pairs[pair_key] = dict(cameraKey=key, modelId=model_id, name=name, lastInferenceAt=now(),
+            count=pairs.get(pair_key, {}).get('count', 0) + 1)
+
+    async def predict(model, frame, confidence, classes):
+        async with gpu:
+            if halted():
+                return []
+            result = await asyncio.to_thread(model.predict, source=frame, device=0, conf=confidence,
+                classes=classes, verbose=False, max_det=300)
+        return [dict(classId=int(box.cls.item()), confidence=round(float(box.conf.item()), 5),
+            box=[round(float(number), 2) for number in box.xyxy[0].tolist()]) for box in result[0].boxes]
+
+    async def emit(key, frame, frame_at, fixed, eligible, extra=None, window=None):
+        nonlocal total_events
+        event_id = str(uuid.uuid4())
+        directory = root / 'events' / event_id
+        directory.mkdir(parents=True, mode=0o700)
+        await asyncio.to_thread(save_event_images, directory, frame, eligible)
+        eligible = [{k: v for k, v in hit.items() if k != '_contours'} for hit in eligible]
+        check_event_capacity(manifest_value, read_json(root / 'acknowledged.json').get('events', []))
+        event = dict(id=event_id, cameraKey=key, modelId=fixed['modelId'], detectedAt=frame_at, detections=eligible,
+            cameraName=details[key]['name'], modelName=fixed['name'], labels=fixed['labels'], mediaState='PENDING',
+            requestedPreSeconds=fixed['preSeconds'], requestedPostSeconds=fixed['postSeconds'],
+            bindingId=fixed['bindingId'],
+            files={role: file_evidence(directory / (role + '.jpg')) for role in ('original', 'annotated')})
+        if eligible and eligible[0].get('observation'):
+            event['observation'] = {k: v for k, v in eligible[0].items() if k != 'observation'}
+            event['detections'] = []
+        if extra:
+            event.update(extra)
+        bound_event_labels(event)
+        atomic_json(directory / 'event.json', event)
+        manifest_value['events'].append(dict(id=event_id))
+        total_events += 1
+        atomic_json(root / 'manifest.json', manifest_value)
+        pending.append(event)
+        if window:
+            waiting_clips[event_id] = window
+
+    async def run_flow(key, rule, window, job_id, trigger_key=None, trigger_boxes=None):
+        binding = rule['bindingId']
+
+        async def evaluate(index, step, previous):
+            if index == 0 and trigger_boxes:
+                labels = weights[step['modelId']][0]['labels']
+                return passage_result(step, labels, trigger_boxes, rule['lineCrossing']), trigger_boxes
+            if step['kind'] == 'SMALL':
+                fixed, model = weights[step['modelId']]
+                async with gpu:
+                    if halted():
+                        raise asyncio.CancelledError()
+                    boxes = await asyncio.to_thread(infer, model, window.frame, step, fixed['labels'])
+                decision = small_result(step, fixed['labels'], boxes)
+            else:
+                decision, boxes = await ask(root, requests, window, rule, index, step, previous, halted)
+            success(key, binding, binding, rule['name'])
+            return decision, boxes
+
+        async def report(index, step, trace, boxes):
+            interval = binding, index, trigger_key
+            if window.at - flow_intervals.get(interval, -86400001) < step['reportInterval'] * 1000:
+                return
+            model_id = step.get('modelId', step.get('providerId'))
+            labels = weights[model_id][0]['labels'] if step['kind'] == 'SMALL' else {}
+            fixed = dict(rule, name=step['modelName'], modelId=model_id, labels=labels)
+            extra = dict(flowName=rule['name'], flowRevision=rule['revision'], stepNumber=index + 1,
+                kind=step['kind'], trace=trace, confidence=trace[-1]['confidence'], reason=trace[-1]['reason'])
+            flow_intervals[interval] = window.at
+            try:
+                await emit(key, window.frame, window.at, fixed, boxes, extra, window)
+            except Exception:
+                if flow_intervals.get(interval) == window.at:
+                    flow_intervals.pop(interval, None)
+                raise
+
+        try:
+            await execute_steps(rule, evaluate, report, halted)
+            failures.pop(binding, None)
+        except Exception:
+            failures[binding] = now()
+            details[key].update(message='检测步骤执行失败，等待下一次采样', failures=details[key].get('failures', 0) + 1)
+        finally:
+            windows.pop(job_id, None)
+            flow_jobs.pop(job_id, None)
+            # Evidence stores compressed frames, never hold decoded frames throughout the post-roll.
+            window.frame = None
 
     async def heartbeat():
         while not stop.is_set():
@@ -290,9 +408,12 @@ async def detect(root, config, base_state):
                 details[key]['lastFrameAt'] = history.latest[0] if history.latest else None
             live = [key for key, history in captures.items() if history.latest and instant - history.latest[0] < 15000]
             state = 'PREPARING' if start is None else 'RUNNING' if len(live) == len(captures) else 'DEGRADED'
+            if failures:
+                state = 'DEGRADED'
             if cancelled(root) or deadline is not None and instant >= deadline:
                 state = 'STOPPING'
-            atomic_json(root / 'state.json', dict(base_state, state=state, message='检测执行中' if state == 'RUNNING' else '等待画面或证据收尾',
+            atomic_json(root / 'state.json', dict(base_state, state=state, message='部分流程执行失败，等待重试' if failures else '检测执行中' if state == 'RUNNING' else '等待画面或证据收尾',
+                flowRequests=sorted(requests), failedFlows=sorted(failures),
                 heartbeatAt=instant, startedAt=start, deadline=deadline, cameras=list(details.values()), pairs=list(pairs.values()), eventCount=total_events))
             bound = deadline
             stop_request = read_json(root / 'cancel.json').get('at')
@@ -308,7 +429,8 @@ async def detect(root, config, base_state):
             if not force and now() < event['detectedAt'] + event['requestedPostSeconds'] * 1000:
                 continue
             directory = root / 'events' / event['id']
-            frames = captures[event['cameraKey']].between(event['detectedAt'] - event['requestedPreSeconds'] * 1000,
+            window = waiting_clips.pop(event['id'], None)
+            frames = window.evidence() if window else captures[event['cameraKey']].between(event['detectedAt'] - event['requestedPreSeconds'] * 1000,
                                                         event['detectedAt'] + event['requestedPostSeconds'] * 1000)
             try:
                 video = directory / 'video.mp4'
@@ -333,6 +455,8 @@ async def detect(root, config, base_state):
             if instant - last_prune > 10000:
                 prune_archived(root, manifest_value)
                 last_prune = instant
+            for window in list(windows.values()):
+                window.collect(instant)
             await finish_clips()
             acknowledged = read_json(root / 'acknowledged.json').get('events', [])
             check_event_capacity(manifest_value, acknowledged)
@@ -342,6 +466,40 @@ async def detect(root, config, base_state):
                     continue
                 frame_at, frame = latest
                 frame_generation = details[key].get('frameGeneration', 0)
+                for rule in flow_rules:
+                    binding = rule['bindingId']
+                    counting = rule.get('lineCrossing')
+                    if rule['cameraKey'] != key or binding in flow_jobs:
+                        continue
+                    fps = max(8, rule['sampleFps']) if counting else rule['sampleFps']
+                    if (instant - last_inference.get(binding, 0) < 1000 / fps
+                            or counted_frames.get(binding) == (frame_generation, frame_at)):
+                        continue
+                    last_inference[binding] = instant
+                    counted_frames[binding] = (frame_generation, frame_at)
+                    triggers = [(None, None)]
+                    if counting:
+                        # Track continuously, even while a previous crossing awaits a slow review.
+                        first = rule['steps'][0]
+                        model = weights[first['modelId']][1]
+                        detected = await predict(model, frame, first['confidence'], inference_classes(first, counting))
+                        success(key, binding, binding, rule['name'])
+                        height, width = frame.shape[:2]
+                        counter = counters[binding]
+                        crossings = counter.observe(detected, frame_at, width, height, frame_generation, frame)
+                        outbox.observe(binding, counter.line_class, frame_at, crossings, counting.get('zones', []))
+                        triggers = counter.triggers()
+                    elif instant - failures.get(binding, -60000) < 30000:
+                        continue
+                    for trigger_key, boxes in triggers:
+                        if len(windows) >= 32:
+                            if counting:
+                                failures[binding] = instant
+                            break
+                        job_id = (binding, frame_generation, frame_at, trigger_key) if counting else binding
+                        window = FlowWindow(history, frame, frame_at, rule['preSeconds'], rule['postSeconds'])
+                        windows[job_id] = window
+                        flow_jobs[job_id] = asyncio.create_task(run_flow(key, rule, window, job_id, trigger_key, boxes))
                 for fixed, model in models:
                     if cancelled(root) or deadline is not None and now() >= deadline:
                         break
@@ -357,18 +515,8 @@ async def detect(root, config, base_state):
                         continue
                     fixed = dict(fixed, **rule)
                     last_inference[pair_key] = instant
-                    result = await asyncio.to_thread(model.predict, source=frame, device=0, conf=fixed['confidence'],
-                        classes=inference_classes(rule, counting), verbose=False, max_det=300)
-                    if start is None:
-                        start = now()
-                        if config.get('durationSeconds'):
-                            deadline = start + config['durationSeconds'] * 1000
-                    details[key].update(state='RUNNING', message='画面与检测正常', inferences=details[key]['inferences'] + 1)
-                    pairs[pair_key] = dict(cameraKey=key, modelId=fixed['modelId'], name=fixed['name'], lastInferenceAt=now(),
-                        count=pairs.get(pair_key, {}).get('count', 0) + 1)
-                    boxes = result[0].boxes
-                    detected = [dict(classId=int(box.cls.item()), confidence=round(float(box.conf.item()), 5),
-                        box=[round(float(number), 2) for number in box.xyxy[0].tolist()]) for box in boxes]
+                    detected = await predict(model, frame, fixed['confidence'], inference_classes(rule, counting))
+                    success(key, pair_key, fixed['modelId'], fixed['name'])
                     zone_alerts = {}
                     if counting:
                         counted_frames[pair_key] = (frame_generation, frame_at)
@@ -379,30 +527,14 @@ async def detect(root, config, base_state):
                         outbox.observe(binding, counter.line_class, frame_at, crossings, counting.get('zones', []))
                         zone_alerts = counter.zone_alerts
                     for eligible in alert_batches(intervals, key, rule, detected, zone_alerts, frame_at):
-                        # One frame may qualify for several independently configured zones.
-                        check_event_capacity(manifest_value, acknowledged)
-                        event_id = str(uuid.uuid4())
-                        directory = root / 'events' / event_id
-                        directory.mkdir(parents=True, mode=0o700)
-                        await asyncio.to_thread(save_event_images, directory, frame, eligible)
-                        event = dict(id=event_id, cameraKey=key, modelId=fixed['modelId'], detectedAt=frame_at, detections=eligible,
-                            cameraName=details[key]['name'], modelName=fixed['name'], labels=fixed['labels'], mediaState='PENDING',
-                            requestedPreSeconds=fixed['preSeconds'], requestedPostSeconds=fixed['postSeconds'],
-                            bindingId=fixed['bindingId'],
-                            files={role: file_evidence(directory / (role + '.jpg')) for role in ('original', 'annotated')})
-                        if eligible[0].get('observation'):
-                            event['observation'] = {k: v for k, v in eligible[0].items() if k != 'observation'}
-                            event['detections'] = []
-                        bound_event_labels(event)
-                        atomic_json(directory / 'event.json', event)
-                        manifest_value['events'].append(dict(id=event_id))
-                        total_events += 1
-                        atomic_json(root / 'manifest.json', manifest_value)
-                        pending.append(event)
+                        await emit(key, frame, frame_at, fixed, eligible)
             await asyncio.sleep(.02)
-        if final == 'COMPLETED' and (len(pairs) != len(captures) * len(models) or any(not item.latest or now() - item.latest[0] > 15000 for item in captures.values())):
+        if final == 'COMPLETED' and (len(pairs) != len(config['rules']) or failures or any(not item.latest or now() - item.latest[0] > 15000 for item in captures.values())):
             final = 'FAILED'
     finally:
+        for job in flow_jobs.values():
+            job.cancel()
+        await asyncio.gather(*flow_jobs.values(), return_exceptions=True)
         if outbox:
             outbox.close()
         # Keep only capture alive for the already reported alerts' post-event evidence.
@@ -507,6 +639,8 @@ def serve(root, config):
             final_result(root, 'FAILED', '检测执行失败：' + code)
         finally:
             watchdog_stopped.set()
+            if config.get('reviewStep'):
+                (root / 'review.jpg').unlink(missing_ok=True)
             try:
                 if queue is not None and claimed:
                     queue.archiving(ticket)

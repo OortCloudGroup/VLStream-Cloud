@@ -56,8 +56,10 @@ public class AudioMonitorController {
 
     @GetMapping("/rules")
     @SaCheckPermission(CONFIG)
-    public R<?> rules(@RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size) {
-        return R.data(service.listRules(page, size));
+    public R<?> rules(@RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size,
+                      @RequestParam(required = false) String protocol, @RequestParam(required = false) String deviceRowId,
+                      @RequestParam(required = false) String sourceMode) {
+        return R.data(service.listRules(page, size, protocol, deviceRowId, sourceMode));
     }
 
     @PostMapping("/rules")

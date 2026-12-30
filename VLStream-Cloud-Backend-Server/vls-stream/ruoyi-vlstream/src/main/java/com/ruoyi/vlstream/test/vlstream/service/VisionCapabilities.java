@@ -33,6 +33,7 @@ public class VisionCapabilities {
     public static String mode(LlmProvider p) {
         if (p == null) return "UNKNOWN";
         if (p.isVisionProvider()) return "VIDEO";
+        if (JevDecisionClient.supports(p)) return "JEV";
         if (p.getVisualSignature() != null && p.getVisualSignature().equals(signature(p)))
             return StringUtils.defaultIfEmpty(p.getVisualInput(), "UNKNOWN");
         return OpenAiVisionClient.knownImageModel(p) ? "FRAMES" : "UNKNOWN";
@@ -45,7 +46,7 @@ public class VisionCapabilities {
     public void inspect(LlmProvider p) {
         String mode = mode(p);
         p.setMediaCapability(mode);
-        if (supported(mode) || p.getId() == null || StringUtils.isBlank(p.getTenantId())
+        if ("JEV".equals(mode) || supported(mode) || p.getId() == null || StringUtils.isBlank(p.getTenantId())
                 || !Boolean.TRUE.equals(p.getEnabled()) || Boolean.FALSE.equals(p.getAuthorized())
                 || StringUtils.isBlank(p.getApiKeyCiphertext())) return;
         long ttl = "PENDING".equals(mode) ? 180000L : "RETRY".equals(mode) ? 3600000L : 86400000L;

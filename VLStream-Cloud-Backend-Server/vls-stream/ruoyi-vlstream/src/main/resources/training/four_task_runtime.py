@@ -276,25 +276,34 @@ def train_semantic(model, root, data, output, epochs, batch, size, device, progr
     return output / 'weights/best.pt'
 
 
+def semantic_prediction(model, image, size=640, device="0"):
+    """Use the same RGB normalization and pixel scores for stills and live frames."""
+    import numpy as np
+    from PIL import Image
+    import torch
+    import torch.nn.functional as functional
+    target = torch.device('cpu' if str(device) == 'cpu' else 'cuda:0')
+    network = model['network'].to(target).eval()
+    width, height = image.size
+    resized = np.asarray(image.resize((size, size), Image.Resampling.BILINEAR)).copy()
+    value = torch.from_numpy(resized.transpose(2, 0, 1)).to(target).float().unsqueeze(0) / 255
+    mean = torch.tensor([.485, .456, .406], device=target).view(1, 3, 1, 1)
+    std = torch.tensor([.229, .224, .225], device=target).view(1, 3, 1, 1)
+    with torch.inference_mode():
+        probabilities = network((value - mean) / std)['out'].softmax(1)
+        scores, classes = probabilities.max(1)
+        classes = functional.interpolate(classes.float().unsqueeze(1), (height, width), mode='nearest')[0, 0].cpu().numpy().astype(np.int32)
+        scores = functional.interpolate(scores.unsqueeze(1), (height, width), mode='bilinear', align_corners=False)[0, 0].cpu().numpy()
+    return classes, scores
+
+
 def predict(model, path, confidence=.25, size=640, device='0'):
     import numpy as np
     from PIL import Image
     if model['task'] == 'semanticSeg':
-        import torch
-        import torch.nn.functional as functional
-        target = torch.device('cpu' if str(device) == 'cpu' else 'cuda:0')
-        network = model['network'].to(target).eval()
         with Image.open(path) as opened:
-            image = opened.convert('RGB'); width, height = image.size
-            resized = np.asarray(image.resize((size, size), Image.Resampling.BILINEAR)).copy()
-        value = torch.from_numpy(resized.transpose(2, 0, 1)).to(target).float().unsqueeze(0) / 255
-        mean = torch.tensor([.485, .456, .406], device=target).view(1, 3, 1, 1)
-        std = torch.tensor([.229, .224, .225], device=target).view(1, 3, 1, 1)
-        with torch.inference_mode():
-            probabilities = network((value - mean) / std)['out'].softmax(1)
-            scores, classes = probabilities.max(1)
-            classes = functional.interpolate(classes.float().unsqueeze(1), (height, width), mode='nearest')[0, 0].cpu().numpy().astype(np.int32)
-            scores = functional.interpolate(scores.unsqueeze(1), (height, width), mode='bilinear', align_corners=False)[0, 0].cpu().numpy()
+            width, height = opened.size
+            classes, scores = semantic_prediction(model, opened.convert('RGB'), size, device)
         regions = [crop_region(classes == index, model['names'][index], scores[classes == index].mean()) for index in np.unique(classes)]
         return width, height, regions
     result = model['network'].predict(source=str(path), conf=confidence, iou=.7, imgsz=size, device=device,

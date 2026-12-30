@@ -33,6 +33,9 @@ public class ReviewScopeRule {
         private String modelId;
         private String modelName;
         private boolean selected;
+        private com.fasterxml.jackson.databind.JsonNode reviewFlow;
+        @com.fasterxml.jackson.annotation.JsonIgnore
+        private String frozenReview;
         private Long providerId;
         private String promptTemplate;
     }
@@ -44,7 +47,7 @@ public class ReviewScopeRule {
         }
         // Stopping must remain possible when a provider is offline or its authorization was revoked.
         if (!enabled) return;
-        if (providerId == null) throw new ServiceException("请选择整机复核模型");
+        boolean needsDefault = "ALL".equals(mode);
         validateParameters(decisionThreshold, maxRetries);
         promptTemplate = cleanPrompt(promptTemplate);
         if (algorithms == null || algorithms.size() > 512) throw new ServiceException("设备算法清单无效");
@@ -59,8 +62,11 @@ public class ReviewScopeRule {
             validateParameters(item.decisionThreshold, item.maxRetries);
             item.modelName = StringUtils.left(StringUtils.trimToNull(item.modelName), 200);
             item.promptTemplate = cleanPrompt(item.promptTemplate);
+            if (item.reviewFlow != null && item.reviewFlow.isNull()) item.reviewFlow = null;
+            if (item.selected && item.reviewFlow == null) needsDefault = true;
             selected |= item.selected;
         }
+        if (needsDefault && providerId == null) throw new ServiceException("请选择整机复核模型");
         if ("SELECTED".equals(mode) && !selected) throw new ServiceException("请至少开启一个算法的复核");
     }
 

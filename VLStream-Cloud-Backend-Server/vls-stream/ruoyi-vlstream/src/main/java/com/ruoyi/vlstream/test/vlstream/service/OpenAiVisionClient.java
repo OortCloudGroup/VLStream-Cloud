@@ -94,7 +94,13 @@ public class OpenAiVisionClient {
 			String key = resolveApiKey(provider);
 			if (StringUtils.isBlank(key)) throw new ServiceException("大模型 API Key 未配置");
 			String base = StringUtils.removeEnd(StringUtils.trim(provider.getBaseUrl()), "/");
-			base = StringUtils.removeEnd(base, "/chat/completions");
+			base = JevDecisionClient.supports(provider) ? JevDecisionClient.apiBase(base) : StringUtils.removeEnd(base, "/chat/completions");
+            if (JevDecisionClient.supports(provider)) {
+                if (annotation || scene) return Collections.emptyList();
+                // JevModel hosts multiple protocols at System One and documents no OpenAI /models endpoint.
+                if ("https://jevmodel.org/v1".equalsIgnoreCase(base))
+                    return Collections.singletonList(provider.getModelName());
+            }
 			connection = (HttpURLConnection) new URL(base + "/models").openConnection();
 			connection.setInstanceFollowRedirects(false);
 			connection.setConnectTimeout(15000);
@@ -103,12 +109,15 @@ public class OpenAiVisionClient {
 			int status = connection.getResponseCode();
 			if (status < 200 || status >= 300) throw new ServiceException("加载模型列表失败，HTTP " + status);
 			String response = readModelResponse(connection.getInputStream());
-			JSONArray models = JSONUtil.parseObj(response).getJSONArray("data");
+			JSONObject catalogue = JSONUtil.parseObj(response);
+			boolean systemOne = catalogue.get("models") instanceof JSONArray && JevDecisionClient.supports(provider);
+			JSONArray models = catalogue.getJSONArray(systemOne ? "models" : "data");
 			if (models == null) throw new ServiceException("模型列表响应格式不正确");
 			Set<String> names = new LinkedHashSet<>();
 			for (int i = 0; i < models.size(); i++) {
 				JSONObject model = models.getJSONObject(i);
-				String name = model.getStr("id");
+				String name = model.getStr(systemOne ? "name" : "id");
+				if (systemOne && !JevDecisionClient.isModel(name) || (annotation || scene) && JevDecisionClient.isModel(name)) continue;
 				if (matched != null && StringUtils.equals(name, provider.getModelName())) matched.add(model);
 				if (StringUtils.isNotBlank(name) && (!annotation || isAnnotationModel(model, name, base))
 					&& (!scene || isTextModel(model))) names.add(name);
@@ -596,7 +605,7 @@ public class OpenAiVisionClient {
 		}
 	}
 
-	private String readModelResponse(InputStream stream) throws IOException {
+	String readModelResponse(InputStream stream) throws IOException {
 		try (InputStream input = stream; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
 			byte[] buffer = new byte[8192];
 			int count;

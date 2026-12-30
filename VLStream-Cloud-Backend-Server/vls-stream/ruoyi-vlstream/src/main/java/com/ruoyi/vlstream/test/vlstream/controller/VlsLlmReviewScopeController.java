@@ -53,13 +53,14 @@ public class VlsLlmReviewScopeController {
             if (rule.getEnabled()) {
                 if (!Boolean.TRUE.equals(properties.getEnabled())) throw new ServiceException("当前环境的大模型复核服务未启用");
                 Set<Long> providers = new HashSet<>(), inactive = new HashSet<>();
-                providers.add(rule.getProviderId());
+                if (rule.getProviderId() != null) providers.add(rule.getProviderId());
                 for (ReviewScopeRule.Algorithm item : rule.getAlgorithms()) {
-                    if (item.getProviderId() == null) continue;
+                    if (item.getReviewFlow() != null || item.getProviderId() == null) continue;
                     if ("ALL".equals(rule.getMode()) || item.isSelected()) providers.add(item.getProviderId());
                     else inactive.add(item.getProviderId());
                 }
                 providers.forEach(management::requireVisual);
+                scopes.prepareDeviceFlows(key, rule);
                 inactive.removeAll(providers);
                 inactive.forEach(management::getProvider);
             }

@@ -20,7 +20,7 @@ public class CloudVisionRules {
     private final CloudAiSources sources;
     private final LlmReviewManagementService providers;
     private final JdbcTemplate jdbc;
-    private static final String OWNER = "tenant_id=? AND actor_id=? AND scope=?";
+
 
     public static class Input {
         public List<String> cameras;
@@ -37,18 +37,26 @@ public class CloudVisionRules {
     }
 
     public List<Map<String,Object>> list() {
+        return list(false, null, null);
+    }
+
+    List<Map<String,Object>> list(boolean flows, String protocol, String rowId) {
+        CloudDataScope access = CloudDataScope.current(devices.executionScope());
         List<Map<String,Object>> rows = jdbc.queryForList("SELECT id, camera_json, CAST(provider_id AS CHAR) AS providerId, "
             + "model_name AS modelName, prompt, input_mode AS inputMode, delay_seconds AS delaySeconds, missed_windows AS missedWindows, origin, enabled, "
             + "target_interval_ms AS targetIntervalMs, confidence_percent AS confidencePercent, "
             + "revision, state, message, last_check AS lastCheck, CAST(last_event_id AS CHAR) AS eventId, lease_until "
-            + "FROM vls_cloud_vision_rule WHERE " + OWNER + " AND deleted_at=0 ORDER BY create_time DESC,id",
-            CloudAiService.tenant(), CloudAiService.actor(), devices.executionScope());
+            + "FROM vls_cloud_vision_rule WHERE " + access.where()
+            + (flows ? " AND origin='FLOW' AND protocol=? AND device_row_id=?" : " AND origin<>'FLOW'")
+            + " AND deleted_at=0 ORDER BY create_time DESC,id",
+            flows ? access.args(protocol, Long.parseLong(rowId)) : access.args());
         for (Map<String,Object> row : rows) {
             JsonNode camera = devices.read(row.remove("camera_json").toString());
             Map<String,String> safe = new HashMap<>();
             for (String field : Arrays.asList("name","protocol","deviceRowId","deviceId","streamId"))
                 safe.put(field, camera.path(field).asText(""));
             row.put("camera", safe);
+            if (flows) row.put("rule", camera.path("flow"));
             row.put("enabled", flag(row.get("enabled")));
             if (row.get("inputMode") == null && "-1".equals(String.valueOf(row.get("providerId")))) row.put("inputMode", "VIDEO");
             long lease = ((Number) row.remove("lease_until")).longValue();
@@ -101,7 +109,7 @@ public class CloudVisionRules {
         devices.lockOwner(tenant, actor, scope);
         for (String grant : input.cameras) {
             JsonNode camera = sources.owned(grant);
-            String fingerprint = uniqueKey(tenant, actor, scope, camera, input, "");
+            String fingerprint = uniqueKey(CloudDataScope.current(scope), camera, input, "");
             String protocol = camera.path("protocol").asText(), row = camera.path("deviceRowId").asText();
             devices.includeCamera(tenant, actor, scope, protocol, row);
             String id = UUID.randomUUID().toString();
@@ -117,12 +125,12 @@ public class CloudVisionRules {
         return ids;
     }
 
-    private String uniqueKey(String tenant, String actor, String scope, JsonNode camera, Input input, String exclude) {
+    private String uniqueKey(CloudDataScope access, JsonNode camera, Input input, String exclude) {
         // Old rules included the removed state/change option in the uniqueness key.
         String key = fingerprint(camera, input);
-        if (!jdbc.queryForList("SELECT id FROM vls_cloud_vision_rule WHERE " + OWNER + " AND deleted_at=0 AND fingerprint IN (?,?) AND id<>? FOR UPDATE",
-                tenant, actor, scope, key, fingerprint(camera, input, true), exclude).isEmpty())
-            throw new ServiceException("这路视频已有相同条件，请在「已配置算法」中修改或启用", 409);
+        if (!jdbc.queryForList("SELECT id FROM vls_cloud_vision_rule WHERE " + access.where() + " AND deleted_at=0 AND fingerprint IN (?,?) AND id<>? FOR UPDATE",
+                access.args(key, fingerprint(camera, input, true), exclude)).isEmpty())
+            throw new ServiceException("这路视频已有相同条件，请在摄像机配置中修改或启用", 409);
         return key;
     }
 
@@ -130,8 +138,9 @@ public class CloudVisionRules {
     public void change(String id, Input input) {
         String tenant = CloudAiService.tenant(), actor = CloudAiService.actor(), scope = devices.executionScope();
         devices.lockOwner(tenant, actor, scope);
-        List<Map<String,Object>> found = jdbc.queryForList("SELECT * FROM vls_cloud_vision_rule WHERE " + OWNER
-            + " AND deleted_at=0 AND id=? AND revision=? FOR UPDATE", tenant, actor, scope, id, input.revision);
+        CloudDataScope access = CloudDataScope.current(scope);
+        List<Map<String,Object>> found = jdbc.queryForList("SELECT * FROM vls_cloud_vision_rule WHERE " + access.where()
+            + " AND origin<>'FLOW' AND deleted_at=0 AND id=? AND revision=? FOR UPDATE", access.args(id, input.revision));
         if (found.size() != 1 || input.enabled == null) throw new ServiceException("配置已变更，请刷新后操作", 409);
         Map<String,Object> row = found.get(0);
         JsonNode camera = devices.read(row.get("camera_json").toString());
@@ -144,7 +153,7 @@ public class CloudVisionRules {
                 input.confidencePercent = null;
             }
             LlmProvider provider = validate(input);
-            String key = uniqueKey(tenant, actor, scope, camera, input, id);
+            String key = uniqueKey(access, camera, input, id);
             jdbc.update("UPDATE vls_cloud_vision_rule SET fingerprint=?,provider_id=?,model_name=?,prompt=?,"
                 + "change_only=0,interval_seconds=0,input_mode=?,target_interval_ms=COALESCE(?,target_interval_ms),"
                 + "confidence_percent=COALESCE(?,confidence_percent) WHERE id=?",
@@ -163,13 +172,14 @@ public class CloudVisionRules {
     public void delete(String id, int revision) {
         String tenant = CloudAiService.tenant(), actor = CloudAiService.actor(), scope = devices.executionScope();
         devices.lockOwner(tenant, actor, scope);
-        List<Map<String,Object>> found = jdbc.queryForList("SELECT id,fingerprint,revision FROM vls_cloud_vision_rule WHERE " + OWNER
-            + " AND deleted_at=0 AND id=? FOR UPDATE", tenant, actor, scope, id);
+        CloudDataScope access = CloudDataScope.current(scope);
+        List<Map<String,Object>> found = jdbc.queryForList("SELECT id,fingerprint,revision FROM vls_cloud_vision_rule WHERE " + access.where()
+            + " AND origin<>'FLOW' AND deleted_at=0 AND id=? FOR UPDATE", access.args(id));
         if (found.size() != 1) throw new ServiceException("配置不存在或无权操作", 403);
         Map<String,Object> row = found.get(0);
         if (((Number)row.get("revision")).intValue() != revision) throw new ServiceException("配置已变更，请刷新后操作", 409);
-        Long previous = jdbc.queryForObject("SELECT COALESCE(MAX(deleted_at),0) FROM vls_cloud_vision_rule WHERE " + OWNER
-            + " AND fingerprint=?", Long.class, tenant, actor, scope, row.get("fingerprint"));
+        Long previous = jdbc.queryForObject("SELECT COALESCE(MAX(deleted_at),0) FROM vls_cloud_vision_rule WHERE " + access.where()
+            + " AND fingerprint=?", Long.class, access.args(row.get("fingerprint")));
         long deletedAt = Math.max(System.currentTimeMillis(), (previous == null ? 0L : previous) + 1L);
         jdbc.update("UPDATE vls_cloud_vision_rule SET deleted_at=?,enabled=0,revision=revision+1,matched=0,retry_at=0,"
             + "state='DISABLED',message=NULL,delay_seconds=0,missed_windows=0 WHERE id=?", deletedAt, id);

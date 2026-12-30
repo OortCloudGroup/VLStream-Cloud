@@ -7,6 +7,9 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.test.vlstream.cloudai.CloudAiService;
 import com.ruoyi.vlstream.test.vlstream.cloudai.CloudAiSources;
+import com.ruoyi.vlstream.test.vlstream.cloudai.CloudDataScope;
+import com.ruoyi.vlstream.test.vlstream.cloudai.CloudDeviceService;
+import org.springframework.transaction.annotation.Transactional;
 import com.ruoyi.vlstream.test.vlstream.compute.ComputeSharedQueueService;
 import com.ruoyi.vlstream.test.vlstream.data.SampleMediaInspector;
 import com.ruoyi.vlstream.test.vlstream.mapper.VlsAlgorithmMapper;
@@ -45,6 +48,7 @@ public class AudioMonitorService {
     private final AudioLocalModelRuntime runtime;
     private final SampleMediaInspector inspector;
     private final AudioMonitorEvents events;
+    private final CloudDeviceService devices;
 
     public static class Rule {
         public String name;
@@ -64,6 +68,10 @@ public class AudioMonitorService {
     }
 
     public String executionScope() {
+        return executionScope(queue, application);
+    }
+
+    static String executionScope(ComputeSharedQueueService queue, VlsEventReportApplicationService application) {
         String environment = StringUtils.defaultIfBlank(queue.executionEnvironment(), "local");
         if (!environment.matches("[A-Za-z0-9_-]{1,64}")) throw new ServiceException("音频监听执行环境无效");
         return environment + (application.isMultiTenant() ? ":multi" : ":single");
@@ -74,16 +82,32 @@ public class AudioMonitorService {
     }
 
     public Map<String, Object> listRules(int page, int size) {
-        String tenant = CloudAiService.tenant(), actor = CloudAiService.actor(), scope = executionScope();
-        String filter = " FROM vls_audio_monitor_rule WHERE tenant_id=? AND actor_id=? AND scope=? AND is_deleted=0";
+        return listRules(page, size, null, null, null);
+    }
+
+    public Map<String, Object> listRules(int page, int size, String protocol, String deviceRowId, String sourceMode) {
+        CloudDataScope access = CloudDataScope.current(executionScope());
+        List<Object> args = new ArrayList<>(Arrays.asList(access.args()));
+        String filter = " FROM vls_audio_monitor_rule WHERE " + access.where() + " AND is_deleted=0";
+        if (protocol != null || deviceRowId != null) {
+            CloudDeviceService.rowId(protocol, deviceRowId);
+            filter += " AND source_mode='CAMERA' AND JSON_UNQUOTE(JSON_EXTRACT(camera_json,'$.protocol'))=?"
+                + " AND JSON_UNQUOTE(JSON_EXTRACT(camera_json,'$.deviceRowId'))=?";
+            Collections.addAll(args, protocol, deviceRowId);
+        } else if (sourceMode != null) {
+            if (!Arrays.asList("SIMULATION", "CAMERA").contains(sourceMode)) throw new ServiceException("音频来源无效");
+            filter += " AND source_mode=?";
+            args.add(sourceMode);
+        }
         int limit = Math.max(1, Math.min(100, size));
-        Long total = jdbc.queryForObject("SELECT COUNT(*)" + filter, Long.class, tenant, actor, scope);
+        Long total = jdbc.queryForObject("SELECT COUNT(*)" + filter, Long.class, args.toArray());
+        Collections.addAll(args, limit, (Math.max(1, page) - 1L) * limit);
         List<Map<String, Object>> records = jdbc.queryForList("SELECT id,name,source_mode AS sourceMode,grant_id AS grantId,"
             + "camera_json,CAST(algorithm_id AS CHAR) AS algorithmId,CAST(model_id AS CHAR) AS modelId,task_type AS taskType,"
             + "model_json,keywords_text AS keywordsText,target_labels_json,confidence,cooldown_seconds AS cooldownSeconds,"
             + "pre_seconds AS preSeconds,post_seconds AS postSeconds,enabled,runtime_state AS runtimeState,"
             + "runtime_message AS runtimeMessage,last_heartbeat_at AS lastHeartbeatAt,revision" + filter
-            + " ORDER BY create_time DESC,id DESC LIMIT ? OFFSET ?", tenant, actor, scope, limit, (Math.max(1, page) - 1L) * limit);
+            + " ORDER BY create_time DESC,id DESC LIMIT ? OFFSET ?", args.toArray());
         for (Map<String, Object> record : records) {
             Object enabled = record.get("enabled");
             if (enabled instanceof Number) record.put("enabled", ((Number) enabled).intValue() == 1);
@@ -106,16 +130,19 @@ public class AudioMonitorService {
     }
 
     private Map<String, Object> owned(String id) {
-        List<Map<String, Object>> rows = jdbc.queryForList("SELECT * FROM vls_audio_monitor_rule" + OWNER,
-            id, CloudAiService.tenant(), CloudAiService.actor(), executionScope());
+        CloudDataScope access = CloudDataScope.current(executionScope());
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT * FROM vls_audio_monitor_rule WHERE id=? AND "
+            + access.where() + " AND is_deleted=0", access.forId(id));
         if (rows.isEmpty()) throw new ServiceException("音频规则不存在或无权操作", 403);
         return rows.get(0);
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public String createRule(Rule input) {
         return save(null, input);
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public String updateRule(String id, Rule input) {
         return save(id, input);
     }
@@ -143,9 +170,14 @@ public class AudioMonitorService {
         if (!simulation && (!"CAMERA".equals(input.sourceMode) || StringUtils.isBlank(input.grantId))) {
             throw new ServiceException("请选择已授权摄像机或模拟音频");
         }
-        Object revision = id == null ? null : owned(id).get("revision");
+        Map<String, Object> previous = id == null ? null : owned(id);
+        Object revision = previous == null ? null : previous.get("revision");
         if (input.revision != null && id != null && !input.revision.equals(revision)) throw changed();
-        JsonNode camera = simulation ? null : sources.owned(input.grantId);
+        // A shared edit can keep the existing grant. It cannot attach another user's grant to a different rule.
+        boolean sameSource = !simulation && previous != null && input.grantId.equals(previous.get("grant_id"));
+        String owner = sameSource ? (String) previous.get("actor_id") : actor;
+        JsonNode camera = simulation ? null : sameSource
+            ? sources.owned(input.grantId, tenant, owner) : sources.owned(input.grantId);
         if (!simulation && (camera == null || !camera.isObject())) throw new ServiceException("无效的摄像机授权", 403);
         List<Algorithm> candidates = algorithms.selectAudioMonitorTargets(tenant, input.algorithmId);
         if (candidates.isEmpty() || candidates.get(0).getCategory() == null) throw new ServiceException("请选择有权使用的音频算法");
@@ -163,7 +195,9 @@ public class AudioMonitorService {
             input.keywordsText, json.valueToTree(labels).toString(), input.confidence, input.cooldownSeconds, input.preSeconds,
             input.postSeconds, input.enabled, state));
         String key = id == null ? UUID.randomUUID().toString() : id;
-        Collections.addAll(values, key, tenant, actor, scope);
+        if (!simulation) devices.includeAudioCamera(camera, scope);
+        if (previous != null) values.add(owner);
+        Collections.addAll(values, key, tenant, previous == null ? actor : previous.get("actor_id"), scope);
         String sql;
         if (id == null) {
             sql = "INSERT INTO vls_audio_monitor_rule(name,source_mode,grant_id,camera_json,algorithm_id,model_id,task_type,model_json,"
@@ -172,7 +206,7 @@ public class AudioMonitorService {
         } else {
             sql = "UPDATE vls_audio_monitor_rule SET name=?,source_mode=?,grant_id=?,camera_json=?,algorithm_id=?,model_id=?,task_type=?,"
                 + "model_json=?,keywords_text=?,target_labels_json=?,confidence=?,cooldown_seconds=?,pre_seconds=?,post_seconds=?,enabled=?,"
-                + "runtime_state=?,runtime_message=NULL,last_heartbeat_at=NULL,revision=revision+1" + OWNER + " AND revision=?";
+                + "runtime_state=?,actor_id=?,runtime_message=NULL,last_heartbeat_at=NULL,revision=revision+1" + OWNER + " AND revision=?";
             values.add(revision);
         }
         if (jdbc.update(sql, values.toArray()) != 1) throw changed();
@@ -183,27 +217,34 @@ public class AudioMonitorService {
         return new ServiceException("音频规则已变更或无权操作，请刷新重试");
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public void toggleRule(String id, boolean enabled) {
         toggleRule(id, enabled, null);
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public void toggleRule(String id, boolean enabled, Integer revision) {
         Map<String, Object> row = owned(id);
         if (revision != null && !revision.equals(row.get("revision"))) throw changed();
         boolean simulation = "SIMULATION".equals(row.get("source_mode"));
         if (enabled) {
-            if (!simulation) sources.owned((String) row.get("grant_id"));
+            if (!simulation) {
+                JsonNode camera = sources.owned((String) row.get("grant_id"), CloudAiService.tenant(), (String) row.get("actor_id"));
+                devices.includeAudioCamera(camera, executionScope());
+            }
             modelFor(row);
         }
         String state = enabled ? (simulation ? "READY_SIMULATION" : "STARTING") : "DISABLED";
         if (jdbc.update("UPDATE vls_audio_monitor_rule SET enabled=?,runtime_state=?,runtime_message=NULL,last_heartbeat_at=NULL,"
-                + "revision=revision+1" + OWNER + " AND revision=?", enabled, state, id, CloudAiService.tenant(), CloudAiService.actor(),
+                + "revision=revision+1" + OWNER + " AND revision=?", enabled, state, id, CloudAiService.tenant(), row.get("actor_id"),
                 executionScope(), row.get("revision")) != 1) throw changed();
     }
 
     public void deleteRule(String id) {
-        if (jdbc.update("UPDATE vls_audio_monitor_rule SET is_deleted=1,enabled=0,runtime_state='DISABLED',revision=revision+1" + OWNER,
-                id, CloudAiService.tenant(), CloudAiService.actor(), executionScope()) != 1) throw changed();
+        Map<String,Object> row = owned(id);
+        if (jdbc.update("UPDATE vls_audio_monitor_rule SET is_deleted=1,enabled=0,runtime_state='DISABLED',revision=revision+1" + OWNER
+                + " AND revision=?", id, CloudAiService.tenant(), row.get("actor_id"), executionScope(), row.get("revision")) != 1)
+            throw changed();
     }
 
     AlgorithmModel modelFor(Map<String, Object> row) {

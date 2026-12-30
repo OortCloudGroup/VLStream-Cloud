@@ -54,7 +54,7 @@ public class CloudAiModels {
         String path = model.getModelPath();
         CloudAiTrustedModels.ApprovedModel approved = trusted.find(id);
         if (!("object_detection".equals(model.getAnnotationType()) || model.getAnnotationType() == null && approved != null) || path == null || !path.toLowerCase(Locale.ROOT).endsWith(".pt"))
-            throw new ServiceException("首期仅支持YOLO物体检测PT模型");
+            throw new ServiceException("仅支持小模型目标检测 PT 文件");
         if (queue.isShared(node) && approved == null) queue.verifyBaseModel(path, "object_detection", queue.viewer());
         ModelArtifactObjectStore.StoredArtifact stored = objects.find(path);
         if (stored == null) throw new ServiceException("模型尚未完成对象存储归档，请先在算法库完成模型保存");
@@ -94,7 +94,16 @@ public class CloudAiModels {
         } catch (java.io.IOException error) { throw new ServiceException("模型归档未完成，请检查源文件、固定版本和对象存储"); }
     }
 
-    private Map<Integer,String> labels(String path) {
+    void requireReadable(ObjectNode selected) {
+        try {
+            if (!objects.readable(selected.path("path").asText(), selected.path("sha256").asText(), selected.path("size").asLong()))
+                throw new ServiceException("所选模型权重与归档版本不一致，请重新选择");
+        } catch (ModelArtifactObjectStore.ArchiveReadException unavailable) {
+            throw new ServiceException("当前环境无法读取所选模型权重，请检查原归档存储连接");
+        }
+    }
+
+    Map<Integer,String> labels(String path) {
         ModelArtifactObjectStore.StoredArtifact stored = objects.find(ModelClassFileService.storagePath(path));
         if (stored == null || stored.getFileSize() < 1 || stored.getFileSize() > 1024 * 1024) throw new ServiceException("模型缺少已归档的类别文件");
         try {
@@ -110,20 +119,30 @@ public class CloudAiModels {
                     size += length; out.write(data, offset, length);
                 }
             });
-            if (!ModelArtifactObjectStore.hash(bytes.toString("UTF-8")).equals(stored.getSha256())) throw new IllegalStateException();
-            LoaderOptions options = new LoaderOptions(); options.setCodePointLimit(1024 * 1024); options.setMaxAliasesForCollections(0);
-            Object yaml = new Yaml(new SafeConstructor(options)).load(bytes.toString("UTF-8"));
-            Object names = ((Map<?,?>) yaml).get("names"); Map<Integer,String> result = new TreeMap<>();
-            if (names instanceof List) {
-                List<?> list = (List<?>) names;
-                for (int i = 0; i < list.size(); i++) result.put(i, String.valueOf(list.get(i)));
-            } else if (names instanceof Map) {
-                for (Map.Entry<?,?> entry : ((Map<?,?>) names).entrySet()) result.put(Integer.valueOf(String.valueOf(entry.getKey())), String.valueOf(entry.getValue()));
-            }
-            if (result.isEmpty() || result.size() > 10000) throw new IllegalStateException();
-            for (int i = 0; i < result.size(); i++) if (!result.containsKey(i) || result.get(i).isEmpty()) throw new IllegalStateException();
-            return result;
-        } catch (Exception error) { throw new ServiceException("模型类别归档校验失败，请重新核对模型"); }
+            String content = bytes.toString("UTF-8");
+            if (bytes.size() != stored.getFileSize() || !ModelArtifactObjectStore.hash(content).equals(stored.getSha256()))
+                throw new IllegalStateException();
+            return parseLabels(content);
+        } catch (java.io.IOException unavailable) {
+            throw new ServiceException("当前环境无法读取原模型类别文件，请检查归档存储连接");
+        } catch (RuntimeException invalid) {
+            throw new ServiceException("模型类别归档校验失败，请重新核对模型");
+        }
+    }
+
+    static Map<Integer,String> parseLabels(String content) {
+        LoaderOptions options = new LoaderOptions(); options.setCodePointLimit(1024 * 1024); options.setMaxAliasesForCollections(0);
+        Object yaml = new Yaml(new SafeConstructor(options)).load(content);
+        Object names = ((Map<?,?>) yaml).get("names"); Map<Integer,String> result = new TreeMap<>();
+        if (names instanceof List) {
+            List<?> list = (List<?>) names;
+            for (int i = 0; i < list.size(); i++) result.put(i, String.valueOf(list.get(i)));
+        } else if (names instanceof Map) {
+            for (Map.Entry<?,?> entry : ((Map<?,?>) names).entrySet()) result.put(Integer.valueOf(String.valueOf(entry.getKey())), String.valueOf(entry.getValue()));
+        }
+        if (result.isEmpty() || result.size() > 10000) throw new IllegalStateException();
+        for (int i = 0; i < result.size(); i++) if (!result.containsKey(i) || result.get(i).isEmpty()) throw new IllegalStateException();
+        return result;
     }
     private ObjectNode summary(AlgorithmModel model) {
         ObjectNode result = json.createObjectNode(); result.put("modelId", String.valueOf(model.getId()));

@@ -334,6 +334,19 @@ class InferenceLoopTest(unittest.TestCase):
             with self.subTest(keep_alerts=keep_alerts), tempfile.TemporaryDirectory() as temp:
                 asyncio.run(self.run_inference(Path(temp), keep_alerts))
 
+    def test_slow_review_never_pauses_tracking_or_runs_on_ordinary_frames(self):
+        for zones in (None, [ZONE]):
+            with self.subTest(zones=bool(zones)), tempfile.TemporaryDirectory() as temp:
+                reviews = []
+                _, batch = asyncio.run(self.run_inference(Path(temp), False, zones=zones, reviews=reviews))
+                self.assertEqual(['IN', 'OUT'], [item['direction'] for item in batch['passages']])
+                if zones:
+                    self.assertEqual([ZONE['id']], [entry['trigger']['zoneId'] for entry in reviews])
+                    self.assertIn('入区', reviews[0]['reason'])
+                else:
+                    self.assertEqual(['IN', 'OUT'], [entry['trigger']['direction'] for entry in reviews])
+                self.assertTrue(all(entry['hit'] for entry in reviews))
+
     def test_zones_without_a_line_use_real_runner_and_event_manifest(self):
         zones = [ZONE, dict(ZONE, id='second'), dict(ZONE, id='parking', classId=1, inertia=1, alerts=False)]
         with tempfile.TemporaryDirectory() as temp:
@@ -366,7 +379,7 @@ class InferenceLoopTest(unittest.TestCase):
         self.assertEqual([], batches(102000, {'first': [first], 'second': [second]}))
         self.assertEqual([[first], [vehicle]], batches(110000, {'first': [first], 'second': [second]}))
 
-    async def run_inference(self, root, keep_alerts, started_at=100000, zones=None):
+    async def run_inference(self, root, keep_alerts, started_at=100000, zones=None, reviews=None):
         import numpy as np
         import itertools
         import scipy.optimize  # Load native extensions before temporarily substituting CUDA modules.
@@ -423,6 +436,19 @@ class InferenceLoopTest(unittest.TestCase):
             rule['lineCrossing'] = dict(classId=0, zones=zones, keepAlerts=keep_alerts)
         config = dict(models=[model], cameras=[dict(grantId='cam', name='North test door')], rules=[rule],
                       preSeconds=0, postSeconds=0, executionScope='local:single')
+        if reviews is not None:
+            rule = dict(bindingId='north', cameraKey='cam', revision=2, name='threshold review', sampleFps=1,
+                        preSeconds=0, postSeconds=0, lineCrossing=rule['lineCrossing'], steps=[
+                            dict(kind='SMALL', modelId='1', modelName='detector', confidence=.5, classes=[], alert=False),
+                            dict(kind='JEV', providerId='2', when='HIT', alert=True, reportInterval=30)])
+
+            async def slow_review(root, requests, window, flow, index, step, previous, halted):
+                reviews.append(previous[0])
+                # The second crossing occurs before the first review completes.
+                await asyncio.Event().wait()
+
+            runner.ask = slow_review
+            config['rules'] = [rule]
         fake_modules = {'torch': SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: True, device_count=lambda: 1)),
                         'ultralytics': SimpleNamespace(__version__='8.3.240', YOLO=Detector)}
         ticks = itertools.count(started_at, 25)
@@ -433,10 +459,13 @@ class InferenceLoopTest(unittest.TestCase):
             outcome = await asyncio.wait_for(runner.detect(root, config, {}), 6)
             self.assertEqual('CANCELLED', outcome)
             runner.final_result(root, outcome, 'Synthetic source stopped')
-        self.assertEqual([[0, 1] if keep_alerts or zones else [0]] * len(ys), used_classes)
+        self.assertEqual([[0, 1] if keep_alerts or (zones and reviews is None) else [0]] * len(ys), used_classes)
         with patch.object(runner, 'confirmed_exit', return_value=nullcontext()):
             batch = runner.status(root)
         manifest = runner.manifest(root)['events']
+        if reviews is not None:
+            self.assertFalse(manifest)
+            return config, batch
         if zones:
             reports = [runner.read_json(root / 'events' / event['id'] / 'event.json') for event in manifest]
             self.assertEqual([(ZONE['id'], '入口'), ('second', '入口')],

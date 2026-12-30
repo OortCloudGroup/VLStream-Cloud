@@ -1,6 +1,8 @@
 package com.ruoyi.vlstream.test.vlstream.cloudai;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.ruoyi.common.helper.TenantContextHolder;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.LlmProvider;
 import com.ruoyi.vlstream.test.vlstream.service.*;
@@ -24,6 +26,7 @@ public class CloudVisionWorker {
     private final LlmReviewManagementService providers;
     private final OpenAiVisionClient client;
     private final CloudVisionEvents events;
+    private final CloudFlowModels flowModels;
     private final VisionCadence.Pools pools = new VisionCadence.Pools();
     private final Map<String,Thread> readers = new ConcurrentHashMap<>();
     @Value("${vlstream.vision.max-streams:8}") private int capacity;
@@ -84,7 +87,8 @@ public class CloudVisionWorker {
             JsonNode camera = devices.read((String)row.get("camera_json"));
             grant = camera.path("grantId").asText();
             stage = "模型已变更或授权不可用";
-            LlmProvider selected = provider(row);
+            JsonNode flow = "FLOW".equals(row.get("origin")) ? camera.path("flow") : null;
+            LlmProvider selected = flow == null ? provider(row) : CloudFlowModels.resolve(providers, flow.path("steps").get(0));
             boolean local = selected.isVisionProvider();
             int targetMs = "FRAMES".equals(VisionCapabilities.mode(selected))
                 ? ((Number) row.getOrDefault("target_interval_ms", 0)).intValue() : 0;
@@ -125,7 +129,7 @@ public class CloudVisionWorker {
                 while (!pool.acquire()) {
                     if (!current(row, lease, 90000)) return;
                 }
-                OpenAiVisionClient.VisionDecision result;
+                OpenAiVisionClient.VisionDecision result = null;
                 long occupied = System.nanoTime();
                 try {
                     stage = "视频源已变更或授权不可用";
@@ -134,16 +138,35 @@ public class CloudVisionWorker {
                     for (String key : Arrays.asList("deviceId", "url", "cameraId", "socketUrl"))
                         if (!source.path(key).equals(refreshed.path(key))) throw new IllegalStateException();
                     stage = "模型已变更或授权不可用";
-                    LlmProvider p = provider(row);
-                    if (!current(row, lease, 180000)) return;
-                    p.setTimeoutSeconds(60);
-                    boolean video = "VIDEO".equals(VisionCapabilities.mode(p));
-                    String prompt = prompt(row, video);
-                    stage = "模型调用失败或返回格式异常";
-                    result = video ? client.reviewLiveVideo(p, prompt, window.clip()) : client.review(p, prompt, window.frames());
+                    if (flow != null) {
+                        stage = "流程节点调用或证据归档失败";
+                        ArrayNode trace = JsonNodeFactory.instance.arrayNode();
+                        for (JsonNode step : flow.path("steps")) {
+                            if (!CloudFlowModels.accepts(step, trace)) break;
+                            if (!current(row, lease, 180000)) return;
+                            if (!trace.isEmpty()) {
+                                JsonNode renewed = sources.resolve(grant, tenant, actor, lease);
+                                for (String key : Arrays.asList("deviceId", "url", "cameraId", "socketUrl"))
+                                    if (!source.path(key).equals(renewed.path(key))) throw new IllegalStateException();
+                            }
+                            boolean video = "VIDEO".equals(step.path("inputMode").asText());
+                            trace.add(flowModels.evaluate(step, trace, video ? Collections.emptyList() : window.frames(),
+                                video ? window.clip() : null));
+                            if (!current(row, lease, 90000)) return;
+                            events.acceptStep(row, lease, camera, window, step, trace);
+                        }
+                    } else {
+                        LlmProvider p = provider(row);
+                        if (!current(row, lease, 180000)) return;
+                        p.setTimeoutSeconds(60);
+                        boolean video = "VIDEO".equals(VisionCapabilities.mode(p));
+                        String prompt = prompt(row, video);
+                        stage = "模型调用失败或返回格式异常";
+                        result = video ? client.reviewLiveVideo(p, prompt, window.clip()) : client.review(p, prompt, window.frames());
+                    }
                 } catch (OpenAiVisionClient.LiveVisionFailure failureOnClip) {
                     stage = failureOnClip.getMessage();
-                    if (!local || retry || !failureOnClip.retryable) throw failureOnClip;
+                    if (flow != null || !local || retry || !failureOnClip.retryable) throw failureOnClip;
                     // Leave this segment unacknowledged. Release the slot and recheck the
                     // lease, source and provider before one retry, while capture continues.
                     log.warn("Cloud vision rule {} retrying current clip: {}", id, stage);
@@ -155,10 +178,12 @@ public class CloudVisionWorker {
                 }
                 retry = false;
                 if (!current(row, lease, 90000)) return;
-                stage = "模型已变更或授权不可用";
-                provider(row);
-                stage = "检测结果或告警证据保存失败";
-                events.accept(row, lease, camera, window, result);
+                if (flow == null) {
+                    stage = "模型已变更或授权不可用";
+                    provider(row);
+                    stage = "检测结果或告警证据保存失败";
+                    events.accept(row, lease, camera, window, result);
+                }
                 long elapsed = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
                 window.consumed(cadence.after(elapsed, pool));
                 deadline = System.currentTimeMillis() + 20000L;

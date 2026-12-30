@@ -16,6 +16,21 @@ final class CloudDevicePreset {
 
     private CloudDevicePreset() {}
 
+    // Only the category contract belongs to the catalogue. The selected GPU must attest the actual file.
+    static ObjectNode definition(ObjectMapper json) {
+        String[] names = ("person,bicycle,car,motorcycle,airplane,bus,train,truck,boat,traffic light,fire hydrant,"
+            + "stop sign,parking meter,bench,bird,cat,dog,horse,sheep,cow,elephant,bear,zebra,giraffe,backpack,"
+            + "umbrella,handbag,tie,suitcase,frisbee,skis,snowboard,sports ball,kite,baseball bat,baseball glove,"
+            + "skateboard,surfboard,tennis racket,bottle,wine glass,cup,fork,knife,spoon,bowl,banana,apple,sandwich,"
+            + "orange,broccoli,carrot,hot dog,pizza,donut,cake,chair,couch,potted plant,bed,dining table,toilet,tv,"
+            + "laptop,mouse,remote,keyboard,cell phone,microwave,oven,toaster,sink,refrigerator,book,clock,vase,"
+            + "scissors,teddy bear,hair drier,toothbrush").split(",");
+        ObjectNode model = identity(json).put("source", "PRESET").put("annotationType", "object_detection").put("available", true);
+        ObjectNode labels = model.putObject("labels");
+        for (int i = 0; i < names.length; i++) labels.put(Integer.toString(i), names[i]);
+        return model;
+    }
+
     static ObjectNode choice(ObjectMapper json, ComputeNode node) {
         try {
             ObjectNode model = snapshot(json, node);

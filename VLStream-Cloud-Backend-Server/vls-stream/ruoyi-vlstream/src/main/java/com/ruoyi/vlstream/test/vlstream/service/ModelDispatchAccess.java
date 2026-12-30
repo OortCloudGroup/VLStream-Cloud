@@ -8,6 +8,7 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.helper.LoginHelper;
 import com.ruoyi.common.helper.TenantContextHolder;
 import com.ruoyi.vlstream.test.vlstream.config.WvpVlStreamDeviceProperties;
+import com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.DeviceInfo;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
@@ -76,6 +77,43 @@ public class ModelDispatchAccess {
             }
         }
         return device;
+    }
+
+    /** WVP verifies tenant ownership and the caller's device-detail permission, even for offline devices. */
+    JSONObject requireReviewDevice(String deviceId) {
+        DeviceInfo d = resolver.resolveOwnedDevice(deviceId);
+        if (!tenant().equals(d.getTenantId())) throw new ServiceException("无权访问此设备", 403);
+        JSONObject detail = authorizedDetail(d.getId());
+        JSONObject device = detail == null ? null : detail.getJSONObject("device");
+        if (device == null || !deviceId.equals(device.getStr("deviceId"))) throw new ServiceException("设备信息已变化");
+        return device;
+    }
+
+    java.util.Map<String,String> reviewInventory(String deviceId) {
+        return reportedReviewModels(requireReviewDevice(deviceId));
+    }
+
+    static java.util.Map<String,String> reportedReviewModels(JSONObject device) {
+        String raw = device.getStr("modelsJson");
+        return StringUtils.isBlank(raw) ? java.util.Collections.emptyMap() : visualModels(JSONUtil.parseArray(raw));
+    }
+
+    static java.util.Map<String,String> visualModels(cn.hutool.json.JSONArray entries) {
+        java.util.Map<String,String> result = new java.util.LinkedHashMap<>();
+        for (Object entry : entries) {
+            if (!(entry instanceof JSONObject)) continue;
+            JSONObject model = (JSONObject)entry;
+            String id = StringUtils.firstNonBlank(model.getStr("modelId"), model.getStr("algorithmId"));
+            if (StringUtils.isBlank(id) || id.length() > 128 || !id.equals(id.trim()) || id.chars().anyMatch(Character::isISOControl)
+                    || "audio".equalsIgnoreCase(model.getStr("kind"))
+                    || "audio".equalsIgnoreCase(model.getStr("modelKind"))
+                    || "audio".equalsIgnoreCase(model.getStr("modality"))
+                    || AnnotationTaskType.isAudioCode(model.getStr("annotationType"))
+                    || java.util.Arrays.stream(AnnotationTaskType.values()).anyMatch(type -> type.isAudio()
+                        && type.getModelTask().equals(model.getStr("category")))) continue;
+            result.put(id, StringUtils.left(StringUtils.firstNonBlank(model.getStr("modelName"), model.getStr("fileName"), id), 200));
+        }
+        return result;
     }
 
     protected JSONObject authorizedDetail(Long rowId) {

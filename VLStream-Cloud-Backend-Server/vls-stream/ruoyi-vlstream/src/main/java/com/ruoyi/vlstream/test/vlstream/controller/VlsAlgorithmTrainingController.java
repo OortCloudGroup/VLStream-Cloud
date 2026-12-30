@@ -447,7 +447,7 @@ public class VlsAlgorithmTrainingController extends BladeController {
 			}
 			com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType annotationTask = com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType.of(annotation.getAnnotationType());
             if (annotationTask.isAudio() || "audio".equals(algorithm.getModality()))
-                throw new com.ruoyi.common.exception.ServiceException("音频算法/数据集暂不支持启动 YOLO 视觉训练");
+                throw new com.ruoyi.common.exception.ServiceException("音频算法/数据集暂不支持启动小模型视觉训练");
 			if (annotation.getDatasetPath() == null || annotation.getDatasetPath().trim().isEmpty()) {
 				return R.fail("数据集尚未生成或已失效，请先到算法标注页面生成数据集");
 			}

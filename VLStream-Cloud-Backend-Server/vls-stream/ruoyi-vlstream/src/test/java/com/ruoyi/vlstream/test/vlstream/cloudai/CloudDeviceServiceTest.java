@@ -61,7 +61,7 @@ class CloudDeviceServiceTest {
             verifyNoInteractions(models, jdbc);
             batch.review.providerId = -1L;
             String sql = "UPDATE vls_cloud_device_binding SET review_provider_id=?,review_prompt=?,revision=revision+1 "
-                + "WHERE id=? AND tenant_id=? AND actor_id=? AND scope=? AND deleted_at=0 AND revision=?";
+                + "WHERE id=? AND tenant_id=? AND actor_id=? AND scope=? AND deleted_at=0 AND revision=? AND algorithm_id NOT LIKE 'flow:%'";
             when(jdbc.update(sql, -1L, "入口", id, "tenant", "operator", "local:single", 3)).thenReturn(1, 0);
             service.changeReviews(batch);
             verify(models).requireVisual(-1L);

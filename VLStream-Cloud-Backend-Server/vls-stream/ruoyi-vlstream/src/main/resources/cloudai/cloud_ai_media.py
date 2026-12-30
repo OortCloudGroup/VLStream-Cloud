@@ -51,6 +51,18 @@ def save_event_images(directory, frame, detections):
             import numpy as np
             points = np.array([[round(x * width), round(y * height)] for _, x, y in detection['trajectory']], np.int32)
             cv2.polylines(annotated, [points], False, (0, 225, 255), 3)
+        if 'box' not in detection:
+            if detection.get('_contours'):
+                cv2.drawContours(annotated, detection['_contours'], -1, (28, 112, 255), 2)
+                x, y, _, _ = cv2.boundingRect(max(detection['_contours'], key=cv2.contourArea))
+            else:
+                x, y = 8, 32
+            label = 'class {}  {:.1%}'.format(detection['classId'], detection['confidence'])
+            if 'areaRatio' in detection:
+                label += '  area {:.1%}'.format(detection['areaRatio'])
+            cv2.putText(annotated, label, (x, max(18, y - 6)), cv2.FONT_HERSHEY_SIMPLEX,
+                        .55, (28, 112, 255), 2, cv2.LINE_AA)
+            continue
         x1, y1, x2, y2 = detection['box']
         x1, x2 = max(0, min(width - 1, round(x1))), max(0, min(width - 1, round(x2)))
         y1, y2 = max(0, min(height - 1, round(y1))), max(0, min(height - 1, round(y2)))

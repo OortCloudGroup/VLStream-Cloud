@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.test.vlstream.cloudai.CloudAiLocalEventSink;
 import com.ruoyi.vlstream.test.vlstream.cloudai.CloudAiService;
+import com.ruoyi.vlstream.test.vlstream.cloudai.CloudDataScope;
+import com.ruoyi.vlstream.test.vlstream.compute.ComputeSharedQueueService;
 import com.ruoyi.vlstream.test.vlstream.cloudai.CloudDeviceEvents;
 import com.ruoyi.vlstream.test.vlstream.pojo.dto.ActiveSafetyEventReport;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.DeviceInfo;
@@ -39,6 +41,7 @@ public class AudioMonitorEvents {
     private final DeviceMediaUploadService media;
     private final CloudAiLocalEventSink local;
     private final VlsEventReportApplicationService application;
+    private final ComputeSharedQueueService queue;
 
     @Transactional(rollbackFor = Exception.class)
     public long ingest(Map<String, Object> rule, String triggerSource, JsonNode alert, Path clipPath) throws IOException {
@@ -129,13 +132,17 @@ public class AudioMonitorEvents {
         return eventId;
     }
 
-    private String from() {
+    private CloudDataScope access() {
+        return CloudDataScope.current(AudioMonitorService.executionScope(queue, application));
+    }
+
+    private String from(CloudDataScope access) {
         String base = " FROM vls_audio_monitor_event a JOIN vls_audio_monitor_rule r ON r.id=a.rule_id AND r.tenant_id=a.tenant_id ";
         String join = application.isMultiTenant()
             ? "JOIN vls_event_management e ON e.id=a.event_id AND e.tenant_id COLLATE utf8mb4_general_ci=a.tenant_id AND e.is_deleted=0 AND a.event_sink='VLS' "
             : "JOIN oort_task_event e ON e.id=CAST(a.event_id AS CHAR) COLLATE utf8mb4_general_ci AND e.no=0 "
                 + "AND e.tenant_id COLLATE utf8mb4_general_ci=a.tenant_id AND e.deleted_at=0 AND a.event_sink='LOCAL' ";
-        return base + join + "WHERE a.tenant_id=? AND r.actor_id=?";
+        return base + join + "WHERE " + access.where("r.");
     }
 
     private String select() {
@@ -148,8 +155,9 @@ public class AudioMonitorEvents {
     }
 
     public Map<String, Object> page(int page, int size, String search, String ruleId) {
-        List<Object> args = new ArrayList<>(Arrays.asList(CloudAiService.tenant(), CloudAiService.actor()));
-        String query = from();
+        CloudDataScope access = access();
+        List<Object> args = new ArrayList<>(Arrays.asList(access.args()));
+        String query = from(access);
         if (StringUtils.isNotBlank(ruleId)) {
             query += " AND a.rule_id=?";
             args.add(ruleId);
@@ -172,8 +180,9 @@ public class AudioMonitorEvents {
 
     public Map<String, Object> detail(String eventId) {
         boolean formal = eventId.matches("[0-9]{1,19}");
-        List<Map<String, Object>> rows = jdbc.queryForList(select() + from() + (formal ? " AND a.event_id=?" : " AND a.id=?"),
-            CloudAiService.tenant(), CloudAiService.actor(), eventId);
+        CloudDataScope access = access();
+        List<Map<String, Object>> rows = jdbc.queryForList(select() + from(access) + (formal ? " AND a.event_id=?" : " AND a.id=?"),
+            access.args(eventId));
         if (rows.isEmpty()) throw new ServiceException("音频事件不存在或无权访问", 403);
         return decorate(rows.get(0));
     }

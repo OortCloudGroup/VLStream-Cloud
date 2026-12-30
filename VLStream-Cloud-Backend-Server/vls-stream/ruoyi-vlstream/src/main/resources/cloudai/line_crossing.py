@@ -271,9 +271,11 @@ class LineCounter:
             self.zones.setdefault(zone['classId'], []).append(Zone(zone))
         self.tracks = {}
         self.zone_alerts = {}
+        self.line_alerts = {}
 
     def observe(self, detections, at, width, height, stream_generation, frame=None):
         self.zone_alerts.clear()
+        self.line_alerts.clear()
         context = (width, height, stream_generation)
         if self.context != context or (self.last_frame is not None and at - self.last_frame > self.max_gap_ms):
             if self.line_class is not None:
@@ -302,6 +304,8 @@ class LineCounter:
                     crossing = track.passage(self.line)
                     if crossing:
                         passages.append(crossing)
+                        direction = crossing['direction']
+                        self.line_alerts.setdefault(direction, []).append(dict(detection, direction=direction))
                 x, y = (track.box[0] + track.box[2]) / (2 * width), track.box[3] / height
                 for zone in self.zones.get(category, ()):
                     visit = track.visits.setdefault(zone.id, ZoneVisit())
@@ -337,6 +341,11 @@ class LineCounter:
                         self.zone_alerts[zone.id] = entries
         self.last_frame = at
         return passages
+
+    def triggers(self):
+        """Only the newly confirmed transitions, grouped by zone or crossing direction."""
+        yield from self.line_alerts.items()
+        yield from self.zone_alerts.items()
 
     def _follow(self, category, objects, at, image_size):
         tracks = [track for track in self.tracks.get(category, ()) if at - track.at <= self.max_gap_ms]

@@ -83,6 +83,8 @@ public class LlmReviewManagementService {
 			}
 			validateExternalName(input.getName());
 			existing.setName(input.getName());
+			if (StringUtils.isBlank(input.getApiKey()) && !sameOrigin(existing.getBaseUrl(), input.getBaseUrl()))
+				throw new ServiceException("更换模型服务地址后请重新填写 API Key");
 			existing.setBaseUrl(input.getBaseUrl());
 			existing.setModelName(input.getModelName());
 			existing.setTimeoutSeconds(input.getTimeoutSeconds());
@@ -94,6 +96,7 @@ public class LlmReviewManagementService {
 			input = existing;
 		}
 		mask(input);
+		input.setMediaCapability(VisionCapabilities.mode(input));
 		return input;
 	}
 
@@ -267,6 +270,8 @@ public class LlmReviewManagementService {
 		if (!StringUtils.startsWithAny(provider.getBaseUrl(), "http://", "https://")) {
 			throw new ServiceException("API 地址必须以 http:// 或 https:// 开头");
 		}
+		provider.setModelName(provider.getModelName().trim());
+		if (JevDecisionClient.supports(provider)) provider.setBaseUrl(JevDecisionClient.apiBase(provider.getBaseUrl()));
 		provider.setTimeoutSeconds(clamp(provider.getTimeoutSeconds(), 5, 600, 120));
 		provider.setEnabled(provider.getEnabled() == null || provider.getEnabled());
 	}
@@ -372,4 +377,14 @@ public class LlmReviewManagementService {
 		int number = value == null ? fallback : value;
 		return Math.max(min, Math.min(number, max));
 	}
+
+    private static boolean sameOrigin(String before, String after) {
+        if (StringUtils.equals(before, after)) return true;
+        try {
+            java.net.URI old = java.net.URI.create(before), next = java.net.URI.create(after);
+            return old.getHost() != null && old.getHost().equalsIgnoreCase(next.getHost())
+                && old.getScheme().equalsIgnoreCase(next.getScheme()) && old.getPort() == next.getPort()
+                && next.getRawUserInfo() == null;
+        } catch (RuntimeException invalid) { return false; }
+    }
 }

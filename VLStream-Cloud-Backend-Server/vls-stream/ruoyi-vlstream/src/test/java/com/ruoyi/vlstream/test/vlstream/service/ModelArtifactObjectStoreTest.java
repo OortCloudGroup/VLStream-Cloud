@@ -72,6 +72,63 @@ class ModelArtifactObjectStoreTest {
         verifyNoInteractions(client, jdbc);
     }
 
+    @Test void preflightChecksOnlyTheRegisteredObjectBeforeReservingCompute() throws Exception {
+        String source = "/run/best.pt";
+        String sha = ModelArtifactObjectStore.hash("abc");
+        String key = "models/" + ModelArtifactObjectStore.hash("tenant-a") + "/"
+            + ModelArtifactObjectStore.hash(source) + "/" + sha + "/best.pt";
+        doReturn(new ModelArtifactObjectStore.StoredArtifact("fixed", key, "best.pt", 3, sha))
+            .when(store).find("tenant-a", source);
+        assertFalse(store.readable(source, sha, 4));
+        assertFalse(store.readable(source, "changed", 3));
+        assertFalse(store.readable("other", sha, 3));
+        verifyNoInteractions(client);
+        ObjectMetadata metadata = new ObjectMetadata();
+        metadata.setContentLength(3);
+        when(client.getObjectMetadata(key)).thenReturn(metadata);
+        assertTrue(store.readable(source, sha, 3));
+        metadata.setContentLength(2);
+        assertFalse(store.readable(source, sha, 3));
+        when(client.getObjectMetadata(key)).thenThrow(new IllegalStateException("offline"));
+        assertThrows(ModelArtifactObjectStore.ArchiveReadException.class, () -> store.readable(source, sha, 3));
+        verify(client, never()).getObjectContent(anyString());
+        verify(store, times(3)).client("fixed");
+    }
+
+    @Test void inferenceResolvesTheOriginalStorageAgainAfterQueueing() throws Exception {
+        String path = "cloud-training/7/job/weights/best.pt";
+        byte[] bytes = {4, 8, 15, 16};
+        String sha = ModelArtifactObjectStore.digest(new ByteArrayInputStream(bytes));
+        String key = "models/" + ModelArtifactObjectStore.hash("tenant-a") + "/"
+            + ModelArtifactObjectStore.hash(path) + "/" + sha + "/best.pt";
+        OssClient cluster = mock(OssClient.class);
+        doReturn(cluster).when(store).client("training-store");
+        doReturn(new ModelArtifactObjectStore.StoredArtifact("training-store", key, "best.pt", bytes.length, sha))
+            .when(store).find("tenant-a", path);
+        ObjectMetadata metadata = new ObjectMetadata();
+        metadata.setContentLength(bytes.length);
+        when(cluster.getObjectMetadata(key)).thenReturn(metadata);
+        when(cluster.getObjectContent(key)).thenReturn(new ByteArrayInputStream(bytes));
+        assertTrue(store.readable(path, sha, bytes.length));
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        store.stream(store.inferenceArtifact(path, sha, bytes.length), output);
+        assertArrayEquals(bytes, output.toByteArray());
+        verify(cluster).getObjectMetadata(key);
+        verify(cluster).getObjectContent(key);
+        verifyNoInteractions(client);
+    }
+
+    @Test void queuedInferenceRefusesAChangedStorageKeyEvenWhenSizeAndDigestMatch() {
+        String path = "cloud-training/7/job/weights/best.pt";
+        String sha = ModelArtifactObjectStore.hash("same");
+        String key = "models/" + ModelArtifactObjectStore.hash("tenant-b") + "/"
+            + ModelArtifactObjectStore.hash(path) + "/" + sha + "/best.pt";
+        doReturn(new ModelArtifactObjectStore.StoredArtifact("training-store", key, "best.pt", 4, sha))
+            .when(store).find("tenant-a", path);
+        assertNull(store.inferenceArtifact(path, sha, 4));
+        verifyNoInteractions(client);
+    }
+
     @Test void unavailableRegisteredArchiveDoesNotWriteSubstituteBytes() {
         ModelArtifactObjectStore.StoredArtifact original = new ModelArtifactObjectStore.StoredArtifact("fixed","original/key","best.pt",3,"hash");
         when(client.getObjectContent("original/key")).thenThrow(new IllegalStateException("unavailable private endpoint"));

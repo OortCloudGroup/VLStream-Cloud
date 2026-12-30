@@ -20,6 +20,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.test.vlstream.service.LlmSystemProviderService;
+import com.ruoyi.vlstream.test.vlstream.service.JevDecisionClient;
 import org.springblade.core.tool.api.R;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -44,6 +45,7 @@ public class VlsLlmReviewController {
 	private final LlmReviewManagementService managementService;
 	private final LlmReviewTaskService taskService;
 	private final OpenAiVisionClient visionClient;
+	private final JevDecisionClient jev;
 
 	@SaCheckPermission(value = {"vls:menu:llm-provider-management", "vls:menu:algorithm-management"}, mode = SaMode.OR)
 	@GetMapping("/providers")
@@ -129,6 +131,12 @@ public class VlsLlmReviewController {
 	@Operation(summary = "使用单张图片或内置视觉模型的短视频测试连通性")
 	public R<OpenAiVisionClient.VisionDecision> testProvider(@PathVariable Long id,
 											 @RequestBody Map<String, String> body) {
+		LlmProvider provider = managementService.requireAvailable(id);
+		if (JevDecisionClient.supports(provider)) {
+			if (StringUtils.isNotBlank(body.get("videoBase64")) || StringUtils.isNotBlank(body.get("imageBase64")))
+				throw new ServiceException("请使用示例状态测试 Jev 决策接口");
+			return R.data(jev.test(provider, body.get("prompt")));
+		}
 		String video = body.get("videoBase64");
 		if (StringUtils.isNotBlank(video)) {
 			if (!LlmSystemProviderService.VISION_ID.equals(id) || StringUtils.isNotBlank(body.get("imageBase64")))
@@ -142,7 +150,7 @@ public class VlsLlmReviewController {
 			} catch (IllegalArgumentException invalid) {
 				throw new ServiceException("测试视频 Base64 格式不正确");
 			}
-			return R.data(visionClient.testVideo(managementService.requireAvailable(id), body.get("prompt"), clip));
+			return R.data(visionClient.testVideo(provider, body.get("prompt"), clip));
 		}
 		String imageBase64 = body.get("imageBase64");
 		String encoded = StringUtils.contains(imageBase64, "base64,")

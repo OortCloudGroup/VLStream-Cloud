@@ -203,7 +203,7 @@ class CloudAiControllerPermissionTest {
                 new VlsAlgorithmController(algorithms, mock(com.ruoyi.vlstream.test.vlstream.service.AlgorithmCoverService.class)),
                 new AlgorithmCatalogController(catalog, mock(com.ruoyi.vlstream.test.vlstream.service.AlgorithmCoverService.class)),
                 new com.ruoyi.vlstream.test.vlstream.controller.VlsLlmReviewScopeController(reviewScopes, reviewProperties, llmManagement),
-                new VlsLlmReviewController(llmManagement, llmTasks, mock(com.ruoyi.vlstream.test.vlstream.service.OpenAiVisionClient.class)),
+                new VlsLlmReviewController(llmManagement, llmTasks, mock(com.ruoyi.vlstream.test.vlstream.service.OpenAiVisionClient.class), mock(com.ruoyi.vlstream.test.vlstream.service.JevDecisionClient.class)),
                 new VlsDataManagementController(data, mock(DataTransferService.class)),
                 new VlsSmartAnnotationController(smart, mock(SmartAnnotationWorker.class)),
                 new VlsDatasetAnnotationController(editor), trainingController,

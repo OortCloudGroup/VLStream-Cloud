@@ -41,6 +41,48 @@ class DeviceModelServiceTest {
         verify(access, times(2)).requireOwnedOnlineDevice("CAM-1");
     }
 
+    private JSONObject heartbeat(boolean online, String modelId) {
+        return new JSONObject().set("deviceId", "CAM-1").set("online", online)
+            .set("modelsJson", new JSONArray().put(new JSONObject().set("modelId", modelId)).toString());
+    }
+
+    @Test void reviewUsesLiveModelsWithExactIdsAndExcludesAudioAndStaleEntries() {
+        when(access.requireReviewDevice("CAM-1")).thenReturn(heartbeat(true, "previous"));
+        reply(new JSONObject().set("models", new JSONArray()
+            .put(new JSONObject().set("modelId", "builtin"))
+            .put(new JSONObject().set("modelId", "2084113252656033829").set("modelName", "helmet"))
+            .put(new JSONObject().set("modelId", "voice").set("modality", "audio"))), 200);
+        java.util.Map<String,String> models = service.reviewInventory("CAM-1");
+        assertEquals(java.util.Arrays.asList("builtin", "2084113252656033829"), new java.util.ArrayList<>(models.keySet()));
+        assertEquals("helmet", models.get("2084113252656033829"));
+        verify(access, times(2)).requireReviewDevice("CAM-1");
+    }
+
+    @Test void reviewDoesNotReplaceNewerHeartbeatOrExposeResultsAfterAccessRevocation() {
+        JSONObject first = heartbeat(true, "original");
+        when(access.requireReviewDevice("CAM-1")).thenReturn(first, heartbeat(true, "new"), first)
+            .thenThrow(new ServiceException("denied", 403));
+        reply(new JSONObject().set("models", new JSONArray().put(new JSONObject().set("modelId", "old"))), 200);
+        assertEquals(java.util.Collections.singletonMap("new", "new"), service.reviewInventory("CAM-1"));
+        assertThrows(ServiceException.class, () -> service.reviewInventory("CAM-1"));
+    }
+
+    @Test void reviewFallsBackToLatestHeartbeatForEmptyOrUnsupportedQueries() {
+        when(access.requireReviewDevice("CAM-1")).thenReturn(heartbeat(true, "builtin"));
+        reply(new JSONObject().set("models", new JSONArray()), 200);
+        assertTrue(service.reviewInventory("CAM-1").containsKey("builtin"));
+        reply(new JSONObject(), 500);
+        assertTrue(service.reviewInventory("CAM-1").containsKey("builtin"));
+    }
+
+    @Test void offlineOrDeniedReviewNeverSendsAnMqttCommand() {
+        when(access.requireReviewDevice("CAM-1")).thenReturn(heartbeat(false, "builtin"))
+            .thenThrow(new ServiceException("denied", 403));
+        assertTrue(service.reviewInventory("CAM-1").containsKey("builtin"));
+        assertThrows(ServiceException.class, () -> service.reviewInventory("CAM-1"));
+        verifyNoInteractions(bus);
+    }
+
     @Test void legacyModelCanBeViewedButHasNoInventedDeleteId() {
         reply(new JSONObject().set("algorithmId", "123").set("fileName", "hat.om").set("modelType", "om"), 200);
         JSONObject model = service.query("CAM-1").getJSONObject(0);

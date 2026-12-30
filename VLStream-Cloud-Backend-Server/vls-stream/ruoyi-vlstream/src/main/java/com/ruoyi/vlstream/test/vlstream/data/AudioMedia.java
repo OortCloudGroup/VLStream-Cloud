@@ -16,7 +16,7 @@ final class AudioMedia {
 
     static void check(String task, String name, String format) {
         boolean sound = AnnotationTaskType.isAudioCode(task);
-        if (sound && "yolo".equalsIgnoreCase(format)) throw new ServiceException("音频数据集不支持 YOLO 标注导入");
+        if (sound && "yolo".equalsIgnoreCase(format)) throw new ServiceException("音频数据集不支持小模型检测框标注导入");
         if (name.toLowerCase(Locale.ROOT).endsWith(".zip")) return;
         if (sound && !audio(name)) throw new ServiceException("音频数据集仅支持上传 WAV、MP3、M4A、OGG、FLAC、WebM 音频文件");
         if (!sound && audio(name)) throw new ServiceException("视觉数据集仅支持图片和视频文件，音频文件请导入音频数据集");

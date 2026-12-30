@@ -6,6 +6,27 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 @Tag("dev")
 class ModelDeployReplyMqttMessageHandlerTest {
+    @Test void hardwareProcessingIsNotTerminalEvenWhenFirmwareSetsItsGenericError() {
+        ModelDispatchTaskService tasks = mock(ModelDispatchTaskService.class);
+        ModelDeployReplyMqttMessageHandler handler = new ModelDeployReplyMqttMessageHandler(tasks);
+        JSONObject data = new JSONObject().set("requestId", "request-1");
+        JSONObject reply = new JSONObject().set("code", 102).set("errCode", 50003)
+            .set("sourceMsgId", "message-1").set("bizData", data).set("msg", "已收到模型部署指令");
+        JSONObject envelope = new JSONObject().set("deviceId", "CAM-A").set("payload", reply);
+        for (String phase : new String[]{"RECEIVED", "DOWNLOADING", "DOWNLOADED", "VERIFYING", "DEPLOYING"}) {
+            data.set("status", phase);
+            handler.handle(envelope, "{}");
+            verify(tasks).applyHardwareReply("message-1", "request-1", "CAM-A", phase, null, null, "已收到模型部署指令", "{}");
+        }
+        data.set("status", "SUCCESS");
+        handler.handle(envelope, "{}");
+        verify(tasks).applyHardwareReply(any(), any(), any(), eq("FAILED"), any(), any(), any(), any());
+        data.set("status", "RECEIVED");
+        reply.set("errCode", 403);
+        handler.handle(envelope, "{}");
+        verify(tasks, times(2)).applyHardwareReply(any(), any(), any(), eq("FAILED"), any(), any(), any(), any());
+    }
+
     @Test void errorEnvelopeCannotClaimSuccessfulDeployment() {
         ModelDispatchTaskService tasks = mock(ModelDispatchTaskService.class);
         ModelDeployReplyMqttMessageHandler handler = new ModelDeployReplyMqttMessageHandler(tasks);

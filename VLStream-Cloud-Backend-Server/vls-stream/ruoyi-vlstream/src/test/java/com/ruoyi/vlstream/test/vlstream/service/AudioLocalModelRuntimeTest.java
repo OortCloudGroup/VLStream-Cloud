@@ -227,7 +227,7 @@ class AudioLocalModelRuntimeTest {
         });
         AudioMonitorEvents events = mock(AudioMonitorEvents.class);
         AudioMonitorService service = new AudioMonitorService(jdbc, json, mock(ComputeSharedQueueService.class),
-            mock(VlsEventReportApplicationService.class), null, sources, runtime, null, events);
+            mock(VlsEventReportApplicationService.class), null, sources, runtime, null, events, mock(com.ruoyi.vlstream.test.vlstream.cloudai.CloudDeviceService.class));
         AudioMonitorWorkerManager manager = new AudioMonitorWorkerManager(props, service, runtime, events, sources, jdbc, json);
         try {
             manager.reconcile();

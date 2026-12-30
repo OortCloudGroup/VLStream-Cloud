@@ -35,7 +35,7 @@ public class CloudDeviceCoordinator {
     }
     void reconcile(Map<String,Object> candidate) {
         // Same lock order as user mutations prevents lost updates and duplicate launches.
-        jdbc.queryForMap("SELECT * FROM vls_cloud_device_owner WHERE tenant_id=? AND actor_id=? AND scope=? FOR UPDATE",candidate.get("tenant_id"),candidate.get("actor_id"),candidate.get("scope"));
+        service.lockOwner((String) candidate.get("tenant_id"), (String) candidate.get("actor_id"), (String) candidate.get("scope"));
         Map<String,Object> group=jdbc.queryForMap("SELECT * FROM vls_cloud_device_group WHERE id=? FOR UPDATE",candidate.get("id"));
         String scope = service.executionScope();
         if(!scope.equals(group.get("scope"))) return;
@@ -49,7 +49,7 @@ public class CloudDeviceCoordinator {
         ObjectNode snapshot=service.aggregate(String.valueOf(group.get("id")));
         if(snapshot.path("rules").isEmpty() || !guard.allows(scope, snapshot)) return;
         // A binding moved across GPUs must not run on both while the old GPU is stopping.
-        List<Map<String,Object>> retiring=jdbc.queryForList("SELECT snapshot_json FROM vls_cloud_device_run WHERE tenant_id=? AND actor_id=? AND scene_id<>? AND cancel_requested=1 AND state NOT IN ('COMPLETED','FAILED','CANCELLED','SKIPPED')",group.get("tenant_id"),group.get("actor_id"),group.get("id"));
+        List<Map<String,Object>> retiring=jdbc.queryForList("SELECT snapshot_json FROM vls_cloud_device_run WHERE tenant_id=? AND JSON_UNQUOTE(JSON_EXTRACT(snapshot_json,'$.executionScope'))=? AND scene_id<>? AND cancel_requested=1 AND state NOT IN ('COMPLETED','FAILED','CANCELLED','SKIPPED')",group.get("tenant_id"),scope,group.get("id"));
         Set<String> desired=new HashSet<>();
         snapshot.path("rules").forEach(rule->desired.add(rule.path("bindingId").asText()));
         for(Map<String,Object> old:retiring) {

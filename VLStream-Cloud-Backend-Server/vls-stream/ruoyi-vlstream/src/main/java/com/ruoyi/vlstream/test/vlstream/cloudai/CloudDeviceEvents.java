@@ -29,18 +29,29 @@ public class CloudDeviceEvents {
         if (!tenant.equals(CloudAiService.tenant()) || !id.matches("[a-f0-9-]{36}")) throw new ServiceException("检测事件身份无效");
         JsonNode snapshot = service.read(String.valueOf(run.get("snapshot_json")));
         JsonNode camera = member(snapshot.path("cameras"), "grantId", report.path("cameraKey").asText());
-        JsonNode model = member(snapshot.path("models"), "modelId", report.path("modelId").asText());
         JsonNode binding = member(snapshot.path("rules"), "bindingId", report.path("bindingId").asText());
-        if (!binding.path("cameraKey").equals(report.path("cameraKey")) || !binding.path("modelId").equals(report.path("modelId")))
+        boolean flow = binding.has("steps");
+        JsonNode step = flow ? verifyFlowReport(binding, (ObjectNode) report) : binding;
+        boolean external = flow && !"SMALL".equals(step.path("kind").asText());
+        JsonNode model = external ? step : member(snapshot.path("models"), "modelId", report.path("modelId").asText());
+        if (!binding.path("cameraKey").equals(report.path("cameraKey"))
+                || !step.path(external ? "providerId" : "modelId").equals(report.path("modelId")))
             throw new ServiceException("告警不属于该摄像机的算法配置");
         long detectedAt = report.path("detectedAt").asLong();
         if (detectedAt < ((Number) run.get("planned_start")).longValue() - 60000 || detectedAt > System.currentTimeMillis() + 60000
                 || !report.path("detections").isArray() || report.path("detections").size() > 300) throw new ServiceException("检测事件时间或目标数据无效");
-        JsonNode zone = validateEvidence(binding.path("lineCrossing"), report);
+        JsonNode geometry = !flow || report.path("stepNumber").asInt() == 1
+            ? binding.path("lineCrossing") : com.fasterxml.jackson.databind.node.MissingNode.getInstance();
+        JsonNode zone = external ? null : validateEvidence(geometry, report);
         for (JsonNode detection : report.path("detections")) {
             double score = detection.path("confidence").asDouble(-1);
             if (!Double.isFinite(score) || score < 0 || score > 1 || !model.path("labels").has(detection.path("classId").asText())) throw new ServiceException("检测类别或置信度无效");
-            validateZoneAlert(binding.path("lineCrossing"), detection);
+            if (flow && (score + 0.00001 < step.path("confidence").asDouble()
+                    || !matchesClass(step.path("classes"), detection.path("classId").asInt())))
+                throw new ServiceException("目标与当前步骤的告警条件不一致");
+            if (flow) verifyArea(step, model.path("labels"), detection);
+            if (flow && geometry.isObject()) validateTrigger(geometry, detection);
+            else validateZoneAlert(geometry, detection);
         }
         // Serialize ingestion on the durable run, so even expired worker leases cannot duplicate an event.
         jdbc.queryForList("SELECT id FROM vls_cloud_device_run WHERE id=? AND tenant_id=? FOR UPDATE", runId, tenant);
@@ -53,24 +64,30 @@ public class CloudDeviceEvents {
             if (!evidence.containsKey("original") || !evidence.containsKey("annotated")) throw new ServiceException("事件截图尚未完成归档");
             event = new EventManagement(); event.setMqttMessageId("cloud-device:" + id); event.setDeviceEventId(id);
             event.setMediaId(evidence.get("annotated")); event.setReportImg(VlsEventReportApplicationService.mediaReference(evidence.get("annotated")));
-            String label = model.path("labels").path((zone == null ? report.path("detections").get(0) : zone).path("classId").asText()).asText();
+            String label = external ? "大模型检测" : model.path("labels").path((zone == null ? report.path("detections").get(0) : zone).path("classId").asText()).asText();
             String eventName = zone != null && zone.has("campus") ? CloudCampusRules.valueOf(zone.path("campus").asText()).event : label;
             event.setEventType(eventName.length() > 80 ? eventName.substring(0, 80) : eventName);
-            String description = snapshot.path("sceneName").asText() + " · " + camera.path("name").asText()
+            String description = (flow ? binding.path("name").asText() : snapshot.path("sceneName").asText()) + " · " + camera.path("name").asText()
                 + (zone == null ? "" : " · " + zone.path("name").asText() + " · " + label)
-                + " · " + model.path("name").asText();
+                + " · " + (flow ? step.path("modelName").asText() : model.path("name").asText());
             event.setEventDesc(description.codePointCount(0, description.length()) > 255
                 ? description.substring(0, description.offsetByCodePoints(0, 255)) : description);
             event.setReportDevice(device.getDeviceId()); event.setReportLocation(device.getAddress()); event.setReportTime(new Date(detectedAt));
-            ObjectNode data = ((ObjectNode) report).deepCopy(); data.put("source", "CLOUD_DEVICE"); data.put("runId", runId); data.put("sceneId", String.valueOf(run.get("scene_id")));
+            ObjectNode data = ((ObjectNode) report).deepCopy(); data.put("source", external ? "CLOUD_VISION" : "CLOUD_DEVICE"); data.put("runId", runId); data.put("sceneId", String.valueOf(run.get("scene_id")));
             ObjectNode cameraReference = data.putObject("cameraReference");
             for (String field : Arrays.asList("protocol", "deviceRowId", "deviceId", "streamId", "channelId", "channelName")) if (camera.hasNonNull(field)) cameraReference.set(field,camera.get(field));
             event.setEventData(data.toString());
             event.setId(IdUtil.getSnowflakeNextId());
             // Resolve the live review switch from the verified binding, never from a GPU report.
-            Map<String,Object> setting = jdbc.queryForMap("SELECT review_provider_id,review_prompt FROM vls_cloud_device_binding "
-                + "WHERE id=? AND tenant_id=? AND actor_id=? AND scope=?", binding.path("bindingId").asText(), tenant,
-                run.get("actor_id"), snapshot.path("executionScope").asText());
+            String scope = snapshot.path("executionScope").asText();
+            String bindingId = binding.path("bindingId").asText();
+            Map<String,Object> setting = Collections.emptyMap();
+            if (!flow) {
+                String query = "SELECT review_provider_id,review_prompt FROM vls_cloud_device_binding WHERE id=? AND tenant_id=?";
+                setting = scope.endsWith(":multi")
+                    ? jdbc.queryForMap(query + " AND scope=?", bindingId, tenant, scope)
+                    : jdbc.queryForMap(query + " AND actor_id=? AND scope=?", bindingId, tenant, run.get("actor_id"), scope);
+            }
             Number provider = (Number) setting.get("review_provider_id");
             Long taskId = null;
             pending = provider != null;
@@ -102,6 +119,45 @@ public class CloudDeviceEvents {
         if (!pending && event != null) publisher.complete(event, device, images, videos);
     }
 
+    private static boolean matchesClass(JsonNode classes, int id) {
+        for (JsonNode allowed : classes) if (id == allowed.asInt()) return true;
+        return classes.isEmpty();
+    }
+
+    static void verifyArea(JsonNode step, JsonNode labels, JsonNode detection) {
+        if (!CloudModelCatalog.segmentation(step.path("annotationType").asText())) return;
+        double ratio = detection.path("areaRatio").asDouble(-1);
+        String name = labels.path(detection.path("classId").asText()).asText().trim()
+            .replaceAll("^_+|_+$", "").toLowerCase(java.util.Locale.ROOT);
+        if (!detection.path("areaRatio").isNumber() || !Double.isFinite(ratio) || ratio <= 0 || ratio > 1
+                || ratio + 1e-8 < step.path("minAreaRatio").asDouble(.01)
+                || step.path("classes").isEmpty() && java.util.Arrays.asList("background", "bg", "背景", "背景类", "背景区域", "背景类别").contains(name))
+            throw new ServiceException("分割结果不符合当前步骤的类别或画面占比要求");
+    }
+
+    static JsonNode verifyFlowReport(JsonNode rule, ObjectNode report) {
+        int number = report.path("stepNumber").asInt(-1);
+        JsonNode step = rule.path("steps").path(number - 1);
+        if (number < 1 || !step.path("alert").asBoolean()
+                || rule.path("revision").asInt(-1) != report.path("flowRevision").asInt(-2)
+                || !step.path("kind").equals(report.path("kind"))
+                || report.has("observation") && (number != 1 || !rule.has("lineCrossing")))
+            throw new ServiceException("无效的流程告警节点");
+        JsonNode trace = CloudFlowRelay.trace(rule, report.path("trace"), number);
+        JsonNode last = trace.get(number - 1);
+        boolean vision = !"SMALL".equals(step.path("kind").asText());
+        if (!last.path("hit").asBoolean() || (vision || report.has("observation")) != report.path("detections").isEmpty())
+            throw new ServiceException("流程告警与命中结果不符");
+        report.set("trace", trace);
+        report.put("flowName", rule.path("name").asText()).put("modelName", step.path("modelName").asText())
+            .put("reason", last.path("reason").asText()).put("confidence", last.path("confidence").asDouble())
+            .put("confidencePercent", Math.round(step.path("confidence").asDouble() * 100))
+            .put("source", vision ? "CLOUD_VISION" : "CLOUD_DEVICE");
+        if (vision) report.put("condition", step.path("prompt").asText());
+        else report.put("annotationType", step.path("annotationType").asText("object_detection"));
+        return step;
+    }
+
     // Empty-zone and scene-change evidence contain no fabricated person boxes or confidence scores.
     static JsonNode validateEvidence(JsonNode rule, JsonNode report) {
         JsonNode targets = report.path("detections");
@@ -127,6 +183,17 @@ public class CloudDeviceEvents {
         if ("crowd".equals(mode) && targets.size() < zone.path("minPeople").asInt())
             throw new ServiceException("未达到区域人数阈值");
         return zone;
+    }
+
+    static void validateTrigger(JsonNode rule, JsonNode target) {
+        if (target.hasNonNull("zoneId")) {
+            validateZoneAlert(rule, target);
+            return;
+        }
+        String direction = target.path("direction").asText();
+        if (!rule.has("ax") || !rule.path("classId").equals(target.path("classId")) || target.has("zoneName")
+                || !("IN".equals(direction) || "OUT".equals(direction)))
+            throw new ServiceException("过线目标与规则不符");
     }
 
     static void validateZoneAlert(JsonNode rule, JsonNode detection) {
@@ -161,8 +228,9 @@ public class CloudDeviceEvents {
 
     public Map<String,Object> page(int page, int size, String search, String detectionClass, boolean canReview) {
         CloudAiService.actor(); size = Math.max(1, Math.min(100,size));
-        List<Object> args = new ArrayList<>(); args.add(CloudAiService.tenant()); args.add(service.executionScope()); args.add(CloudAiService.actor());
-        String where = visibleWhere(canReview);
+        CloudDataScope access = CloudDataScope.current(service.executionScope());
+        List<Object> args = new ArrayList<>(Arrays.asList(eventArgs(access)));
+        String where = visibleWhere(access, canReview);
         if (search != null && !search.trim().isEmpty()) {
             // Native columns and JSON text have different collations on upgraded tenants.
             String trimmed = search.trim();
@@ -191,18 +259,18 @@ public class CloudDeviceEvents {
         Map<String,Object> result = new LinkedHashMap<>(); result.put("records",rows); result.put("total",total); return result;
     }
     public Map<String,Object> detail(Long eventId, boolean canReview) {
-        CloudAiService.actor();
-        List<Map<String,Object>> rows = jdbc.queryForList(select() + visibleWhere(canReview) + " AND c.event_id=?", CloudAiService.tenant(), service.executionScope(), CloudAiService.actor(), eventId);
+        CloudDataScope access = CloudDataScope.current(service.executionScope());
+        List<Map<String,Object>> rows = jdbc.queryForList(select() + visibleWhere(access, canReview) + " AND c.event_id=?", eventArgs(access, eventId));
         if (rows.isEmpty()) throw new ServiceException("云端事件不存在或无权访问", 403);
         return decorate(rows.get(0), true, canReview);
     }
 
     /** Fetch only a summary. Evidence URLs are signed on demand by detail(), with a fresh access check. */
     public Map<String,Object> latest(String ruleId, boolean vision, boolean canReview) {
-        String tenant = CloudAiService.tenant(), actor = CloudAiService.actor(), scope = service.executionScope();
+        CloudDataScope access = CloudDataScope.current(service.executionScope());
         String table = vision ? "vls_cloud_vision_rule" : "vls_cloud_device_binding";
-        List<String> owned = jdbc.queryForList("SELECT id FROM " + table + " WHERE id=? AND tenant_id=? AND actor_id=? AND scope=? AND deleted_at=0",
-            String.class, ruleId, tenant, actor, scope);
+        List<String> owned = jdbc.queryForList("SELECT id FROM " + table + " WHERE id=? AND " + access.where() + " AND deleted_at=0",
+            String.class, access.forId(ruleId));
         if (owned.isEmpty() || (vision && !canReview)) throw new ServiceException("配置不存在或无权查看", 403);
 
         // A camera may run many independent rules. A GPU assignment or grant can change across runs.
@@ -210,8 +278,8 @@ public class CloudDeviceEvents {
         List<Map<String,Object>> rows = jdbc.queryForList("SELECT CAST(c.event_id AS CHAR) AS eventId,"
             + "c.detected_at AS detectedAt," + EVENT_TYPE + " AS eventType,c.review_pending"
             + (canReview ? ",t.review_status AS reviewStatus" : "")
-            + from() + visibleWhere(canReview) + match + " ORDER BY c.detected_at DESC,c.id DESC LIMIT 1",
-            tenant, scope, actor, owned.get(0));
+            + from() + visibleWhere(access, canReview) + match + " ORDER BY c.detected_at DESC,c.id DESC LIMIT 1",
+            eventArgs(access, owned.get(0)));
         if (rows.isEmpty()) return Collections.emptyMap();
         Map<String,Object> row = rows.get(0);
         row.put("eventType", normalizeEventType(row.get("eventType")));
@@ -221,13 +289,13 @@ public class CloudDeviceEvents {
     }
 
     public Map<String, Object> calibration(String bindingId, String scope) {
-        String tenant = CloudAiService.tenant(), actor = CloudAiService.actor();
+        CloudDataScope access = CloudDataScope.current(scope);
         List<String> bindings = jdbc.queryForList("SELECT id FROM vls_cloud_device_binding "
-            + "WHERE id=? AND tenant_id=? AND actor_id=? AND scope=? AND deleted_at=0", String.class, bindingId, tenant, actor, scope);
+            + "WHERE id=? AND " + access.where() + " AND deleted_at=0", String.class, access.forId(bindingId));
         if (bindings.isEmpty()) throw new ServiceException("配置不存在或无权读取标定画面", 403);
-        List<Map<String,Object>> rows = jdbc.queryForList("SELECT c.original_media_id,c.detected_at" + from() + visibleWhere(false)
+        List<Map<String,Object>> rows = jdbc.queryForList("SELECT c.original_media_id,c.detected_at" + from() + visibleWhere(access, false)
             + " AND c.original_media_id IS NOT NULL AND JSON_UNQUOTE(JSON_EXTRACT(c.detail_json,'$.bindingId'))=?"
-            + " ORDER BY c.detected_at DESC LIMIT 1", tenant, scope, actor, bindingId);
+            + " ORDER BY c.detected_at DESC LIMIT 1", eventArgs(access, bindingId));
         if (rows.isEmpty()) return Collections.emptyMap();
         Map<String,Object> row = rows.get(0), result = new LinkedHashMap<>();
         result.put("url", media.getPrivateViewUrl(String.valueOf(row.get("original_media_id")), 300));
@@ -237,13 +305,23 @@ public class CloudDeviceEvents {
 
     private String from() {
         return " FROM vls_cloud_device_event c"
+            + " LEFT JOIN vls_cloud_device_run cr ON cr.id=c.run_id AND cr.tenant_id=c.tenant_id"
+            + " LEFT JOIN vls_cloud_vision_rule vr ON vr.id=c.run_id AND vr.tenant_id=c.tenant_id AND cr.id IS NULL"
             + " LEFT JOIN vls_llm_review_task t ON t.id=c.review_task_id AND BINARY t.tenant_id=BINARY c.tenant_id"
             + " LEFT JOIN vls_event_management e ON c.event_sink='VLS' AND e.id=c.event_id AND e.tenant_id=c.tenant_id"
             + " LEFT JOIN oort_task_event l ON c.event_sink='LOCAL' AND l.id=CAST(c.event_id AS CHAR) COLLATE utf8mb4_general_ci AND l.no=0 AND l.tenant_id=c.tenant_id";
     }
-    private String visibleWhere(boolean canReview) {
-        return " WHERE c.tenant_id=? AND COALESCE((SELECT owner_run.actor_id FROM vls_cloud_device_run owner_run WHERE owner_run.id=c.run_id AND owner_run.tenant_id=c.tenant_id),"
-            + " (SELECT vr.actor_id FROM vls_cloud_vision_rule vr WHERE vr.id=c.run_id AND vr.tenant_id=c.tenant_id AND vr.scope=?))=? AND c.event_sink='" + (application.isMultiTenant() ? "VLS" : "LOCAL")
+    private static Object[] eventArgs(CloudDataScope access, Object... tail) {
+        List<Object> args = new ArrayList<>(Arrays.asList(access.tenant, access.scope));
+        if (!access.shared) args.add(access.actor);
+        Collections.addAll(args, tail);
+        return args.toArray();
+    }
+
+    private String visibleWhere(CloudDataScope access, boolean canReview) {
+        return " WHERE c.tenant_id=? AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(cr.snapshot_json,'$.executionScope')) COLLATE utf8mb4_bin,vr.scope)=?"
+            + (access.shared ? "" : " AND COALESCE(cr.actor_id,vr.actor_id)=?")
+            + " AND c.event_sink='" + (application.isMultiTenant() ? "VLS" : "LOCAL")
             + "' AND ((c.review_pending=0 AND ((c.event_sink='VLS' AND e.is_deleted=0) OR (c.event_sink='LOCAL' AND l.deleted_at=0)))"
             + (canReview ? " OR (c.review_pending=1 AND t.id IS NOT NULL)" : "") + ")";
     }

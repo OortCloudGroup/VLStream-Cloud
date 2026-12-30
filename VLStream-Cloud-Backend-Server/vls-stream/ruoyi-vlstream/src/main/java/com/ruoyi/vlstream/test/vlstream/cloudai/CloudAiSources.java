@@ -34,10 +34,22 @@ public class CloudAiSources {
     }
 
     public JsonNode owned(String id) {
+        return owned(id, CloudAiService.tenant(), CloudAiService.actor());
+    }
+
+    /** Only pass the owner from a checked, persistent rule. Never bind the actor from the request. */
+    public JsonNode owned(String id, String tenant, String actor) {
+        if (!CloudAiService.tenant().equals(tenant)) throw new ServiceException("摄像机租户不一致", 403);
         List<Map<String,Object>> rows = jdbc.queryForList("SELECT source_json FROM vls_cloud_ai_grant WHERE id=? AND tenant_id=? AND actor_id=?",
-            id, CloudAiService.tenant(), CloudAiService.actor());
+            id, tenant, actor);
         if (rows.isEmpty()) throw new ServiceException("摄像机未授权给当前用户，请重新选择", 403);
         return read(String.valueOf(rows.get(0).get("source_json")));
+    }
+
+    // A teammate may re-enable a saved flow without replacing its WVP authorization.
+    // This value is set only on snapshots loaded from storage, never on an incoming grant.
+    static String grantOwner(JsonNode camera, Object operator) {
+        return camera.path("_grantOwner").asText(String.valueOf(operator));
     }
 
     public JsonNode resolve(String id, String tenant, String actor) {
@@ -60,7 +72,7 @@ public class CloudAiSources {
     }
     public static ObjectNode safe(JsonNode value) {
         ObjectNode safe = ((ObjectNode) value).deepCopy();
-        safe.remove(Arrays.asList("url", "socketUrl", "cameraId", "actorId", "tenantId")); return safe;
+        safe.remove(Arrays.asList("url", "socketUrl", "cameraId", "actorId", "tenantId", "_grantOwner")); return safe;
     }
     private JsonNode call(String action, String token,String runId) {
         try {

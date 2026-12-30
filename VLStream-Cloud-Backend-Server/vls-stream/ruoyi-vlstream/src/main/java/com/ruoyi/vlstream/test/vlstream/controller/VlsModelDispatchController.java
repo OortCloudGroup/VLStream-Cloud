@@ -115,8 +115,15 @@ public class VlsModelDispatchController extends BladeController {
     @Operation(summary = "幂等提交保存模型到指定设备，逐组合返回结果")
     @com.ruoyi.common.annotation.Log(title = "保存模型下发", businessType = com.ruoyi.common.enums.BusinessType.INSERT)
     public R<com.ruoyi.vlstream.test.vlstream.service.SavedModelDispatchService.Result> attemptModel(
-        @PathVariable Long modelId, @RequestParam String deviceId, @RequestParam String operationId) {
-        return R.data(savedDispatch.submit(modelId, deviceId, operationId));
+        @PathVariable Long modelId, @RequestParam String deviceId, @RequestParam String operationId,
+        @org.springframework.web.bind.annotation.RequestBody(required=false) com.fasterxml.jackson.databind.JsonNode settings) {
+        com.fasterxml.jackson.databind.JsonNode flow = settings == null ? null : settings.get("reviewFlow");
+        if (flow != null && !flow.isNull()) {
+            cn.dev33.satoken.stp.StpUtil.checkPermission("vls:menu:vlstream:device");
+            cn.dev33.satoken.stp.StpUtil.checkPermission("vls:menu:llm-review-tasks");
+        }
+        return R.data(flow == null || flow.isNull() ? savedDispatch.submit(modelId, deviceId, operationId)
+            : savedDispatch.submit(modelId, deviceId, operationId, flow));
     }
 
     @SaCheckPermission(value = {"vls:menu:algorithm-arrangement", "vls:menu:vlstream:device"}, mode = SaMode.OR)

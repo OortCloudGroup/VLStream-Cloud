@@ -19,7 +19,7 @@ public class DatasetGenerationPreflight {
 
     static void requireVision(DatasetSnapshot snapshot) {
         if (AnnotationTaskType.isAudioCode(snapshot.getAnnotationType()))
-            throw new ServiceException("音频数据集暂不支持生成 YOLO 视觉训练包，请使用数据集版本导出音频归档");
+            throw new ServiceException("音频数据集暂不支持生成小模型视觉训练包，请使用数据集版本导出音频归档");
     }
 
     public DatasetGenerationReport check(Long id, DatasetSnapshot current) throws IOException {

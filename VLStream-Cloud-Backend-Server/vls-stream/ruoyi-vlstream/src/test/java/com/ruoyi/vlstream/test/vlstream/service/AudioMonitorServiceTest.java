@@ -97,9 +97,9 @@ class AudioMonitorServiceTest {
         }
         return Mockito.RETURNS_DEFAULTS.answer(call);
     });
-    private final AudioMonitorEvents events = new AudioMonitorEvents(jdbc, json, evidence, null, local, application);
+    private final AudioMonitorEvents events = new AudioMonitorEvents(jdbc, json, evidence, null, local, application, mock(ComputeSharedQueueService.class));
     private final AudioMonitorService service = new AudioMonitorService(jdbc, json, mock(ComputeSharedQueueService.class),
-        application, algorithms, sources, runtime, new SampleMediaInspector(), events);
+        application, algorithms, sources, runtime, new SampleMediaInspector(), events, mock(com.ruoyi.vlstream.test.vlstream.cloudai.CloudDeviceService.class));
     private final Algorithm algorithm = new Algorithm();
     private final AlgorithmModel model = new AlgorithmModel();
     private final String ruleId = UUID.randomUUID().toString();
@@ -359,7 +359,7 @@ class AudioMonitorServiceTest {
             }
             return Mockito.RETURNS_DEFAULTS.answer(call);
         });
-        AudioMonitorEvents probe = new AudioMonitorEvents(sqlCapture, json, evidence, null, local, application);
+        AudioMonitorEvents probe = new AudioMonitorEvents(sqlCapture, json, evidence, null, local, application, mock(ComputeSharedQueueService.class));
         for (String mode : Arrays.asList("multi", "single")) {
             seen.clear();
             ReflectionTestUtils.setField(application, "tenantType", mode);

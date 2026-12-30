@@ -56,6 +56,29 @@ public class ModelArtifactObjectStore {
             && objectKey(tenant, hash(path), stored.sha256, fileName).equals(stored.objectKey);
     }
 
+    /** Recheck the tenant and pinned version when a queued flow actually starts. */
+    public StoredArtifact inferenceArtifact(String path, String sha256, long size) {
+        String tenant = tenant();
+        if (path == null || path.trim().isEmpty() || size <= 0 || sha256 == null || !sha256.matches("[a-f0-9]{64}"))
+            return null;
+        StoredArtifact artifact = find(tenant, path);
+        if (artifact == null || size != artifact.fileSize || !sha256.equals(artifact.sha256)
+            || artifact.configKey == null || artifact.configKey.trim().isEmpty() || artifact.fileName == null
+            || !objectKey(tenant, hash(path), sha256, artifact.fileName).equals(artifact.objectKey)) return null;
+        return artifact;
+    }
+
+    /** Lightweight preflight before assigning a GPU. The worker verifies the full bytes later. */
+    public boolean readable(String path, String sha256, long size) throws ArchiveReadException {
+        StoredArtifact artifact = inferenceArtifact(path, sha256, size);
+        if (artifact == null) return false;
+        try {
+            return client(artifact.configKey).getObjectMetadata(artifact.objectKey).getContentLength() == size;
+        } catch (RuntimeException failure) {
+            throw new ArchiveReadException(failure);
+        }
+    }
+
     public void stream(StoredArtifact artifact, OutputStream output) throws IOException {
         InputStream source;
         try {

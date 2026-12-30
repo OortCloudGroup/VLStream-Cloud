@@ -121,17 +121,17 @@ public class DatasetArchiveImporter {
     }
 
     private DatasetSnapshot yoloManifest(Long datasetId,Map<String,Path> media,Map<String,Path> entries) throws IOException {
-        if(!"object_detection".equals(data.project(datasetId).getAnnotationType())) throw new ServiceException("YOLO 检测框归档仅能导入物体检测数据集");
+        if(!"object_detection".equals(data.project(datasetId).getAnnotationType())) throw new ServiceException("小模型检测框归档仅能导入物体检测数据集");
         Path yamlFile=entries.entrySet().stream().filter(e->e.getKey().matches("(?i).*(data|dataset)\\.ya?ml$")).map(Map.Entry::getValue).findFirst().orElse(null);
-        if(yamlFile==null || Files.size(yamlFile)>1024*1024) throw new ServiceException("YOLO ZIP 需要 data.yaml 或 dataset.yaml 类别定义");
+        if(yamlFile==null || Files.size(yamlFile)>1024*1024) throw new ServiceException("小模型 ZIP 需要 data.yaml 或 dataset.yaml 类别定义");
         LoaderOptions options=new LoaderOptions(); options.setAllowDuplicateKeys(false); options.setMaxAliasesForCollections(20);
         Object config;
         try(InputStream input=Files.newInputStream(yamlFile)) { config=new Yaml(new SafeConstructor(options)).load(input); }
-        if(!(config instanceof Map)) throw new ServiceException("无效的 YOLO 类别定义");
+        if(!(config instanceof Map)) throw new ServiceException("无效的小模型类别定义");
         Object names=((Map<?,?>)config).get("names"); List<AnnotationLabel> labels=new ArrayList<>();
         if(names instanceof List) { for(int i=0;i<((List<?>)names).size();i++) labels.add(label(i,((List<?>)names).get(i))); }
         else if(names instanceof Map) { for(Map.Entry<?,?> entry:((Map<?,?>)names).entrySet()) labels.add(label(Integer.parseInt(entry.getKey().toString()),entry.getValue())); }
-        else throw new ServiceException("YOLO YAML 缺少 names");
+        else throw new ServiceException("小模型 YAML 缺少 names");
         Set<Long> labelIds=new HashSet<>(); labels.forEach(l->labelIds.add(l.getId()));
         DatasetSnapshot manifest=new DatasetSnapshot();manifest.setAnnotationType("object_detection");manifest.setLabels(labels);
         manifest.setSamples(new ArrayList<>());manifest.setInstances(new ArrayList<>());
@@ -146,9 +146,9 @@ public class DatasetArchiveImporter {
             SampleMediaInspector.Inspection dimensions=inspector.inspectFile(sample.getImageName(),entry.getValue());
             for(String line:Files.readAllLines(labelFile,StandardCharsets.UTF_8)) {
                 if(line.trim().isEmpty())continue; String[] fields=line.trim().split("\\s+");
-                if(fields.length!=5)throw new ServiceException("暂仅支持 YOLO 检测框：类别 cx cy w h");
+                if(fields.length!=5)throw new ServiceException("暂仅支持小模型检测框：类别 cx cy w h");
                 long id=Long.parseLong(fields[0])+1;double cx=Double.parseDouble(fields[1]),cy=Double.parseDouble(fields[2]),w=Double.parseDouble(fields[3]),h=Double.parseDouble(fields[4]);
-                if(!labelIds.contains(id)||!Double.isFinite(cx+cy+w+h)||w<=0||h<=0||cx-w/2< -0.000001||cy-h/2< -0.000001||cx+w/2>1.000001||cy+h/2>1.000001)throw new ServiceException("YOLO 类别或归一化坐标无效");
+                if(!labelIds.contains(id)||!Double.isFinite(cx+cy+w+h)||w<=0||h<=0||cx-w/2< -0.000001||cy-h/2< -0.000001||cx+w/2>1.000001||cy+h/2>1.000001)throw new ServiceException("小模型类别或归一化坐标无效");
                 AnnotationInstance instance=new AnnotationInstance();instance.setImageId(sample.getId());instance.setLabelId(id);instance.setAnnotationType(AlgorithmAnnotationTypeEnum.rect);
                 instance.setAnnotationData(data.writeJson(map("x",Math.max(0,cx-w/2)*dimensions.getWidth(),"y",Math.max(0,cy-h/2)*dimensions.getHeight(),"width",w*dimensions.getWidth(),"height",h*dimensions.getHeight())));
                 manifest.getInstances().add(instance);
@@ -158,7 +158,7 @@ public class DatasetArchiveImporter {
         return manifest;
     }
     private AnnotationLabel label(int index,Object name) {
-        if(index<0||index>999||name==null||name.toString().trim().isEmpty()||name.toString().length()>50)throw new ServiceException("YOLO 类别名称或编号无效");
+        if(index<0||index>999||name==null||name.toString().trim().isEmpty()||name.toString().length()>50)throw new ServiceException("小模型类别名称或编号无效");
         AnnotationLabel label=new AnnotationLabel();label.setId(index+1L);label.setName(name.toString());label.setColor("#409eff");return label;
     }
     private void cleanup(String key) {try{storage.remove(key);}catch(RuntimeException ignored){} }

@@ -122,7 +122,7 @@ public class GpuTrainingSchedulerService {
         if ((algorithm != null && "audio".equals(algorithm.getModality()))
                 || (dataset != null && com.ruoyi.vlstream.test.vlstream.data.AnnotationTaskType.isAudioCode(dataset.getAnnotationType()))
                 || com.ruoyi.vlstream.test.vlstream.enums.AlgorithmCategoryEnum.codesByModality("audio").contains(taskType))
-            throw new com.ruoyi.common.exception.ServiceException("音频算法/数据集暂不支持启动 YOLO 视觉训练");
+            throw new com.ruoyi.common.exception.ServiceException("音频算法/数据集暂不支持启动小模型视觉训练");
         List<ContainerInstance> existing = containerInstanceService.list(
 			new LambdaQueryWrapper<ContainerInstance>()
 				.eq(ContainerInstance::getTrainingTaskId, taskId)

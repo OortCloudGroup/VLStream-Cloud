@@ -18,9 +18,10 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Tag("dev")
 class LlmReviewScopesTest {
-    private static void createScopes(JdbcTemplate jdbc) {
+    static void createScopes(JdbcTemplate jdbc) {
         jdbc.execute("CREATE TABLE vls_llm_review_scope(tenant_id VARCHAR,scope_key VARCHAR,provider_id BIGINT,"
             + "prompt_template VARCHAR,decision_threshold DECIMAL(5,4),max_retries INT,device_mode VARCHAR DEFAULT 'ALL',revision BIGINT DEFAULT 1,PRIMARY KEY(tenant_id,scope_key))");
+        jdbc.execute("CREATE TABLE vls_device_review_flow(tenant_id VARCHAR,scope_key VARCHAR,model_id VARCHAR,flow_json VARCHAR,PRIMARY KEY(tenant_id,scope_key,model_id))");
         jdbc.execute("CREATE TABLE vls_llm_review_device_algorithm(tenant_id VARCHAR,scope_key VARCHAR,model_id VARCHAR,model_name VARCHAR,"
             + "selected BOOLEAN,provider_id BIGINT,prompt_template VARCHAR,decision_threshold DECIMAL(5,4),max_retries INT,PRIMARY KEY(tenant_id,scope_key,model_id))");
     }

@@ -36,10 +36,9 @@ public class ModelDeployReplyMqttMessageHandler implements VlsMqttMessageHandler
 		String requestId = bizData == null ? null : bizData.getStr("requestId");
 		String deviceId = envelope.getStr("deviceId");
 		String status = bizData == null ? null : bizData.getStr("status");
-        if (reply != null && (reply.getInt("code") == null || reply.getInt("code") != 200
-            || (reply.getInt("errCode") != null && reply.getInt("errCode") != 0))) {
-            status = "FAILED";
-        }
+		if (reply != null && !accepted(reply.getInt("code"), reply.getInt("errCode"), status)) {
+			status = "FAILED";
+		}
 		String fileSha256 = bizData == null ? null : bizData.getStr("fileSha256");
 		String classFileSha256 = bizData == null ? null : bizData.getStr("classFileSha256");
 		String message = reply == null ? null : reply.getStr("msg");
@@ -57,5 +56,15 @@ public class ModelDeployReplyMqttMessageHandler implements VlsMqttMessageHandler
 				sourceMsgId, requestId, deviceId);
 		}
 		return null;
+	}
+
+	private static boolean accepted(Integer code, Integer error, String status) {
+		if (Integer.valueOf(200).equals(code)) {
+			return error == null || error == 0;
+		}
+		// IPC firmware also puts its generic errCode 50003 on 102 progress replies.
+		// Only an explicit, verified 200/SUCCESS may activate the attached review.
+		return Integer.valueOf(102).equals(code) && (error == null || error == 0 || error == 50003)
+			&& StringUtils.equalsAnyIgnoreCase(status, "RECEIVED", "DOWNLOADING", "DOWNLOADED", "VERIFYING", "DEPLOYING");
 	}
 }

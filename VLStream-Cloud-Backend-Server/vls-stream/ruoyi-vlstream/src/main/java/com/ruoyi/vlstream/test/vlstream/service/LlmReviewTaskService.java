@@ -59,6 +59,8 @@ public class LlmReviewTaskService {
 	private final ActiveSafetyEventReportService activeSafetyEventReportService;
 	private final LlmReviewManagementService managementService;
 	private final LlmReviewScopes scopes;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.ruoyi.vlstream.test.vlstream.cloudai.DeviceReviewPlans plans;
 	private final CloudAiReviewPublisher cloudPublisher;
 	private final VlsEventReportApplicationService reporting;
 
@@ -230,6 +232,14 @@ public class LlmReviewTaskService {
 			}
 		}
 		applyScope(config, scope, event);
+        if (scope != null && scope.getReviewFlow() != null) {
+            JsonNode frozen = plans.read(scope.getReviewFlow());
+            Long representative = 0L; // The existing task column is non-null, even for an all-small-model review.
+            for (JsonNode step : frozen.path("steps"))
+                if (step.hasNonNull("providerId")) representative = step.path("providerId").asLong();
+            insertTask(event, config, representative, algorithmId, null, scope.getReviewFlow());
+            return true;
+        }
 		if (config.getProviderId() == null) throw new ServiceException("当前事件已开启复核，请先配置视觉大模型");
 		insertTask(event, config, config.getProviderId(), algorithmId, null);
 		return true;
@@ -336,6 +346,11 @@ public class LlmReviewTaskService {
 
 	private LlmReviewTask insertTask(JSONObject event, AlgorithmLlmReviewConfig config,
 			Long providerId, Long algorithmId, String formalEventId) {
+        return insertTask(event, config, providerId, algorithmId, formalEventId, null);
+    }
+
+    private LlmReviewTask insertTask(JSONObject event, AlgorithmLlmReviewConfig config,
+            Long providerId, Long algorithmId, String formalEventId, String flow) {
 		JSONObject snapshot = new JSONObject();
 		LlmProvider selected = LlmSystemProviderService.VISION_ID.equals(providerId)
 			? systemProviderService.vision() : providerMapper.selectById(providerId);
@@ -384,7 +399,23 @@ public class LlmReviewTaskService {
 		task.setNextRetryTime(now);
 		task.setCreateTime(now);
 		task.setUpdateTime(now);
-		if (taskMapper.insertIgnore(task) == 1) return task;
+        if (flow != null) {
+            JsonNode plan = plans.read(flow);
+            JsonNode steps = plan.path("steps");
+            JsonNode last = steps.get(steps.size() - 1);
+            snapshot.set("modelName", last.path("modelName").asText());
+            snapshot.set("providerName", "设备复核流程");
+            snapshot.set("reviewPrompt", last.path("prompt").asText("小模型检测"));
+            snapshot.set("decisionThreshold", last.path("confidence").asDouble());
+            snapshot.set("reviewFlow", JSONUtil.parseObj(plans.forDisplay(flow).toString()));
+            task.setConfigSnapshotJson(snapshot.toString());
+            // Older single-model workers sharing this database cannot claim flow tasks.
+            task.setReviewStatus("FLOW_PENDING");
+        }
+        if (taskMapper.insertIgnore(task) == 1) {
+            if (flow != null) plans.track(task, flow);
+            return task;
+        }
 		LlmReviewTask existing = taskMapper.findExistingForUpdate(event.getStr("tenantId"),
 			event.getStr("deviceId"), event.getStr("deviceEventId"));
 		if (existing == null) throw new ServiceException("复核任务创建失败，请重试");
@@ -394,19 +425,27 @@ public class LlmReviewTaskService {
 	public IPage<LlmReviewTask> page(int current, int size, String status, Long algorithmId) {
 		String tenant = TenantContextHolder.getTenantId();
 		if (StringUtils.isBlank(tenant)) throw new ServiceException("缺少可信租户上下文", 403);
-		return taskMapper.selectPage(new Page<LlmReviewTask>(Math.max(1, current), Math.max(1, Math.min(size, 100))),
+		IPage<LlmReviewTask> result = taskMapper.selectPage(new Page<LlmReviewTask>(Math.max(1, current), Math.max(1, Math.min(size, 100))),
 			new LambdaQueryWrapper<LlmReviewTask>()
 				.eq(LlmReviewTask::getTenantId, tenant)
-				.eq(StringUtils.isNotBlank(status), LlmReviewTask::getReviewStatus, status)
+                .in(StringUtils.isNotBlank(status), LlmReviewTask::getReviewStatus, status, "FLOW_" + status)
 				.eq(algorithmId != null, LlmReviewTask::getAlgorithmId, algorithmId)
 				.orderByDesc(LlmReviewTask::getCreateTime));
+        result.getRecords().forEach(LlmReviewTaskService::displayStatus);
+        return result;
 	}
+
+    private static void displayStatus(LlmReviewTask task) {
+        if (task != null && StringUtils.startsWith(task.getReviewStatus(), "FLOW_"))
+            task.setReviewStatus(task.getReviewStatus().substring("FLOW_".length()));
+    }
 
 	public LlmReviewTask detail(Long id) {
 		LlmReviewTask task = taskMapper.selectById(id);
 		if (task == null) {
 			throw new ServiceException("复核任务不存在");
 		}
+        displayStatus(task);
 		return task;
 	}
 
@@ -517,6 +556,9 @@ public class LlmReviewTaskService {
 		if (task.getEventSink() != null && !task.getEventSink().equals(reporting.eventSink())) {
 			throw new ServiceException("请在接收告警的运行模式下处理复核");
 		}
+        if (safeJson(task.getConfigSnapshotJson()).containsKey("reviewFlow")
+                && java.util.Arrays.asList("PENDING","PROCESSING","RETRY").contains(task.getReviewStatus()))
+            throw new ServiceException("复核流程仍在运行，请等待本次复核结束");
 		if (cloudReview(safeJson(task.getEventPayloadJson()))) {
 			task = taskMapper.findExistingForUpdate(task.getTenantId(), task.getDeviceId(), task.getDeviceEventId());
 		}
@@ -540,6 +582,15 @@ public class LlmReviewTaskService {
 		taskMapper.updateById(task);
 		return task;
 	}
+
+    public String publishDeviceFlow(LlmReviewTask task) {
+        if (!StringUtils.startsWith(task.getReviewStatus(), "FLOW_")
+                || !StringUtils.equals(task.getTenantId(), TenantContextHolder.getTenantId())
+                || !reporting.eventSink().equals(task.getEventSink()) || !safeJson(task.getConfigSnapshotJson()).containsKey("reviewFlow"))
+            throw new ServiceException("复核任务不属于当前处理范围");
+        return StringUtils.isNotBlank(task.getFormalEventId()) ? task.getFormalEventId() :
+            persistFormalEvent(task).getActiveSafetyEventId();
+    }
 
 	private ActiveSafetyEventReportResult persistFormalEvent(LlmReviewTask task) {
 		JSONObject event = JSONUtil.parseObj(task.getEventPayloadJson());

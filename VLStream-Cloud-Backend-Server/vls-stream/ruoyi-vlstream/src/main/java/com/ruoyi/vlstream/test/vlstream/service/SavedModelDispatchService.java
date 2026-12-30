@@ -20,26 +20,37 @@ public class SavedModelDispatchService {
     private final ModelDispatchTaskService tasks;
     private final ModelDispatchAccess access;
     private final ModelDispatchLocks locks;
+    @org.springframework.beans.factory.annotation.Autowired private DeviceDispatchReview reviews;
 
     @Data
     public static class Result {
         private String requestId;
         private String state;
         private String message;
+        private String reviewState;
         private boolean retryable;
     }
 
     public Result submit(Long modelId, String deviceId, String operationId) {
+        return submit(modelId, deviceId, operationId, null);
+    }
+
+    public Result submit(Long modelId, String deviceId, String operationId, com.fasterxml.jackson.databind.JsonNode reviewFlow) {
         String requestId = requestId(modelId, deviceId, operationId);
         // Keep this lock through validation and publication; a duplicate cannot be classified
         // as safe to retry while the original HTTP request is still creating its task.
         return locks.run("saved-attempt:" + requestId, () -> {
+            boolean prepared = false;
             try {
                 AlgorithmModel model = dispatcher.requireSavedModelAccess(modelId, deviceId);
                 String modelType = model != null && AnnotationTaskType.isAudioCode(model.getAnnotationType()) ? "onnx" : "om";
                 access.requireDevice(deviceId, modelType, false);
                 ModelDispatchTask existing = tasks.getByRequestId(requestId);
                 if (existing != null) return result(existing);
+                if (reviewFlow != null && !reviewFlow.isNull()) {
+                    reviews.prepare(requestId, operationId, access.tenant(), deviceId, model, reviewFlow);
+                    prepared = true;
+                }
                 dispatcher.dispatchSavedModel(modelId, deviceId, requestId);
                 ModelDispatchTask created = tasks.getByRequestId(requestId);
                 if (created == null) {
@@ -60,6 +71,7 @@ public class SavedModelDispatchService {
                     unknown.setMessage("任务可能已发送，请核实原任务；" + StringUtils.abbreviate(ex.getMessage(), 500));
                     return unknown;
                 }
+                if (prepared) reviews.abandon(access.tenant(), requestId);
                 Result failed = new Result();
                 failed.setRequestId(requestId);
                 failed.setState("FAILED");
@@ -99,6 +111,7 @@ public class SavedModelDispatchService {
         result.setState(state);
         result.setRetryable("FAILED".equals(state));
         result.setMessage(task.getFailureReason());
+        if (reviews != null) result.setReviewState(reviews.state(task));
         return result;
     }
 }

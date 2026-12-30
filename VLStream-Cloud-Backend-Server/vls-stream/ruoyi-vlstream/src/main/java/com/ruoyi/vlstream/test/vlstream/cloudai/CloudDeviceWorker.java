@@ -45,6 +45,8 @@ public class CloudDeviceWorker {
     private final CloudExecutionGuard guard;
     private final ExecutionScopeWatch scopeWatch = new ExecutionScopeWatch("Cloud device worker", 60000);
     @Autowired private PlatformTransactionManager transactions;
+    @Autowired private CloudFlowRelay flowRelay;
+    @Autowired private DeviceReviewEvidence reviewEvidence;
     @Autowired(required = false) private ComputeExecutionCoordinator executionCoordinator;
     private final String worker = UUID.randomUUID().toString();
     private final Set<String> active = ConcurrentHashMap.newKeySet();
@@ -126,7 +128,7 @@ public class CloudDeviceWorker {
                 }
                 boolean authorized = true;
                 try {
-                    for (JsonNode camera : snapshot.path("cameras")) sources.resolve(camera.path("grantId").asText(), String.valueOf(run.get("tenant_id")), String.valueOf(run.get("actor_id")));
+                    for (JsonNode camera : snapshot.path("cameras")) sources.resolve(camera.path("grantId").asText(), String.valueOf(run.get("tenant_id")), CloudAiSources.grantOwner(camera, run.get("actor_id")));
                 } catch (RuntimeException error) {
                     authorized = false;
                     jdbc.update("UPDATE vls_cloud_device_run SET cancel_requested=1,message='视频源授权无法继续核验，正在停止' WHERE id=? AND lease_owner=?", id, worker);
@@ -134,11 +136,13 @@ public class CloudDeviceWorker {
                 JsonNode state = command(connection, python, root, cancel || !authorized ? "cancel" : "start", null);
                 if(authorized && !cancel && !state.path("exited").asBoolean() && state.path("detail").path("needsSources").asBoolean()) {
                     ArrayNode prepared=(ArrayNode)service.read("[]");
-                    for(JsonNode camera:snapshot.path("cameras"))prepared.add(sources.resolve(camera.path("grantId").asText(),String.valueOf(run.get("tenant_id")),String.valueOf(run.get("actor_id")),id));
+                    for(JsonNode camera:snapshot.path("cameras"))prepared.add(sources.resolve(camera.path("grantId").asText(),String.valueOf(run.get("tenant_id")),CloudAiSources.grantOwner(camera, run.get("actor_id")),id));
                     String content=prepared.toString();
                     String checksum=connection.execute("if test -f "+quote(root+"/sources.json")+"; then sha256sum -- "+quote(root+"/sources.json")+"; fi",15);
                     if(!checksum.startsWith(ModelArtifactObjectStore.hash(content)+" "))putAtomic(connection,root+"/sources.json",content);
                 }
+                if (authorized && !cancel && !state.path("exited").asBoolean() && state.path("detail").has("flowRequests"))
+                    flowRelay.process(node, root, run, snapshot, state.path("detail").path("flowRequests"));
                 state = archivePassages(connection, python, root, run, snapshot, state);
                 archive(connection, python, root, run, snapshot, state);
                 String status = state.path("state").asText("UNKNOWN");
@@ -150,7 +154,7 @@ public class CloudDeviceWorker {
                         jdbc.update("UPDATE vls_cloud_device_run SET state='STOPPING',message='正在归档剩余通行记录' WHERE id=? AND lease_owner=?", id, worker);
                         return;
                     }
-                    for(JsonNode camera:snapshot.path("cameras"))sources.release(camera.path("grantId").asText(),String.valueOf(run.get("tenant_id")),String.valueOf(run.get("actor_id")),id);
+                    for(JsonNode camera:snapshot.path("cameras"))sources.release(camera.path("grantId").asText(),String.valueOf(run.get("tenant_id")),CloudAiSources.grantOwner(camera, run.get("actor_id")),id);
                     if (shared) release(connection, python, root, state);
                     terminal(id, status, state.path("message").asText("执行已结束"), state.path("endedAt").asLong(System.currentTimeMillis()), deploymentNodeId);
                 } else {
@@ -175,6 +179,9 @@ public class CloudDeviceWorker {
             if (admitted != null && admitted >= 2) jdbc.update("UPDATE vls_cloud_device_run SET state='UNKNOWN',message='执行或证据归档状态待确认，后台将重试；不会重复启动或提前释放GPU' WHERE id=? AND lease_owner=?", id, worker);
             else terminal(id, "FAILED", "RESOURCE".equals(phase) ? "执行资源校验失败，请核对当前后台的YAML资源绑定与运行快照"
                 : "GPU_CONNECT".equals(phase) ? "GPU连接失败，请核对后台SSH身份与网络"
+                : error instanceof ModelArtifactObjectStore.ArchiveReadException ? "当前环境无法读取所选模型权重，请检查原归档存储连接"
+                : "MODEL_ARCHIVE_CHANGED".equals(error.getMessage()) || "MODEL_CHECKSUM_MISMATCH".equals(error.getMessage())
+                    ? "所选模型权重与保存的版本不一致，已停止推理"
                 : "准备失败，请核对检测运行环境、模型归档和摄像机授权", System.currentTimeMillis(), deploymentNodeId);
             log.warn("Cloud AI reconciliation {} at {}: {} origin={}", id, phase, error.getClass().getSimpleName(),
                 error.getStackTrace().length == 0 ? "unknown" : error.getStackTrace()[0].toString());
@@ -200,12 +207,12 @@ public class CloudDeviceWorker {
         }
         connection.mkdir(root + "/models");
         connection.execute("chmod 700 -- " + quote(root) + " " + quote(root+"/models"),20);
-        for (String script : Arrays.asList("cloud_ai_runner.py","cloud_ai_media.py","line_crossing.py","stage_detect_preset.py","camera_rtc_receiver.py","camera_rtc_tls.py","gpu_shared_queue.py")) {
-            String resource = ("gpu_shared_queue.py".equals(script) ? "training/" : "cloud_ai_runner.py".equals(script) ? "clouddevice/" : "cloudai/") + script;
+        for (String script : Arrays.asList("cloud_ai_runner.py","cloud_ai_media.py","detection_flow.py","flow_inference.py","four_task_runtime.py","line_crossing.py","stage_detect_preset.py","camera_rtc_receiver.py","camera_rtc_tls.py","gpu_shared_queue.py")) {
+            String resource = ("gpu_shared_queue.py".equals(script) || "four_task_runtime.py".equals(script) ? "training/" : "cloud_ai_runner.py".equals(script) ? "clouddevice/" : "cloudai/") + script;
             try (InputStream input = new ClassPathResource(resource).getInputStream()) { putAtomic(connection, root+"/"+script, StreamUtils.copyToString(input,StandardCharsets.UTF_8)); }
         }
         for (JsonNode model : snapshot.path("models")) {
-            if (!model.path("modelId").asText().matches("[0-9]{1,20}")) throw new IOException("INVALID_MODEL_ID");
+            if (!model.path("modelId").asText().matches("-?[0-9]{1,19}")) throw new IOException("INVALID_MODEL_ID");
             if (Long.toString(CloudDevicePreset.MODEL_ID).equals(model.path("modelId").asText())) {
                 if (!CloudDevicePreset.ALGORITHM_ID.equals(model.path("algorithmId").asText())
                         || !CloudDevicePreset.validArtifact(model)) throw new IOException("INVALID_DETECT_PRESET");
@@ -213,24 +220,43 @@ public class CloudDeviceWorker {
                     + " " + quote(root) + " " + quote(model.path("sha256").asText()) + " " + model.path("size").asLong(), 90);
                 continue;
             }
-            ModelArtifactObjectStore.StoredArtifact artifact = models.find(model.path("path").asText());
-            if (artifact == null || !model.path("sha256").asText().equals(artifact.getSha256()) || model.path("size").asLong() != artifact.getFileSize()) throw new IOException("MODEL_ARCHIVE_CHANGED");
+            ModelArtifactObjectStore.StoredArtifact artifact = models.inferenceArtifact(
+                model.path("path").asText(), model.path("sha256").asText(), model.path("size").asLong());
+            if (artifact == null) throw new IOException("MODEL_ARCHIVE_CHANGED");
             Path temporary = Files.createTempFile("cloud-ai-model-", ".pt");
             try {
                 try (OutputStream output = Files.newOutputStream(temporary)) { models.stream(artifact, output); }
-                if (!model.path("sha256").asText().equals(sha(temporary))) throw new IOException("MODEL_CHECKSUM_MISMATCH");
+                if (Files.size(temporary) != artifact.getFileSize() || !model.path("sha256").asText().equals(sha(temporary))) throw new IOException("MODEL_CHECKSUM_MISMATCH");
                 String target = root + "/models/" + model.path("modelId").asText() + ".pt";
                 try (InputStream input = Files.newInputStream(temporary)) { connection.put(target+".tmp",input); }
                 connection.execute("chmod 600 -- " + quote(target+".tmp") + " && mv -- " + quote(target+".tmp") + " " + quote(target),20);
             } finally { Files.deleteIfExists(temporary); }
         }
         ObjectNode config = snapshot.deepCopy();
+        for (JsonNode model : config.path("models")) ((ObjectNode)model).remove("path");
+        for (JsonNode rule : config.path("rules")) {
+            ((ObjectNode)rule).remove("path");
+            for (JsonNode step : rule.path("steps")) ((ObjectNode)step).remove(Arrays.asList("providerIdentity", "prompt"));
+        }
         config.put("kind","CLOUD_AI"); config.put("runId",String.valueOf(run.get("id"))); config.put("gpuIndex",node.getGpuIndex());
-        config.put("sourceHandshake",true);
+        boolean singleFrame = snapshot.has("reviewStep");
+        config.put("sourceHandshake", !singleFrame);
+        if (singleFrame) {
+            byte[] image = reviewEvidence.forGpu(snapshot.path("reviewTask").asLong(), String.valueOf(run.get("id")));
+            try (ByteArrayInputStream bytes = new ByteArrayInputStream(image)) {
+                connection.put(root + "/review.jpg", bytes);
+            }
+            try {
+                byte[] sum = MessageDigest.getInstance("SHA-256").digest(image);
+                StringBuilder hash = new StringBuilder();
+                for (byte b : sum) hash.append(String.format("%02x", b & 0xff));
+                config.put("frameDigest", hash.toString());
+            } catch (java.security.NoSuchAlgorithmException unavailable) { throw new IOException("SHA256_UNAVAILABLE"); }
+        }
         config.put("plannedEnd",run.get("planned_end") == null ? null : ((Number)run.get("planned_end")).longValue());
         config.put("durationSeconds",run.get("duration_seconds") == null ? null : ((Number)run.get("duration_seconds")).intValue());
         ArrayNode cameras = config.putArray("cameras");
-        for (JsonNode camera : snapshot.path("cameras")) cameras.add(sources.resolve(camera.path("grantId").asText(), String.valueOf(run.get("tenant_id")), String.valueOf(run.get("actor_id"))));
+        for (JsonNode camera : snapshot.path("cameras")) cameras.add(sources.resolve(camera.path("grantId").asText(), String.valueOf(run.get("tenant_id")), CloudAiSources.grantOwner(camera, run.get("actor_id"))));
         if (snapshot.path("shared").asBoolean()) config.set("sharedQueue", service.read(service.write(queue.configuration(node,String.valueOf(run.get("id")),snapshot.path("queueOwner").asText()))));
         config.put("dispatchedAt",System.currentTimeMillis());
         putAtomic(connection,root+"/job.json",config.toString());
@@ -294,7 +320,7 @@ public class CloudDeviceWorker {
         });
     }
     private static Long nullableLong(JsonNode value, String key) { return value.path(key).isNumber() ? value.path(key).asLong() : null; }
-    private static void putAtomic(ComputeSsh.Connection connection, String path, String value) throws IOException {
+    static void putAtomic(ComputeSsh.Connection connection, String path, String value) throws IOException {
         String temporary = path+"."+UUID.randomUUID()+".tmp"; connection.putText(temporary,value);
         connection.execute("chmod 600 -- "+quote(temporary)+" && mv -- "+quote(temporary)+" "+quote(path),20);
     }

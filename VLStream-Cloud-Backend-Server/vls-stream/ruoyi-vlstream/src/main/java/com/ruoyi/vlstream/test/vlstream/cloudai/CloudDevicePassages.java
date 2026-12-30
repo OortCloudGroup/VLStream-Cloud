@@ -92,7 +92,7 @@ public class CloudDevicePassages {
         } catch (DateTimeException error) {
             throw new ServiceException("日期格式应为 yyyy-MM-dd");
         }
-        String tenant = CloudAiService.tenant(), actor = CloudAiService.actor(), scope = service.executionScope();
+        CloudDataScope access = CloudDataScope.current(service.executionScope());
         long start = day.atStartOfDay(BUSINESS_ZONE).toInstant().toEpochMilli();
         long end = day.plusDays(1).atStartOfDay(BUSINESS_ZONE).toInstant().toEpochMilli();
         // A rename must not split a day's totals. The fixed-width timestamp selects the last observed name.
@@ -100,8 +100,8 @@ public class CloudDevicePassages {
             + "zone_id AS zoneId,SUBSTRING(MAX(CONCAT(LPAD(detected_at,16,'0'),zone_name)),17) AS zoneName,"
             + "class_name AS className,SUM(record_kind='IN') AS inCount,SUM(record_kind='OUT') AS outCount,"
             + "COUNT(DISTINCT CASE WHEN record_kind='OBSERVED' THEN detected_at DIV 60000 END) AS observedMinutes "
-            + "FROM vls_cloud_device_passage WHERE tenant_id=? AND actor_id=? AND scope=? AND detected_at>=? AND detected_at<? "
-            + "GROUP BY binding_id,class_name,zone_id ORDER BY cameraName,binding_id,zoneName,class_name", tenant, actor, scope, start, end);
+            + "FROM vls_cloud_device_passage WHERE " + access.where() + " AND detected_at>=? AND detected_at<? "
+            + "GROUP BY binding_id,class_name,zone_id ORDER BY cameraName,binding_id,zoneName,class_name", access.args(start, end));
         Set<List<String>> observed = new HashSet<>();
         for (Map<String, Object> row : rows) {
             row.put("observed", true);
@@ -109,8 +109,8 @@ public class CloudDevicePassages {
         }
         if (day.equals(today)) {
             List<Map<String, Object>> bindings = jdbc.queryForList("SELECT id,camera_json,rule_json FROM vls_cloud_device_binding "
-                + "WHERE tenant_id=? AND actor_id=? AND scope=? AND deleted_at=0 AND JSON_CONTAINS_PATH(rule_json,'one','$.lineCrossing') "
-                + "ORDER BY id", tenant, actor, scope);
+                + "WHERE " + access.where() + " AND deleted_at=0 AND JSON_CONTAINS_PATH(rule_json,'one','$.lineCrossing') "
+                + "ORDER BY id", access.args());
             for (Map<String, Object> binding : bindings) {
                 JsonNode rule = service.read(String.valueOf(binding.get("rule_json")));
                 JsonNode passage = rule.path("lineCrossing");

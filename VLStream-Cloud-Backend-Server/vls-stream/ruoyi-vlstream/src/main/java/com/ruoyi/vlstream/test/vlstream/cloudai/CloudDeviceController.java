@@ -41,10 +41,15 @@ public class CloudDeviceController {
         return R.data(true);
     }
 
-    @GetMapping("/bindings") public R<?> list(@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int size){return R.data(service.page(page,size,StpUtil.hasPermission(REVIEW_PERMISSION)));}
+    @GetMapping("/bindings")
+    public R<?> list(@RequestParam(defaultValue="1") int page, @RequestParam(defaultValue="20") int size,
+                     @RequestParam(required=false) String protocol, @RequestParam(required=false) String deviceRowId) {
+        return R.data(service.page(page, size, StpUtil.hasPermission(REVIEW_PERMISSION), protocol, deviceRowId));
+    }
     @PostMapping("/bindings")
     public R<?> apply(@RequestBody CloudDeviceService.Batch body) {
         if (body.reviews != null && !body.reviews.isEmpty()) StpUtil.checkPermission(REVIEW_PERMISSION);
+        if (body != null && body.config != null) body.config.nodeId = null;
         return R.data(service.apply(body));
     }
 
