@@ -2,6 +2,7 @@ package com.ruoyi.vlstream.test.vlstream.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaMode;
+import cn.dev33.satoken.stp.StpUtil;
 import com.ruoyi.vlstream.test.vlstream.compute.*;
 import com.ruoyi.vlstream.test.vlstream.service.RemoteTrainingService;
 import lombok.RequiredArgsConstructor;
@@ -18,6 +19,7 @@ public class VlsComputeController {
     private final CloudTrainingService training;
     private final ComputeMarketService market;
     private final MyTrainingTasksService myTasks;
+    private final ComputeTaskOverview overview;
     private final ComputeProviderSettingsService providerSettings;
     private final ComputeProviderStateService providerState;
     private final ComputeCostObservationService costObservation;
@@ -40,6 +42,16 @@ public class VlsComputeController {
     @PutMapping("/nodes/{id}/provider-settings") public R<String> providerSettings(@PathVariable Long id, @Valid @RequestBody ComputeRequests.ProviderSettings request) {  providerSettings.save(id,request); return R.data("厂商配置已保存；未执行云端调用，总开关默认关闭"); }
     @cn.dev33.satoken.annotation.SaCheckPermission(value = {"vls:compute:power", "vls:menu:compute-management"})
     @PostMapping("/nodes/{id}/provider-state") public R<String> providerState(@PathVariable Long id, @RequestParam(defaultValue="false") boolean recover) {  nodes.getManaged(id); return R.data(providerState.refresh(id,recover)); }
+    @SaCheckPermission("vls:menu:container-instances")
+    @GetMapping("/tasks")
+    public R<ComputeTaskOverview.Page> tasks(ComputeTaskOverview.Filter filter) {
+        return R.data(overview.page(filter, StpUtil.hasPermission("vls:menu:algorithm-training"),
+            StpUtil.hasPermission("vls:menu:cloud-algorithm-config"),
+            StpUtil.hasPermission("vls:menu:vlstream:device")
+                && StpUtil.hasPermission("vls:menu:llm-review-tasks"),
+            StpUtil.hasPermission("vls:menu:algorithm-task")));
+    }
+
     @SaCheckPermission("vls:menu:container-instances")
     @GetMapping("/my-trainings") public R<MyTrainingTasksService.Page> myTrainings(@RequestParam(defaultValue="1") int current,
         @RequestParam(defaultValue="20") int size, @RequestParam(required=false) String name, @RequestParam(required=false) String state,

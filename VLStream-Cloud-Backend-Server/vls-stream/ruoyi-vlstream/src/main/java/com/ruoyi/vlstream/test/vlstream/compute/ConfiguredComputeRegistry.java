@@ -523,9 +523,24 @@ public class ConfiguredComputeRegistry {
         ComputeNode node=resources.get(snapshot.getId());
         if(node!=null)synchronized(monitor(node.getId())) { node.setProbeRequestedAt(new Date());if(official(node)){node.setProbeState("CHECKING");node.setProbeTime(null);} }
     }
+    private static boolean isPublished(ComputeNode node) {
+        return node.isEnabled() && "PLATFORM".equals(node.getResourceScope());
+    }
+
+    /** Directory lookups must not resolve SSH credentials, check claims or probe a GPU. */
+    synchronized Map<Long, String> publishedNames() {
+        Map<Long, String> names = new LinkedHashMap<>();
+        for (ComputeNode node : resources.values()) if (isPublished(node)) names.put(node.getId(), node.getName());
+        return names;
+    }
+
+    public boolean publicMarketOnly() {
+        return catalogProperties != null && catalogProperties.isStandaloneFallback();
+    }
+
     public synchronized List<ComputeNode> published() {
         List<ComputeNode> result = new ArrayList<>();
-        for (ComputeNode node : resources.values()) if (node.isEnabled() && "PLATFORM".equals(node.getResourceScope())) {
+        for (ComputeNode node : resources.values()) if (isPublished(node)) {
             try { result.add(resolve(node.getId())); }
             catch (ServiceException unavailable) {
                 ComputeNode copy = new ComputeNode(); BeanUtils.copyProperties(node, copy);

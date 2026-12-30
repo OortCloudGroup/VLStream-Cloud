@@ -34,6 +34,8 @@ public class CloudTrainingService {
     private TrainingDatasetArtifactService datasetArtifacts;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ComputeSharedQueueService sharedQueue;
+    @org.springframework.beans.factory.annotation.Value("${token.tenant-type:single}")
+    private String executionMode;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ComputePublicTaskAccess publicAccess;
 
@@ -92,6 +94,8 @@ public class CloudTrainingService {
         try {
             Map<String,Object> configured = json.readValue(options.toJson(), new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>() {});
             configured.put("archiveStorage", archiveStorage);
+            if (sharedQueue != null && sharedQueue.executionEnvironment() != null && executionMode != null)
+                configured.put("executionScope", sharedQueue.executionEnvironment() + ":" + executionMode);
             configured.put("runAlgorithmId", String.valueOf(training.getAlgorithmId()));
             if (request.getDatasetArtifactRef() != null) configured.put("datasetArtifactRef", request.getDatasetArtifactRef());
             if (companyShared) configured.put("sharedQueue", sharedQueue.configuration(node, jobId, taskOwner));

@@ -115,6 +115,16 @@ public class CompanyComputeOfferService {
         return filter.toString();
     }
 
+    /** Same publication and replacement rules as the market, without management or billing details. */
+    java.util.Map<Long, String> publishedNames() {
+        List<Object> parameters = new java.util.ArrayList<>();
+        String sql = "SELECT n.id,n.name" + publishedFilter(parameters);
+        java.util.Map<Long, String> names = new java.util.LinkedHashMap<>();
+        jdbc.query(sql, (org.springframework.jdbc.core.RowCallbackHandler) rs ->
+            names.put(rs.getLong("id"), displayText(rs.getString("name"), "OortCloud GPU")), parameters.toArray());
+        return names;
+    }
+
     public List<ComputeMarketService.Resource> marketResources(int limit,int offset) {
         if(limit<1 || limit>200 || offset<0)throw new IllegalArgumentException("Invalid company pagination");
         List<Object> parameters = new java.util.ArrayList<>();

@@ -35,7 +35,14 @@ class ComputeNodeOwnershipIntegrationTest {
     SaTokenDao previousDao;
     StpInterface previousPermissions;
     SaTokenDaoDefaultImpl memory;
-    @BeforeAll static void schema()throws Exception{CloudComputeIntegrationTest.database();}
+    @BeforeAll static void schema() throws Exception {
+        CloudComputeIntegrationTest.database();
+        // The isolated MySQL fixture loads only the early compute migrations. Today's
+        // container visibility query also checks smart rounds, and the directory excludes linked offers.
+        CloudComputeIntegrationTest.jdbc.execute("ALTER TABLE vls_cloud_training_job ADD COLUMN smart_round_id BIGINT NULL");
+        CloudComputeIntegrationTest.jdbc.execute("CREATE TABLE IF NOT EXISTS vls_company_compute_offer ("
+            + "node_id BIGINT,provider VARCHAR(32),provider_instance_id VARCHAR(64),published TINYINT)");
+    }
     @BeforeEach void setup()throws Exception {
         f=new CloudComputeIntegrationTest();f.setup();
         previousContext=SaManager.getSaTokenContext();previousDao=SaManager.getSaTokenDao();previousPermissions=SaManager.getStpInterface();
@@ -71,6 +78,23 @@ class ComputeNodeOwnershipIntegrationTest {
         String json=f.json.writeValueAsString(f.nodes.list());assertFalse(json.contains(aliceOwner));assertFalse(json.contains("encrypted-test-secret"));
     }
     static List<Long> ids(List<ComputeNode> nodes){List<Long> ids=new ArrayList<>();for(ComputeNode node:nodes)ids.add(node.getId());return ids;}
+    @Test void taskDirectoryAddsOnlyTheViewersPrivateServersEvenForAnAdministrator() {
+        ConfiguredComputeRegistry registry = mock(ConfiguredComputeRegistry.class);
+        when(registry.canonicalId(anyLong())).thenAnswer(call -> call.getArgument(0));
+        ComputeTaskDirectory directory = new ComputeTaskDirectory(CloudComputeIntegrationTest.jdbc, registry, ownership,
+            new CompanyComputeOfferService(CloudComputeIntegrationTest.jdbc, null), null);
+        setActor("bob");
+        Long bob = create("bob.invalid");
+        assertEquals(Collections.singleton(bob), directory.local("tenant-a", false).keySet());
+        setActor("alice");
+        assertEquals(Collections.singleton(f.nodeId), directory.local("tenant-a", false).keySet());
+        permissions.add("vls:compute:manage-all");
+        assertTrue(ownership.administrator());
+        assertEquals(Collections.singleton(f.nodeId), directory.local("tenant-a", false).keySet());
+        setActor("admin-without-servers");
+        assertTrue(directory.local("tenant-a", false).isEmpty());
+    }
+
     @Test void otherOwnerMutationProbeAliasesAndAllManagementServicesFailBeforeSideEffects() {
         Map<String,Object> before=row(f.nodeId);setActor("bob");ComputeRequests.Node edit=f.request();edit.setHost("alice.invalid");
         denied(()->tx(()->f.nodes.save(f.nodeId,edit)));denied(()->tx(()->{f.nodes.delete(f.nodeId);return null;}));denied(()->f.nodes.probe(f.nodeId));

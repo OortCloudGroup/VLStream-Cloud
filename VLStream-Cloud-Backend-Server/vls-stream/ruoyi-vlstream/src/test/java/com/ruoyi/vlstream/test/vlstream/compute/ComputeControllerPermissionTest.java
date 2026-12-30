@@ -41,6 +41,14 @@ class ComputeControllerPermissionTest {
     private ComputeProviderStateService providerState;
     private MockMvc mvc;
     private String token;
+    @Test void summaryRequiresTheTaskMenu() throws Exception {
+        permissions.clear();
+        permissions.add("vls:menu:algorithm-training");
+        mvc.perform(logged(get("/vlsCompute/tasks"))).andExpect(status().isForbidden());
+        permissions.add("vls:menu:container-instances");
+        mvc.perform(logged(get("/vlsCompute/tasks"))).andExpect(status().isOk());
+    }
+
     @Test void trainingMenuCanPrepareEnvironmentButUnrelatedMenuCannot() throws Exception {
         permissions.clear(); permissions.add("vls:menu:algorithm-training");
         mvc.perform(logged(post("/vlsCompute/nodes/1/health-refresh"))).andExpect(status().isOk());
@@ -62,7 +70,7 @@ class ComputeControllerPermissionTest {
         when(nodes.list()).thenReturn(Collections.emptyList());when(market.list(anyBoolean())).thenReturn(Collections.emptyList());
         when(tasks.page(anyInt(),anyInt(),any(),any(),any(),any())).thenReturn(new MyTrainingTasksService.Page());
         providerState=mock(ComputeProviderStateService.class);
-        VlsComputeController controller=new VlsComputeController(nodes,mock(CloudTrainingService.class),market,tasks,
+        VlsComputeController controller=new VlsComputeController(nodes,mock(CloudTrainingService.class),market,tasks,mock(ComputeTaskOverview.class),
             mock(ComputeProviderSettingsService.class),providerState,mock(ComputeCostObservationService.class),mock(ComputeHealthRefreshService.class),mock(ComputeProviderInventoryService.class));
         SaInterceptor guards=new SaInterceptor();
         mvc=MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new Errors()).addInterceptors(new HandlerInterceptor(){
@@ -113,7 +121,7 @@ class ComputeControllerPermissionTest {
         for(MockHttpServletRequestBuilder request:mutations())mvc.perform(request).andExpect(status().isUnauthorized());verifyNoInteractions(nodes);
     }
     @Test void readListsRemainSeparateFromManagerPermission()throws Exception {
-        for(String path:Arrays.asList("/vlsCompute/nodes","/vlsCompute/market","/vlsCompute/selection","/vlsCompute/my-trainings"))mvc.perform(logged(get(path))).andExpect(status().isOk());
+        for(String path:Arrays.asList("/vlsCompute/nodes","/vlsCompute/market","/vlsCompute/selection","/vlsCompute/my-trainings","/vlsCompute/tasks"))mvc.perform(logged(get(path))).andExpect(status().isOk());
         verify(nodes).list();verify(market).list(false);verify(market).list(true);verify(tasks).page(1,20,null,null,null,null);
     }
     @Test void publicClaimStillUsesItsConsumerLoginGuardWithoutConfigureRole()throws Exception {
