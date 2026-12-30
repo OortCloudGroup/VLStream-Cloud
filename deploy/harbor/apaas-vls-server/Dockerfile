@@ -14,12 +14,13 @@ RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.aliyun.com/g' /etc/apk/repositories
 # 如需复制文件，请确保构建上下文中有该目录，并取消下行注释
 RUN mkdir -p ./smartjavaai_cache
 
-ENV PLATFORM_RECORDING_PYTHON=/opt/recording-venv/bin/python
+ENV PLATFORM_RECORDING_PYTHON=/opt/recording-venv/bin/python \
+    VLS_VISION_PYTHON=/opt/recording-venv/bin/python
 RUN apk add --no-cache python3 py3-pip \
     && python3 -m venv /opt/recording-venv \
     && "$PLATFORM_RECORDING_PYTHON" -m pip install --no-cache-dir --upgrade 'pip>=24,<27' \
-    && "$PLATFORM_RECORDING_PYTHON" -m pip install --no-cache-dir av==17.1.0 aiortc==1.15.0 aiohttp==3.14.5 \
-    && "$PLATFORM_RECORDING_PYTHON" -c "import av, aiortc, aiohttp; av.CodecContext.create('libx264', 'w')"
+    && "$PLATFORM_RECORDING_PYTHON" -m pip install --no-cache-dir av==17.1.0 aiortc==1.15.0 aiohttp==3.14.5 Pillow==12.3.0 \
+    && "$PLATFORM_RECORDING_PYTHON" -m pip check
 
 EXPOSE 8080
 
@@ -27,6 +28,16 @@ EXPOSE 8080
 # ADD ./doc/smartjavaai_cache ./smartjavaai_cache
 
 COPY ./apaas-vls-server.jar app.jar
+
+# Run the packaged reader, not a separate copy. No camera, model credentials or network needed.
+RUN "$VLS_VISION_PYTHON" -B -c "import io, subprocess, sys, tempfile, zipfile; \
+    app = zipfile.ZipFile('app.jar'); \
+    module, = [p for p in app.namelist() if p.startswith('BOOT-INF/lib/ruoyi-vlstream-') and p.endswith('.jar')]; \
+    media = zipfile.ZipFile(io.BytesIO(app.read(module))); \
+    folder = tempfile.TemporaryDirectory(); \
+    script = media.extract('cloudai/vision_window.py', folder.name); \
+    subprocess.run([sys.executable, '-B', script, '--self-test'], check=True, timeout=30); \
+    folder.cleanup()"
 
 ENTRYPOINT ["java", \
     "--add-opens", "java.base/java.lang=ALL-UNNAMED", \
