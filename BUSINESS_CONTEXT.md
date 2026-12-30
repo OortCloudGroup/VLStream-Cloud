@@ -1,6 +1,6 @@
 # VLStream Cloud 业务上下文入口
 
-设备接入 → 数据标注与冻结 → 训练归档 → 端侧或云端检测 → 可选复核 → 事件处置与工单。
+设备接入 → 数据标注与冻结 → 训练归档 → 云端检测流程或端侧小模型下发与可选云端复核 → 事件处置与工单。
 
 ## 先确认事实
 
@@ -15,7 +15,7 @@
 | 登录、租户、权限、助手 | [§1 身份与职责](BUSINESS_PROCESSES.md#1-产品和身份边界) · [平台目录](BUSINESS_PROCESSES.md#12-统一平台能力目录) |
 | 设备、视频、共享、IPC、OTA | [§2 设备与媒体](BUSINESS_PROCESSES.md#2-设备视频和远程管理) · [平台录像](docs/PLATFORM_RECORDING.md) |
 | 算法、样本、标注 | [§3 数据与标注](BUSINESS_PROCESSES.md#3-算法数据和标注) · [智慧校园](docs/SMART_CAMPUS.md) · [导入](docs/dataset-import/README.md) · [智能标注](docs/dataset-import/SMART_ANNOTATION.md) |
-| 训练、删除、算力 | [§4.1 固定包与清理](BUSINESS_PROCESSES.md#41-固定训练包和删除保护) · [§4.2 训练](BUSINESS_PROCESSES.md#42-训练及自接算力) · [AutoDL](docs/AI_COMPUTE_AUTODL.md) |
+| 训练、清理与算力任务概况 | [§4.1 固定包与清理](BUSINESS_PROCESSES.md#41-固定训练包和删除保护) · [§4.2 训练](BUSINESS_PROCESSES.md#42-训练及自接算力) · [AutoDL](docs/AI_COMPUTE_AUTODL.md) |
 | 排队、租约、扣费、退款 | [§4.3 共享与计费](BUSINESS_PROCESSES.md#43-市场共享池和收费边界) · [算力市场](docs/COMPUTE_MARKET.md) |
 | 模型、发布、下发、授权 | [§5 模型生命周期](BUSINESS_PROCESSES.md#5-模型转换归档与下发) · [OM 转换](docs/OM_CONVERSION.md) |
 | [§6 云端智能与编排](BUSINESS_PROCESSES.md#6-云端智能智能编排事件视觉复核与工单) | [§6.1 检测与通行](BUSINESS_PROCESSES.md#61-云端检测与通行统计) · [§6.2 编排](BUSINESS_PROCESSES.md#62-智能编排与运行) · [云端智能](docs/CLOUD_AI.md) |
