@@ -213,6 +213,52 @@ class CloudDetectionPlanTest {
         assertThrows(ServiceException.class, () -> CloudDeviceEvents.verifyFlowReport(rule, report));
     }
 
+    @Test void liveReviewJudgesItsOwnConditionEvenWhenTheSmallModelMisses() throws Exception {
+        ObjectNode step = (ObjectNode) draft().freeze(gpu(), providers).at("/steps/2");
+        step.put("prompt", "出现人员时告警").put("alert", true);
+        ArrayNode previous = json.createArrayNode();
+        previous.addObject().put("kind", "SMALL").put("hit", false).put("confidence", 0);
+        OpenAiVisionClient client = mock(OpenAiVisionClient.class);
+        CloudFlowModels models = new CloudFlowModels(providers, client, null);
+        OpenAiVisionClient.VisionDecision decision = new OpenAiVisionClient.VisionDecision();
+        decision.setDecision("CONFIRMED");
+        decision.setConfidence(BigDecimal.ONE);
+        byte[] clip = {1};
+        when(client.reviewLiveVideo(any(), anyString(), same(clip))).thenReturn(decision);
+        for (String reason : Arrays.asList("未检测到人员", "画面中未出现人员", "未看到任何人。", "无人，未满足告警条件")) {
+            decision.setReason(reason);
+            ObjectNode value = models.evaluate(step, previous, Collections.emptyList(), clip);
+            assertFalse(value.path("hit").asBoolean(), reason);
+            assertTrue(value.path("uncertain").asBoolean(), reason);
+            assertTrue(value.path("reason").asText().contains(reason));
+            ArrayNode trace = previous.deepCopy().add(value);
+            assertFalse(CloudFlowModels.accepts(step.deepCopy().put("when", "HIT"), trace));
+            assertTrue(CloudFlowModels.accepts(step, trace));
+        }
+        verify(client, times(4)).reviewLiveVideo(any(), argThat(prompt ->
+            prompt.contains("出现人员时告警") && prompt.contains("不满足") && prompt.contains(previous.toString())), same(clip));
+        decision.setDecision("REJECTED");
+        decision.setReason("未检测到人员");
+        ObjectNode rejected = models.evaluate(step, previous, Collections.emptyList(), clip);
+        assertFalse(rejected.path("hit").asBoolean());
+        assertFalse(rejected.path("uncertain").asBoolean());
+        decision.setDecision("CONFIRMED");
+        decision.setReason("一名人员从门口走入");
+        assertTrue(models.evaluate(step, previous, Collections.emptyList(), clip).path("hit").asBoolean());
+    }
+
+    @Test void negativeWordsAloneDoNotInvalidateAnObservation() {
+        assertTrue(VisualCondition.contradicts("出现人员时告警", "无人"));
+        assertTrue(VisualCondition.contradicts("检测到车辆时告警", "画面中没有车辆"));
+        assertTrue(VisualCondition.contradicts("门打开", "门保持关闭，不符合告警条件。"));
+        assertFalse(VisualCondition.contradicts("无人时告警", "画面中未出现人员"));
+        assertFalse(VisualCondition.contradicts("有人未戴安全帽时告警", "未检测到安全帽"));
+        assertFalse(VisualCondition.contradicts("出现人员时告警", "未检测到车辆，发现一名行人"));
+        assertFalse(VisualCondition.contradicts("出现人员时告警", "未检测到人员，随后有人进入"));
+        assertFalse(VisualCondition.contradicts("出现人员时告警", "未检测到人员佩戴安全帽"));
+        assertTrue(VisualCondition.prompt("有人", "单帧画面", null, false).contains("rejected"));
+    }
+
     @Test void jevUsesItsProbabilityWhileOtherModelsRequireAnAffirmativeVerdict() throws Exception {
         ObjectNode rule = draft().freeze(gpu(), providers);
         OpenAiVisionClient.VisionDecision decision = new OpenAiVisionClient.VisionDecision();

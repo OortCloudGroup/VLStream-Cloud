@@ -126,7 +126,7 @@ class CloudDeviceReviewTest {
         ObjectNode camera = json.createObjectNode().put("deviceId", "camera").put("name","门口").put("grantId","grant");
         run.put("scope", "env:single"); run.put("revision", 3); run.put("provider_id", -1L);
         run.put("model_name","vision"); run.put("prompt","门打开");
-        assertTrue(CloudVisionWorker.prompt(run, true).contains("保持原状不算命中"));
+        assertTrue(VisualCondition.prompt((String)run.get("prompt"), "无声短片", null, true).contains("保持原状不算命中"));
         OpenAiVisionClient.VisionDecision decision = new OpenAiVisionClient.VisionDecision();
         decision.setDecision("CONFIRMED"); decision.setConfidence(new BigDecimal("0.95"));
         try (VisionWindow window = new VisionWindow()) {
@@ -135,12 +135,19 @@ class CloudDeviceReviewTest {
             when(jdbc.queryForList(startsWith("SELECT matched"), eq("run"), eq("t"), eq("actor"), eq("env:single"),
                 eq(3), eq("lease"), anyLong()))
                 .thenReturn(Collections.singletonList(Collections.singletonMap("matched", (Object)0)))
+                .thenReturn(Collections.singletonList(Collections.singletonMap("matched", (Object)0)))
                 .thenReturn(Collections.singletonList(Collections.singletonMap("matched", (Object)1)));
             Files.write(window.clipPath(), new byte[]{1});
             Files.write(window.imagePath(), new byte[]{2});
             Files.write(window.clipPath().resolveSibling("ready"), "1700000000000".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             when(store.archive(any(), eq("run"), anyString(), anyString(), eq("camera"), anyLong(), anyString()))
                 .thenReturn("snapshot", "video");
+            run.put("prompt","出现人员时告警");
+            decision.setReason("画面中未出现人员");
+            direct.accept(run, "lease", camera, window, decision);
+            verifyNoInteractions(store, local);
+            run.put("prompt","门打开");
+            decision.setReason("门从关闭转为打开");
             direct.accept(run, "lease", camera, window, decision);
             direct.accept(run, "lease", camera, window, decision);
             verify(local).create(eq("t"), anyLong(), any());

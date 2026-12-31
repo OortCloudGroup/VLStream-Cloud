@@ -269,7 +269,7 @@ public class OpenAiVisionClient {
 		JSONObject fields = new JSONObject()
 			.set("reason", new JSONObject().set("type", "string"))
 			.set("decision", new JSONObject().set("type", "string")
-				.set("enum", new String[]{"confirmed", "rejected", "uncertain"}))
+				.set("enum", new String[]{"不满足", "满足", "证据不足"}))
 			.set("confidence", new JSONObject().set("type", "number").set("minimum", 0).set("maximum", 1));
 		JSONObject schema = new JSONObject().set("type", "object").set("properties", fields)
 			.set("required", new String[]{"reason", "decision", "confidence"}).set("additionalProperties", false);
@@ -288,7 +288,7 @@ public class OpenAiVisionClient {
 			throw failure;
 		}
 		try {
-			return parseDecision(raw);
+			return parseDecision(raw, true);
 		} catch (ServiceException invalid) {
 			// Do not expose arbitrary model output, even in background worker logs.
 			throw new LiveVisionFailure("内置视觉模型返回的判断格式无效", true);
@@ -684,10 +684,22 @@ public class OpenAiVisionClient {
 	}
 
 	VisionDecision parseDecision(String raw) {
+		return parseDecision(raw, false);
+	}
+
+	private VisionDecision parseDecision(String raw, boolean liveCondition) {
 		try {
 			String json = stripCodeFence(raw);
 			JSONObject value = JSONUtil.parseObj(json);
 			String decision = StringUtils.lowerCase(value.getStr("decision"));
+			// Only the built-in live schema asks about the condition in Chinese.
+			// Never infer a verdict from the confidence, free text or a substring of 不满足.
+			if (liveCondition) {
+				if ("满足".equals(decision)) decision = "confirmed";
+				else if ("不满足".equals(decision)) decision = "rejected";
+				else if ("证据不足".equals(decision)) decision = "uncertain";
+				else throw new ServiceException("内置视觉模型未明确回答告警条件");
+			}
 			if (!"confirmed".equals(decision) && !"rejected".equals(decision)
 				&& !"uncertain".equals(decision)) {
 				throw new ServiceException("大模型 decision 必须是 confirmed、rejected 或 uncertain");

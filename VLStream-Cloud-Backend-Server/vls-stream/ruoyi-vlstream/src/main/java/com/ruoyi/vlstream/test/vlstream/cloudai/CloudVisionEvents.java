@@ -44,6 +44,8 @@ public class CloudVisionEvents {
         if (locked.isEmpty()) return;
         boolean matched = CloudVisionRules.flag(locked.get(0).get("matched"));
         String decision = outcome(result, ((Number) rule.getOrDefault("confidence_percent", 80)).intValue());
+        if ("CONFIRMED".equals(decision) && VisualCondition.contradicts((String)rule.get("prompt"), result.getReason()))
+            decision = "UNCERTAIN";
         Long eventId = null;
         if ("CONFIRMED".equals(decision) && !matched) {
             eventId = publish(rule, camera, window, result);

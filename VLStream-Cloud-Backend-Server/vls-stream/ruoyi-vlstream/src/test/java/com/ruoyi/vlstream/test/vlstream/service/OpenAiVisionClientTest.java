@@ -95,12 +95,21 @@ class OpenAiVisionClientTest {
                 .putInt(20).put("hdlr".getBytes(StandardCharsets.US_ASCII)).putLong(0)
                 .put("vide".getBytes(StandardCharsets.US_ASCII))
                 .putInt(9).put("mdat".getBytes(StandardCharsets.US_ASCII)).put((byte) 1).array();
+            answer.set("{\"reason\":\"可见人员\",\"decision\":\"满足\",\"confidence\":0.97}");
             assertEquals("CONFIRMED", client.reviewLiveVideo(provider, "watch", clip).getDecision());
             JSONObject format = request.get().getJSONObject("response_format");
             assertEquals("json_schema", format.getStr("type"));
             JSONObject schema = format.getJSONObject("json_schema").getJSONObject("schema");
             assertEquals(3, schema.getJSONArray("required").size());
-            assertEquals(3, schema.getJSONObject("properties").getJSONObject("decision").getJSONArray("enum").size());
+            assertEquals(Arrays.asList("不满足", "满足", "证据不足"),
+                schema.getJSONObject("properties").getJSONObject("decision").getJSONArray("enum").toList(String.class));
+            answer.set("{\"reason\":\"未检测到人员\",\"decision\":\"不满足\",\"confidence\":1}");
+            assertEquals("REJECTED", client.reviewLiveVideo(provider, "watch", clip).getDecision());
+            answer.set("{\"reason\":\"遮挡\",\"decision\":\"证据不足\",\"confidence\":1}");
+            assertEquals("UNCERTAIN", client.reviewLiveVideo(provider, "watch", clip).getDecision());
+            assertThrows(ServiceException.class, () -> client.parseDecision(answer.get()));
+            answer.set("{\"reason\":\"画面清晰\",\"decision\":\"confirmed\",\"confidence\":1}");
+            assertThrows(OpenAiVisionClient.LiveVisionFailure.class, () -> client.reviewLiveVideo(provider, "watch", clip));
             client.testVideo(provider, "describe", clip);
             assertFalse(request.get().containsKey("response_format"));
             answer.set("private-invalid-response");
