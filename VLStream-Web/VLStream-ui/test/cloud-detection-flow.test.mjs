@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import {
   ALLOWED_STEP_KINDS, FLOW_DEFAULTS, areaRatioToPercent, buildDeviceReviewPayload, buildFlowPayload,
   createDraftStep, distinctSmallModelIds, hydrateDeviceReview, hydrateInitialForm, hydrateInitialSteps, insertStepAt,
-  isBackgroundClassLabel, moveStep, percentToAreaRatio, providersByKind, removeStepAt, serializeFlowSteps, sourceSettingErrors,
-  stepSettingErrors, suggestedFlowName, validateFlow, validateDeviceReview
+  isBackgroundClassLabel, isFeedbackFrame, moveStep, percentToAreaRatio, providersByKind, removeStepAt, serializeFlowSteps, sourceSettingErrors,
+  stepSettingErrors, suggestedFlowName, validateFlow, validateDeviceReview, validateStep,
+  passagePatch, hasPassage, passageRules, reconcileSteps, MAX_PROMPT_LENGTH
 } from '../src/views/DecisionAI/cloudAi/cloudFlowState.mjs'
 import { cloneReviewFlow } from '../src/utils/deviceReview.mjs'
 
@@ -36,6 +37,7 @@ test('ordered repeated model steps keep exact identifiers, alert preferences and
   const payload = buildFlowPayload({ form: { ...FLOW_DEFAULTS, name: ' 测试 ' }, cameras: ['grant'], operationId: 'new', steps,
     models, providers, enabled: true, revision: 7, isEdit: true })
   assert.equal('nodeId' in payload, false)
+  assert.equal('detectionMode' in payload, false)
   assert.equal(payload.revision, 7)
   assert.equal(payload.steps[0].prompt, '已有人吗')
   assert.equal(payload.steps[2].modelId, primary.modelId)
@@ -96,9 +98,24 @@ test('new edges always continue, including prepending, reordering and extending 
   assert.equal(hydrateDeviceReview({ steps: [steps[1]] }).steps[0].when, 'HIT')
 })
 
+test('only direct video flows choose between the latest segment and the ordered queue', () => {
+  const steps = [createDraftStep('VISION', { providerId: '5', prompt: '出现人员' })]
+  const draft = { steps, models, providers, cameras: ['grant'], operationId: 'new', enabled: true }
+  const form = hydrateInitialForm({})
+  const payload = buildFlowPayload({ ...draft, form })
+  assert.equal(payload.detectionMode, 'REALTIME')
+  assert.equal(hydrateInitialForm({ ...payload, id: 'stored' }).detectionMode, 'REALTIME')
+  assert.equal(hydrateInitialForm({ id: 'old', steps }).detectionMode, 'COMPLETE')
+  form.detectionMode = 'COMPLETE'
+  const ordered = buildFlowPayload({ ...draft, form, isEdit: true, revision: 3 })
+  assert.equal(ordered.detectionMode, 'COMPLETE')
+  assert.equal(hydrateInitialForm({ ...ordered, id: 'stored' }).detectionMode, 'COMPLETE')
+  assert.equal('detectionMode' in buildDeviceReviewPayload({ ...draft, form }), false)
+})
+
 test('automatic defaults require no advanced inputs and preserve custom source and node settings', () => {
-  assert.deepEqual(hydrateInitialForm({}), { name: '', sampleFps: 1, preSeconds: 5, postSeconds: 10 })
-  const form = { name: '夜间巡查', sampleFps: 0.4, preSeconds: 0, postSeconds: 18 }
+  assert.deepEqual(hydrateInitialForm({}), { name: '', detectionMode: 'REALTIME', sampleFps: 1, preSeconds: 5, postSeconds: 10 })
+  const form = { name: '夜间巡查', detectionMode: 'COMPLETE', sampleFps: 0.4, preSeconds: 0, postSeconds: 18 }
   assert.deepEqual(hydrateInitialForm({ id: 'stored', ...form }), form)
   for (const kind of ALLOWED_STEP_KINDS) {
     const step = createDraftStep(kind)
@@ -162,6 +179,42 @@ test('geometry fixes the first edge, allows any later models and survives editin
   assert.equal('lineCrossing' in serializeFlowSteps(steps, [], providers, { isDeviceMode: true })[0], false)
 })
 
+test('only the drawn member is updated, and a secondary line still gates review after reloading', () => {
+  const rows = ['0', '2'].map(modelId => ({ kind: 'SMALL', modelId, classes: [3] }))
+  const steps = hydrateInitialSteps({ id: 'a', steps: [
+    { ...rows[0], models: rows }, { kind: 'VISION', providerId: '5', prompt: '过线', when: 'ALWAYS' }
+  ] })
+  const line = { ax: 0, ay: .6, bx: 1, by: .6, classId: 1, positiveIn: true }
+  Object.assign(steps[0], passagePatch(steps[0], 1, line))
+  assert.ok(hasPassage(steps[0]))
+  assert.equal(reconcileSteps(steps)[1].when, 'HIT')
+  assert.equal(moveStep(steps, 1, 0), steps)
+  const payload = serializeFlowSteps(steps, [], providers)
+  assert.equal(payload[1].when, 'HIT')
+  assert.deepEqual(payload[0].models[0].classes, [3])
+  assert.deepEqual(payload[0].models[1].classes, [])
+  assert.equal(payload[0].models[0].lineCrossing, undefined)
+  const edited = hydrateInitialSteps({ id: 'a', steps: payload })[0]
+  Object.assign(edited, passagePatch(edited, 0, { ...line, ay: .4 }))
+  assert.deepEqual(passageRules(edited).map(item => item.ay), [.4, .6])
+  Object.assign(edited, passagePatch(edited, 1, null))
+  assert.deepEqual(passageRules(edited).map(item => item.ay), [.4])
+})
+
+test('long conditions are validated per model in both cloud and device review', () => {
+  assert.equal(MAX_PROMPT_LENGTH, 2000)
+  for (const provider of providers) {
+    const step = createDraftStep(provider.kind, { providerId: provider.id, prompt: '人'.repeat(2000) })
+    for (const isDeviceMode of [true, false]) {
+      assert.equal(serializeFlowSteps([step], [], providers, { isDeviceMode })[0].prompt, step.prompt)
+    }
+    const ctx = { providers: [{ ...provider, available: true }], canReview: true, providersLoaded: true }
+    assert.doesNotMatch(validateStep(step, 0, ctx).join(), /判断条件/)
+    step.prompt += '车'
+    assert.match(validateStep(step, 0, ctx, (key, params) => key.replace('{max}', params?.max)).join(), /2000/)
+  }
+})
+
 test('converting an old detector transfers the automatic alert to the last review only', () => {
   const steps = hydrateInitialSteps({ id: 'old', legacyBinding: true, steps: [
     { kind: 'SMALL', modelId: '0', lineCrossing: { ax: .1 }, alert: true }
@@ -173,4 +226,41 @@ test('converting an old detector transfers the automatic alert to the last revie
   chain[0]._alertTouched = true
   chain[0].alert = true
   assert.deepEqual(insertStepAt(chain, 2, 'JEV', { isCreateMode: true }).steps.map(s => s.alert), [true, false, true])
+})
+
+test('same-kind groups preserve independent settings, link, alert and exact ids in both editors', () => {
+  const rows = [
+    { kind: 'SMALL', ...primary, classes: [0], confidence: 0.44 },
+    { kind: 'SMALL', ...semantic, classes: [1], minAreaRatio: 0.05, confidence: 0.73 }
+  ]
+  const small = { ...rows[0], match: 'ALL', models: rows, alert: false }
+  const pair = ['9207199254740993', '9207199254740994'].map((providerId, i) => ({
+    kind: 'JEV', providerId, confidence: i ? 0.88 : 0.75, prompt: i ? '条件乙' : '条件甲'
+  }))
+  const flow = { id: 'id', steps: [small, { ...pair[0], when: 'HIT', models: pair, alert: true }] }
+  for (const isDeviceMode of [false, true]) {
+    const steps = isDeviceMode ? hydrateDeviceReview(flow).steps : hydrateInitialSteps(flow)
+    assert.deepEqual([...distinctSmallModelIds(steps)], [primary.modelId, semantic.modelId])
+    const saved = serializeFlowSteps(steps, models, providers, { isDeviceMode })
+    assert.deepEqual(saved.map(item => item.match), ['ALL', 'ANY'])
+    assert.equal(saved[0].models[1].minAreaRatio, 0.05)
+    assert.deepEqual(saved[0].models.map(item => item.classes), [[0], [1]])
+    assert.deepEqual(saved[1].models.map(item => item.prompt), ['条件甲', '条件乙'])
+    assert.deepEqual(saved[1].models.map(item => item.providerId), pair.map(item => item.providerId))
+    assert.ok(saved[1].models.every(item => item.when === 'HIT' && item.alert && !item.models))
+    steps[1].others[0].prompt = ''
+    assert.match(validateStep(steps[1], 1, { providers, canReview: true, providersLoaded: true }).join(), /判断条件/)
+    steps[1].others[0].providerId = pair[0].providerId
+    assert.match(validateStep(steps[1], 1, {}).join(), /重复/)
+  }
+})
+
+test('preview of a nearby frame is never the picture of the reported hit', () => {
+  const burst = { frames: 2, capturedAt: 9010, feedbackAt: 9200, previewAt: 9010 }
+  assert.equal(isFeedbackFrame(burst), false)
+  assert.equal(isFeedbackFrame({ ...burst, previewAt: 9200 }), true)
+  assert.equal(isFeedbackFrame({ frames: 0, capturedAt: 9010, previewAt: 9010 }), false)
+  assert.equal(isFeedbackFrame({ frames: 18, capturedAt: 9010, previewAt: 9010 }), true)
+  assert.equal(isFeedbackFrame({ frames: 18, capturedAt: 9010, previewAt: 9000 }), false)
+  assert.equal(isFeedbackFrame({ frames: 1, capturedAt: 9010 }), false)
 })

@@ -53,6 +53,10 @@ export const cloudDevice = {
   save: data => call(request, { url: '/cloud-device/bindings', method: 'post', data }),
   toggle: row => call(request, { url: `/cloud-device/bindings/${encodeURIComponent(row.id)}/enabled`, method: 'put', data: { revision: row.revision, enabled: !row.enabled } }),
   deleteBinding: row => call(request, { url: `/cloud-device/bindings/${encodeURIComponent(row.id)}`, method: 'delete', params: { revision: row.revision } }),
+  samplePreview: (id, sample) => call(request, {
+    url: '/cloud-device/flows/' + encodeURIComponent(id) + '/samples/' + encodeURIComponent(sample) + '/preview'
+  }),
+  samples: (id, params) => call(request, { url: '/cloud-device/flows/' + encodeURIComponent(id) + '/samples', params }),
   flows: params => call(request, { url: '/cloud-device/flows', params }),
   flowModels: (refresh = false, includePreset = false) => call(request, { url: '/cloud-device/flows/models', method: 'post', params: { refresh, includePreset }, timeout: 240000 }),
   flowCompute: () => call(request, { url: '/cloud-device/flows/compute' }),

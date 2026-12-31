@@ -50,7 +50,7 @@ export const MAX_STEPS = 32
 export const MAX_DEVICE_REVIEW_STEPS = 31
 export const MAX_SMALL_WEIGHTS = 16
 export const MAX_BATCH_CAMERAS = 20
-export const MAX_PROMPT_LENGTH = 400
+export const MAX_PROMPT_LENGTH = 2000
 export const MIN_CONFIDENCE = 0.01
 export const MAX_CONFIDENCE = 1
 export const MIN_AREA_RATIO = 0
@@ -71,6 +71,7 @@ export const MAX_POST_SECONDS = 120
 export const UNIFIED_DEVICE_ALERT_HINT = '任一开启告警的步骤命中，原事件只入库一次。'
 
 export const FLOW_DEFAULTS = Object.freeze({
+  detectionMode: 'REALTIME',
   sampleFps: 1,
   preSeconds: 5,
   postSeconds: 10
@@ -265,6 +266,10 @@ export function createDraftStep(kind, overrides = {}) {
   }
   return {
     _key: overrides._key || nextStepKey(),
+    ...(overrides.models?.length > 1 ? {
+      match: overrides.match === 'ALL' ? 'ALL' : 'ANY',
+      others: overrides.models.slice(1).map(item => createDraftStep(safeKind, item))
+    } : {}),
     _alertTouched: Boolean(overrides._alertTouched),
     kind: safeKind,
     modelId: isSmall ? normalizeModelId(overrides.modelId) : '',
@@ -291,7 +296,7 @@ export function createDraftStep(kind, overrides = {}) {
 export function reconcileSteps(steps, options = {}) {
   const { isCreateMode = false, isDeviceMode = false } = options
   return steps.map((step, index) => {
-    const triggered = !isDeviceMode && Boolean(steps[index - 1]?.lineCrossing)
+    const triggered = !isDeviceMode && hasPassage(steps[index - 1])
     const nextWhen = triggered ? 'HIT'
       : (!isDeviceMode && index === 0) || step._triggered ? 'ALWAYS' : incomingRule(step.when)
     let nextAlert = Boolean(step.alert)
@@ -312,7 +317,7 @@ export function insertStepAt(steps, slotIndex, kind, options = {}) {
     deviceAlert = false
   } = options
   const maxSteps = isDeviceMode ? MAX_DEVICE_REVIEW_STEPS : MAX_STEPS
-  if (steps.length >= maxSteps || (steps[0]?.lineCrossing && slotIndex <= 0)) return { steps, inserted: null }
+  if (steps.length >= maxSteps || (hasPassage(steps[0]) && slotIndex <= 0)) return { steps, inserted: null }
 
   const clamped = Math.max(0, Math.min(steps.length, slotIndex))
   const isSmall = kind === 'SMALL'
@@ -337,7 +342,7 @@ export function insertStepAt(steps, slotIndex, kind, options = {}) {
 
 export function moveStep(steps, fromIndex, toIndex, options = {}) {
   const { isCreateMode = false, isDeviceMode = false } = options
-  if (steps[0]?.lineCrossing && (fromIndex === 0 || toIndex === 0)) return steps
+  if (hasPassage(steps[0]) && (fromIndex === 0 || toIndex === 0)) return steps
   if (fromIndex < 0 || fromIndex >= steps.length) return steps
   if (toIndex < 0 || toIndex >= steps.length || fromIndex === toIndex) return steps
   const next = [...steps]
@@ -395,15 +400,12 @@ export function hydrateTargets(flow, rawTargets) {
 export function hydrateInitialForm(flow) {
   const isEdit = flow?.id != null && flow.id !== ''
   if (!isEdit) {
-    return {
-      name: '',
-      sampleFps: FLOW_DEFAULTS.sampleFps,
-      preSeconds: FLOW_DEFAULTS.preSeconds,
-      postSeconds: FLOW_DEFAULTS.postSeconds
-    }
+    return { name: '', ...FLOW_DEFAULTS }
   }
   return {
     name: String(flow.name || ''),
+    // Pre-existing direct flows use the original ordered queue until explicitly changed.
+    detectionMode: hasSmallSteps(flow.steps || []) || flow.detectionMode === 'REALTIME' ? 'REALTIME' : 'COMPLETE',
     sampleFps: Number.isFinite(Number(flow.sampleFps)) ? Number(flow.sampleFps) : FLOW_DEFAULTS.sampleFps,
     preSeconds: Number.isInteger(Number(flow.preSeconds)) ? Number(flow.preSeconds) : FLOW_DEFAULTS.preSeconds,
     postSeconds: Number.isInteger(Number(flow.postSeconds)) ? Number(flow.postSeconds) : FLOW_DEFAULTS.postSeconds
@@ -416,7 +418,9 @@ export function hydrateInitialSteps(flow) {
     const mapped = flow.steps
       .filter(item => item && ALLOWED_STEP_KINDS.includes(item.kind))
       .map(item => createDraftStep(item.kind, {
-        modelId: item.modelId,
+        models: item.models,
+      match: item.match,
+      modelId: item.modelId,
         providerId: item.providerId,
         modelName: item.modelName,
         annotationType: item.annotationType,
@@ -443,6 +447,8 @@ export function hydrateDeviceReview(reviewFlow) {
   const mapped = rawSteps
     .filter(item => item && ALLOWED_STEP_KINDS.includes(item.kind))
     .map(item => createDraftStep(item.kind, {
+      models: item.models,
+      match: item.match,
       modelId: item.modelId,
       providerId: item.providerId,
       modelName: item.modelName,
@@ -466,9 +472,42 @@ export function hasSmallSteps(steps) {
   return steps.some(step => step.kind === 'SMALL')
 }
 
+// The first member stays at the root so existing single-model drafts and saved flows round-trip.
+export function stepMembers(step) {
+  return step ? [step, ...(step.others || [])] : []
+}
+
+// Saved nodes expose models; editor drafts keep the first member at the root.
+export function passageRules(step) {
+  const members = step?.models?.length ? step.models : stepMembers(step)
+  return members.map(member => member.lineCrossing).filter(Boolean)
+}
+
+export function hasPassage(step) {
+  return passageRules(step).length > 0
+}
+
+export function passageSummary(step, t) {
+  const rules = passageRules(step)
+  const lines = rules.filter(rule => rule.ax != null).length
+  const zones = rules.reduce((sum, rule) => sum + (rule.zones?.length || 0), 0)
+  return [lines === 1 ? t('双向过线') : lines ? t('{count} 条计数线', { count: lines }) : '',
+    zones ? t('{count} 个区域', { count: zones }) : ''].filter(Boolean).join(' · ')
+}
+
+export function passagePatch(node, index, lineCrossing) {
+  const patch = { lineCrossing, classes: [] }
+  if (index === 0) return patch
+  return { others: node.others.map((item, i) => i + 1 === index ? { ...item, ...patch } : item) }
+}
+
+export function memberId(step) {
+  return normalizeModelId(step.kind === 'SMALL' ? step.modelId : step.providerId)
+}
+
 export function distinctSmallModelIds(steps) {
   const set = new Set()
-  for (const step of steps) {
+  for (const step of steps.flatMap(stepMembers)) {
     if (step.kind === 'SMALL') {
       const id = normalizeModelId(step.modelId)
       if (id) set.add(id)
@@ -534,6 +573,15 @@ export function getKindInsertState(kind, ctx, t = value => value) {
 }
 
 export function validateStep(step, index, ctx, t = value => value) {
+  if (!step.others?.length) return validateMember(step, index, ctx, t)
+  const members = stepMembers(step)
+  if (members.some(item => item.kind !== step.kind)) return [t('同一节点只能选择同类模型')]
+  if (new Set(members.map(memberId)).size !== members.length) return [t('同一节点不可重复选择模型')]
+  return members.flatMap(item => validateMember({ ...item, reportInterval: step.reportInterval }, index, ctx, t)
+    .map(error => [item.modelName || memberId(item), error].join(' · ')))
+}
+
+function validateMember(step, index, ctx, t) {
   const errors = []
   if (!ALLOWED_STEP_KINDS.includes(step.kind)) {
     errors.push(t('不支持的节点类型'))
@@ -676,12 +724,12 @@ export function validateFlow({ form, steps, targets, ctx, t = value => value }) 
     flowErrors.push(t('单个流程最多支持 {max} 个节点', { max: MAX_STEPS }))
   }
 
-  const trigger = steps[0]?.lineCrossing
-  if (steps.some((step, index) => step.lineCrossing && (index !== 0 || targets.length !== 1 ||
-    resolveStepAnnotationType(step, ctx.models) !== 'object_detection'))) {
+  if (steps.some((step, index) => stepMembers(step).some(item => item.lineCrossing && (index !== 0 || targets.length !== 1 ||
+    resolveStepAnnotationType(item, ctx.models) !== 'object_detection')))) {
     flowErrors.push(t('请在单台摄像机的首个目标检测节点画线或画区域'))
   }
-  if (trigger && trigger.ax == null && !trigger.zones?.some(zone => zone.alerts) && (steps.length > 1 || steps[0].alert)) {
+  if (passageRules(steps[0]).some(trigger => trigger.ax == null && !trigger.zones?.some(zone => zone.alerts)) &&
+      (steps.length > 1 || steps[0].alert)) {
     flowErrors.push(t('请至少选择一个区域触发流程，或绘制计数线'))
   }
 
@@ -779,10 +827,18 @@ export function validateDeviceReview({ deviceModel, steps, ctx, t = value => val
 
 export function serializeFlowSteps(steps, models, providers, options = {}) {
   const { isDeviceMode = false } = options
-  return steps.map((step, index) => {
+  return steps.map((node, index) => {
+    const members = stepMembers(node).map(item => serializeMember({ ...item, when: node.when,
+      alert: node.alert, reportInterval: node.reportInterval }, index))
+    return members.length === 1 ? members[0] : {
+      ...members[0], match: node.match === 'ALL' ? 'ALL' : 'ANY', models: members
+    }
+  })
+
+  function serializeMember(step, index) {
     const when = !isDeviceMode && index === 0
       ? 'ALWAYS'
-      : !isDeviceMode && steps[index - 1]?.lineCrossing ? 'HIT' : incomingRule(step.when)
+      : !isDeviceMode && hasPassage(steps[index - 1]) ? 'HIT' : incomingRule(step.when)
     const confidence = Number(Number(step.confidence).toFixed(2))
     const alert = Boolean(step.alert)
     const intervalPart = isDeviceMode ? {} : { reportInterval: Math.trunc(Number(step.reportInterval)) }
@@ -831,7 +887,7 @@ export function serializeFlowSteps(steps, models, providers, options = {}) {
       when,
       alert
     }
-  })
+  }
 }
 
 export function buildFlowPayload({ form, steps, enabled, operationId, cameras, revision, isEdit, models, providers }) {
@@ -845,6 +901,7 @@ export function buildFlowPayload({ form, steps, enabled, operationId, cameras, r
     postSeconds: Math.trunc(Number(form.postSeconds)),
     steps: serializeFlowSteps(steps, models, providers, { isDeviceMode: false })
   }
+  if (!hasSmallSteps(steps)) payload.detectionMode = form.detectionMode || FLOW_DEFAULTS.detectionMode
   if (isEdit) {
     payload.revision = revision
   }
@@ -856,4 +913,10 @@ export function buildDeviceReviewPayload({ deviceAlert, steps, models, providers
     deviceAlert: Boolean(deviceAlert),
     steps: serializeFlowSteps(steps, models, providers, { isDeviceMode: true })
   }
+}
+
+// A camera slot is shared. A later hit within one second may have no saved picture of its own.
+export function isFeedbackFrame(record) {
+  const point = Number(record.feedbackAt ?? record.capturedAt)
+  return point > 0 && Number(record.previewAt) === point && Number(record.frames) > 0
 }

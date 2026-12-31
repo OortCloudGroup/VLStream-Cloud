@@ -35,7 +35,7 @@
     </section>
     <template #footer>
       <div class="picker-footer">
-        <span :class="{ excess: selection.length > 20 }">{{ $tp('已选 {count} 台', { count: selection.length }) }} / 20</span>
+        <span v-if="selection.length > 0" :class="{ excess: selection.length > 20 }">{{ $tp('已选 {count} 台', { count: selection.length }) }} / 20</span>
         <el-button v-if="selection.length" link type="primary" :disabled="saving" @click="table.clearSelection()">{{ $tp('清空选择') }}</el-button>
         <el-button class="cancel" :disabled="saving" @click="emit('close')">{{ $tp('取消') }}</el-button>
         <el-button type="primary" :loading="saving" :disabled="!selection.length || selection.length > 20 || loading" @click="save">

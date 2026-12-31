@@ -12,7 +12,7 @@
         v-if="activeCamera"
         :key="cameraKey(activeCamera)"
         ref="workspaceRef"
-        :camera="activeCamera"
+        v-model:camera="activeCamera"
         :protocols="protocols"
         :can-review="canReview"
         :flow-editor-open="!!editingFlow"
@@ -332,6 +332,7 @@
 
     <!-- Flow Editor (implemented independently in CloudFlowEditor.vue) -->
     <CloudFlowEditor
+      :configured-steps="workspaceRef?.configuredSteps || []"
       v-if="editingFlow"
       :targets="flowTargets"
       :flow="editingFlow"

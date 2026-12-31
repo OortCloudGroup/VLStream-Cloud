@@ -11,7 +11,7 @@
       </div>
     </el-form-item>
     <el-form-item :label="$tp('告警条件')" required>
-      <el-input v-model="form.prompt" type="textarea" :aria-label="$tp('告警条件')" :rows="4" maxlength="400" show-word-limit
+      <el-input v-model="form.prompt" type="textarea" :aria-label="$tp('告警条件')" :rows="4" :maxlength="MAX_PROMPT_LENGTH" show-word-limit
         :placeholder="$tp('例如，有人从门外进入房间时告警。')" />
     </el-form-item>
     <section class="watch-summary">
@@ -63,6 +63,7 @@ import { ElMessage } from 'element-plus'
 import { VideoCamera } from '@element-plus/icons-vue'
 import { translatePhrase as t } from '@/i18n'
 import { cloudDevice } from '@/api/cloudDevice'
+import { MAX_PROMPT_LENGTH } from './cloudFlowState.mjs'
 import { cloudError } from '@/api/cloudAi'
 import { getReviewOptions } from '@/api/llmReview'
 import { authManager } from '@/utils/auth'

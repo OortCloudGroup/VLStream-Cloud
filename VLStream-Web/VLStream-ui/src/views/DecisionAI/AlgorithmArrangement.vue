@@ -7,7 +7,11 @@
             <strong>{{ $tp('算法配置') }}</strong>
           </div>
           <div class="toolbar-actions">
-            <span class="selected-count" :class="{ active: selectedDevices.length > 0 && selectedDevices.length <= 20, over: selectedDevices.length > 20 }">
+            <span
+              v-if="selectedDevices.length > 0"
+              class="selected-count"
+              :class="{ active: selectedDevices.length <= 20, over: selectedDevices.length > 20 }"
+            >
               {{ $tp('已选') }} {{ selectedDevices.length }}/20
             </span>
             <el-button
@@ -191,7 +195,10 @@ function configure(rows, batch = false) {
   if (!identityCurrent() || !rows.length || rows.length > 20) return
   submittedInDrawer.value = false
   batchDeployment.value = batch
-  targets.value = rows.map(row => ({ ...row }))
+  targets.value = rows.map(row => {
+    const inventory = canReadModels.value && row.online && liveModels.value.get(row.deviceId)
+    return inventory ? { ...row, reportedModels: inventory } : { ...row }
+  })
   showDeployment.value = true
 }
 async function playDevice(device) {

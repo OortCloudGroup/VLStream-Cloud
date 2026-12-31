@@ -183,6 +183,9 @@ import {
   createUuid,
   distinctSmallModelIds,
   findSmallModel,
+  hasPassage,
+  passagePatch,
+  stepMembers,
   hydrateDeviceReview,
   hydrateInitialForm,
   hydrateInitialSteps,
@@ -206,6 +209,7 @@ import {
 
 const props = defineProps({
   targets: { type: Array, default: () => [] },
+  configuredSteps: { type: Array, default: () => [] },
   flow: { type: Object, default: () => ({}) },
   canReview: { type: Boolean, default: false },
   deviceModel: { type: Object, default: null },
@@ -298,11 +302,7 @@ const activeSelectedStep = computed(() =>
   steps.value.find(step => step._key === selectedKey.value) || null
 )
 
-const activeSmallModelId = computed(() => {
-  const step = activeSelectedStep.value
-  if (!step || step.kind !== 'SMALL') return ''
-  return normalizeModelId(step.modelId)
-})
+const activeSmallModelId = ref('')
 
 const cameraSummaryLabel = computed(() => {
   if (!cameraTargets.value.length) return t('未选择摄像机')
@@ -386,11 +386,12 @@ const canvasEvents = {
   move: handleMove,
   remove: handleRemove,
   'toggle-when': handleToggleWhen,
-  'retry-providers': loadProviders,
+  'retry-providers': () => loadProviders(),
   'retry-models': () => loadFlowModels(true)
 }
 
 const inspectorProps = computed(() => ({
+  configuredSteps: props.configuredSteps,
   isDeviceMode: isDeviceMode.value,
   deviceModel: props.deviceModel,
   deviceAlert: deviceAlert.value,
@@ -427,8 +428,9 @@ const inspectorEvents = {
   'update-target-stream': handleUpdateTargetStream,
   'retry-stream': retryTargetStream,
   'retry-models': () => loadFlowModels(true),
+  'focus-model': modelId => { activeSmallModelId.value = modelId },
   'retry-labels': modelId => loadSmallModelLabels(modelId, { force: true }),
-  'retry-providers': loadProviders
+  'retry-providers': () => loadProviders()
 }
 
 async function loadTargetStream(target) {
@@ -582,28 +584,71 @@ async function loadSmallModelLabels(modelId, { force = false } = {}) {
   }
 }
 
-async function loadFlowModels(force = false) {
-  if (smallModelsLoading.value && !force) return
+let smallModelInFlight = false
+let providerInFlight = false
+let lastCatalogRefreshAt = 0
+let catalogRefreshTimer = null
+const CATALOG_AUTO_REFRESH_MS = 15000
+const CATALOG_FOCUS_COOLDOWN_MS = 3000
+
+function catalogModelsSignature(list) {
+  return JSON.stringify((list || []).map(item => [
+    item.modelId,
+    item.name,
+    item.trainingId,
+    item.trainingName,
+    item.version,
+    item.annotationType,
+    item.source,
+    item.available,
+    item.reason,
+    item.labels || null
+  ]))
+}
+
+function catalogProvidersSignature(list) {
+  return JSON.stringify((list || []).map(item => [
+    item.id,
+    item.kind,
+    item.name,
+    item.modelName,
+    item.mediaCapability,
+    item.available,
+    item.reason,
+    item.visionProvider
+  ]))
+}
+
+async function loadFlowModels(force = false, options = {}) {
+  const silent = Boolean(options?.silent)
+  if (silent && (smallModelsLoading.value || smallModelInFlight || saving.value)) return
+  if (!silent && smallModelsLoading.value && !force) return
   if (!isActive()) return
   const seq = ++smallModelSeq
-  if (force) {
+  smallModelInFlight = true
+  lastCatalogRefreshAt = Date.now()
+  if (force && !silent) {
     smallLabelSeq += 1
     smallLabelsLoading.value = false
     smallLabelsError.value = ''
   }
-  smallModelsLoading.value = true
-  smallModelsError.value = ''
+  if (!silent) {
+    smallModelsLoading.value = true
+    smallModelsError.value = ''
+  }
   try {
     if (!isDeviceMode.value) {
-      computeNotice.value = ''
+      if (!silent) computeNotice.value = ''
       cloudDevice.flowCompute().then(info => {
-        if (isActive() && seq === smallModelSeq) computeNotice.value = info?.notice || ''
+        if (!isActive() || seq !== smallModelSeq) return
+        const nextNotice = info?.notice || ''
+        if (nextNotice !== computeNotice.value) computeNotice.value = nextNotice
       }).catch(() => { /* Activation rechecks admission. A failed preview never blocks the editor. */ })
     }
     const data = await cloudDevice.flowModels(force, !isDeviceMode.value)
     if (!isActive() || seq !== smallModelSeq) return
     const prevById = new Map(models.value.map(item => [normalizeModelId(item.modelId), item]))
-    if (force) {
+    if (force && !silent) {
       freshlyLoadedLabelIds.clear()
       staleFallbackLabelIds.clear()
     }
@@ -619,32 +664,41 @@ async function loadFlowModels(force = false) {
       if (incomingLabels) {
         staleFallbackLabelIds.delete(id)
         freshlyLoadedLabelIds.add(id)
-      } else if (force && prevModel?.labels) {
+      } else if (force && !silent && prevModel?.labels) {
         staleFallbackLabelIds.add(id)
       }
       normalizedList.push(normalized)
     }
-    models.value = normalizedList
+    const changed = !smallModelsLoaded.value ||
+      catalogModelsSignature(normalizedList) !== catalogModelsSignature(models.value)
+    if (changed) {
+      models.value = normalizedList
+      syncSmallStepsFromCatalog()
+    }
     smallModelsLoaded.value = true
-    syncSmallStepsFromCatalog()
+    smallModelsError.value = ''
     if (activeSmallModelId.value && !freshlyLoadedLabelIds.has(activeSmallModelId.value)) {
       loadSmallModelLabels(activeSmallModelId.value, { force: false })
     }
   } catch (e) {
     if (!isActive() || seq !== smallModelSeq) return
+    if (silent && smallModelsLoaded.value) return
     if (!smallModelsLoaded.value) {
       models.value = []
     }
     smallModelsError.value = cloudError(e)
   } finally {
-    if (!disposed && seq === smallModelSeq) {
+    if (seq === smallModelSeq) {
+      smallModelInFlight = false
+    }
+    if (!disposed && seq === smallModelSeq && !silent) {
       smallModelsLoading.value = false
     }
   }
 }
 
 function syncSmallStepsFromCatalog() {
-  steps.value = steps.value.map(step => {
+  const sync = step => {
     if (step.kind !== 'SMALL') return step
     const id = normalizeModelId(step.modelId)
     if (!id) return step
@@ -678,7 +732,9 @@ function syncSmallStepsFromCatalog() {
       annotationType: nextAnnotationType,
       minAreaRatio: nextMinAreaRatio
     }
-  })
+  }
+  steps.value = steps.value.map(step => step.others?.length
+    ? { ...sync(step), others: step.others.map(sync) } : sync(step))
 }
 
 watch(activeSmallModelId, modelId => {
@@ -694,33 +750,61 @@ watch(activeSmallModelId, modelId => {
   }
 })
 
-async function loadProviders() {
+async function loadProviders(options = {}) {
+  const silent = Boolean(options?.silent)
   if (!props.canReview) {
     providerSeq += 1
+    providerInFlight = false
     providers.value = []
     providerError.value = ''
     providerLoading.value = false
     return
   }
+  if (silent && (providerLoading.value || providerInFlight || saving.value)) return
+  if (!isActive()) return
   const seq = ++providerSeq
-  providerLoading.value = true
-  providerError.value = ''
+  providerInFlight = true
+  lastCatalogRefreshAt = Date.now()
+  if (!silent) {
+    providerLoading.value = true
+    providerError.value = ''
+  }
   try {
     const data = await cloudDevice.flowProviders()
     if (!isActive() || seq !== providerSeq) return
     const list = Array.isArray(data) ? data : []
-    providers.value = list
+    const nextProviders = list
       .filter(item => item && ALLOWED_STEP_KINDS.includes(item.kind) && item.kind !== 'SMALL')
       .map(item => ({ ...item, id: String(item.id) }))
+    if (!silent || catalogProvidersSignature(nextProviders) !== catalogProvidersSignature(providers.value)) {
+      providers.value = nextProviders
+    }
+    providerError.value = ''
   } catch (e) {
     if (!isActive() || seq !== providerSeq) return
+    if (silent && providers.value.length > 0) return
     providers.value = []
     providerError.value = cloudError(e)
   } finally {
-    if (!disposed && seq === providerSeq) {
+    if (seq === providerSeq) {
+      providerInFlight = false
+    }
+    if (!disposed && seq === providerSeq && !silent) {
       providerLoading.value = false
     }
   }
+}
+
+function silentRefreshCatalog() {
+  if (disposed || saving.value || globalThis.document?.hidden || !isActive()) return
+  loadFlowModels(false, { silent: true })
+  if (props.canReview) loadProviders({ silent: true })
+}
+
+function handleWindowFocusOrVisible() {
+  if (globalThis.document?.hidden) return
+  if (Date.now() - lastCatalogRefreshAt < CATALOG_FOCUS_COOLDOWN_MS) return
+  silentRefreshCatalog()
 }
 
 watch(
@@ -736,10 +820,11 @@ watch(
   }
 )
 
-async function openPassage() {
-  const step = steps.value[0]
+async function openPassage(memberIndex = 0) {
+  const node = steps.value[0]
+  const step = stepMembers(node)[memberIndex]
   const target = cameraTargets.value[0]
-  if (isDeviceMode.value || saving.value || !step || activeSelectedStep.value !== step ||
+  if (isDeviceMode.value || saving.value || !step || activeSelectedStep.value !== node ||
       cameraTargets.value.length !== 1 || !target.stream || step.kind !== 'SMALL') return
   const model = findSmallModel(models.value, step.modelId)
   if (!model?.available || !model.labels || model.annotationType !== 'object_detection') return
@@ -752,9 +837,10 @@ async function openPassage() {
       cloudDevice.passageRules(step.modelId),
       resolvePlayback(camera, async () => target.streams)
     ])
-    if (!isActive() || seq !== drawingSeq || activeSelectedStep.value !== step || stream !== target.stream) return
+    if (!isActive() || seq !== drawingSeq || activeSelectedStep.value !== node || stream !== target.stream) return
     drawing.value = {
-      id: props.flow?.enabled || props.flow?.legacyBinding ? props.flow.id : null, camera, playback, campusRules, stepKey: step._key,
+      id: props.flow?.enabled || props.flow?.legacyBinding ? props.flow.id : null, camera, playback, campusRules,
+      stepKey: node._key, modelId: step.modelId, stream,
       rule: { name: model.name, labels: model.labels, lineCrossing: step.lineCrossing }
     }
   } catch (e) {
@@ -763,12 +849,14 @@ async function openPassage() {
 }
 
 function applyPassage(lineCrossing) {
-  if (steps.value[0]?._key !== drawing.value?.stepKey) return
-  handleUpdateStep({ index: 0, patch: { lineCrossing, classes: [] } })
+  const node = steps.value[0]
+  if (!node || node._key !== drawing.value?.stepKey || cameraTargets.value[0]?.stream !== drawing.value.stream) return
+  const member = stepMembers(node).findIndex(item => item.modelId === drawing.value.modelId)
+  if (member >= 0) handleUpdateStep({ index: 0, patch: passagePatch(node, member, lineCrossing) })
 }
 
 function handleInsert({ slotIndex, kind }) {
-  if (steps.value[0]?.lineCrossing && slotIndex === 0) {
+  if (hasPassage(steps.value[0]) && slotIndex === 0) {
     ElMessage.info(t('过线与区域需要连续跟踪，请在此节点后添加模型'))
     return
   }
@@ -817,7 +905,7 @@ function handleRemove(index) {
 }
 
 function handleToggleWhen(index) {
-  if (steps.value[index - 1]?.lineCrossing) return
+  if (hasPassage(steps.value[index - 1])) return
   if (index < 0 || index >= steps.value.length) return
   if (!isDeviceMode.value && index === 0) return
   const step = steps.value[index]
@@ -833,7 +921,8 @@ function handleToggleWhen(index) {
 function handleUpdateStep({ index, patch, alertTouched }) {
   if (index < 0 || index >= steps.value.length) return
   const nextSteps = [...steps.value]
-  if (index === 0 && nextSteps[0].lineCrossing && 'modelId' in patch && normalizeModelId(patch.modelId) !== nextSteps[0].modelId) {
+  if (index === 0 && nextSteps[0].lineCrossing && 'modelId' in patch && !('lineCrossing' in patch) &&
+      normalizeModelId(patch.modelId) !== nextSteps[0].modelId) {
     patch = { ...patch, lineCrossing: null }
     ElMessage.info(t('小模型已更换，请重新确认过线与区域'))
   }
@@ -855,8 +944,9 @@ function handleUpdateForm(patch) {
 function handleUpdateTargetStream({ targetKey, stream }) {
   const target = cameraTargets.value.find(item => targetCameraKey(item) === targetKey)
   if (!target || target.stream === stream) return
-  if (steps.value[0]?.lineCrossing) {
-    handleUpdateStep({ index: 0, patch: { lineCrossing: null } })
+  if (hasPassage(steps.value[0])) {
+    const others = steps.value[0].others?.map(model => ({ ...model, lineCrossing: null }))
+    handleUpdateStep({ index: 0, patch: { lineCrossing: null, others } })
     ElMessage.info(t('视频源已更换，请重新设置过线与区域'))
   }
   target.stream = stream
@@ -1028,10 +1118,17 @@ onMounted(() => {
   if (!isDeviceMode.value) loadAllStreams()
   if (props.canReview) loadProviders()
   loadFlowModels(false)
+  catalogRefreshTimer = setInterval(silentRefreshCatalog, CATALOG_AUTO_REFRESH_MS)
+  globalThis.window?.addEventListener?.('focus', handleWindowFocusOrVisible)
+  globalThis.document?.addEventListener?.('visibilitychange', handleWindowFocusOrVisible)
 })
 
 onBeforeUnmount(() => {
   disposed = true
+  clearInterval(catalogRefreshTimer)
+  catalogRefreshTimer = null
+  globalThis.window?.removeEventListener?.('focus', handleWindowFocusOrVisible)
+  globalThis.document?.removeEventListener?.('visibilitychange', handleWindowFocusOrVisible)
   providerSeq += 1
   smallModelSeq += 1
   smallLabelSeq += 1
@@ -1236,7 +1333,7 @@ body:has(.cloud-flow-drawer) > .assistant-capsule {
   min-height: 0;
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(310px, 24vw, 348px);
+  grid-template-columns: minmax(0, 1fr) clamp(412px, 34vw, 552px);
   grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
 }

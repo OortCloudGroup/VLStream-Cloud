@@ -57,7 +57,8 @@ export function reviewFlowStepLabel(step, translate = text => text) {
 
 export function reviewFlowSummary(flow, translate = text => text) {
   if (!isValidReviewFlow(flow)) return ''
-  return flow.steps.map(step => reviewFlowStepLabel(step, translate)).join(' → ')
+  return flow.steps.map(step => (step.models || [step]).map(item => reviewFlowStepLabel(item, translate))
+    .join(step.match === 'ALL' ? ' + ' : ' / ')).join(' → ')
 }
 
 // Format firmware labels only. A filename or the wire id must stay copyable verbatim.

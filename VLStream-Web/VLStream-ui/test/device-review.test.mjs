@@ -241,7 +241,7 @@ test('algorithm arrangement offers review only inside single and batch deploymen
   assert.doesNotMatch(drawer, /批量设置复核/)
   const body = page.slice(page.indexOf('function configure(rows'), page.indexOf('async function playDevice'))
   let current = true
-  const refs = { batchDeployment: ref(false), targets: ref([]),
+  const refs = { canReadModels: ref(true), liveModels: ref(new Map()), batchDeployment: ref(false), targets: ref([]),
     showDeployment: ref(false), submittedInDrawer: ref(false), identityCurrent: () => current }
   const configure = new Function(...Object.keys(refs), body + '\nreturn configure')(...Object.values(refs))
   for (const bad of [[], new Array(21).fill({deviceId:'CAM-A'})]) {

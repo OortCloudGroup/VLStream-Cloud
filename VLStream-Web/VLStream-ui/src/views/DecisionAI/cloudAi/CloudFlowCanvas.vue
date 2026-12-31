@@ -29,7 +29,7 @@
             size="small"
             text
             :icon="ArrowLeft"
-            :disabled="disabled || selectedStepIndex <= 0 || (selectedStepIndex === 1 && !!steps[0]?.lineCrossing)"
+            :disabled="disabled || selectedStepIndex <= 0 || (selectedStepIndex === 1 && hasPassage(steps[0]))"
             :title="$tp('前移一步')"
             @click="emit('move', { fromIndex: selectedStepIndex, toIndex: selectedStepIndex - 1 })"
           >
@@ -39,7 +39,7 @@
             size="small"
             text
             :icon="ArrowRight"
-            :disabled="disabled || !!steps[selectedStepIndex]?.lineCrossing || selectedStepIndex >= steps.length - 1"
+            :disabled="disabled || hasPassage(steps[selectedStepIndex]) || selectedStepIndex >= steps.length - 1"
             :title="$tp('后移一步')"
             @click="emit('move', { fromIndex: selectedStepIndex, toIndex: selectedStepIndex + 1 })"
           >
@@ -201,7 +201,7 @@
               {{ $tp(isStepHitWhen(steps[0]) ? '命中' : '始终') }}
             </button>
             <button
-              v-if="!steps[0]?.lineCrossing"
+              v-if="!hasPassage(steps[0])"
               type="button"
               class="add-circle-btn"
               :disabled="disabled || steps.length >= maxStepCount"
@@ -228,7 +228,7 @@
               role="listitem"
               :data-node-key="step._key"
               :data-type="STEP_KIND_META[step.kind]?.tone || 'small'"
-              :draggable="!disabled && !step.lineCrossing"
+              :draggable="!disabled && !hasPassage(step)"
               tabindex="0"
               @click="selectNode(step._key)"
               @keydown.enter.prevent="selectNode(step._key)"
@@ -248,7 +248,7 @@
 
               <div class="node-head">
                 <div class="node-role-group">
-                  <span v-if="!step.lineCrossing" class="node-drag-grip" :title="$tp('拖动调整顺序')" aria-hidden="true">
+                  <span v-if="!hasPassage(step)" class="node-drag-grip" :title="$tp('拖动调整顺序')" aria-hidden="true">
                     <el-icon><Rank /></el-icon>
                   </span>
                   <span class="node-role-icon">
@@ -322,13 +322,13 @@
                 type="button"
                 class="when-pill"
                 :class="isStepHitWhen(steps[idx + 1]) ? 'is-hit' : 'is-always'"
-                :disabled="disabled || !!step.lineCrossing"
-                :title="$tp(step.lineCrossing ? '过线、入区或区域条件成立后继续' : isStepHitWhen(steps[idx + 1])
+                :disabled="disabled || hasPassage(step)"
+                :title="$tp(hasPassage(step) ? '过线、入区或区域条件成立后继续' : isStepHitWhen(steps[idx + 1])
                   ? '命中后继续：仅上一步命中时继续（点击切换为始终继续）'
                   : '始终继续：无论上一步是否命中均继续（点击切换为命中后继续）')"
                 @click.stop="emit('toggle-when', idx + 1)"
               >
-                {{ $tp(step.lineCrossing ? '触发' : isStepHitWhen(steps[idx + 1]) ? '命中' : '始终') }}
+                {{ $tp(hasPassage(step) ? '触发' : isStepHitWhen(steps[idx + 1]) ? '命中' : '始终') }}
               </button>
               <button
                 type="button"
@@ -364,7 +364,7 @@
               <span class="node-step-num">{{ $tp('终点') }}</span>
             </div>
             <div class="node-body">
-              <div class="node-title">{{ $tp(isDeviceMode ? '复核结束' : '流程结束') }}</div>
+              <div class="node-title">{{ $tp('告警输出') }}</div>
               <div class="node-sub tabular">
                 <template v-if="isDeviceMode">
                   {{ $tp('{count} 步云端复核', { count: steps.length }) }}
@@ -507,6 +507,8 @@ import {
   findSmallModel,
   getKindInsertState,
   hasModelId,
+  hasPassage,
+  passageSummary,
   isBackgroundClassLabel,
   isSegmentationType,
   isTechnicalBackgroundLabel,
@@ -678,6 +680,10 @@ function stepSmallTypeMeta(step) {
 }
 
 function stepDisplayTitle(step) {
+  if (step.others?.length) return {
+    text: t('{count} 个模型', { count: step.others.length + 1 }) + ' · ' + t(step.match === 'ALL' ? '全部命中' : '任一命中'),
+    configured: true
+  }
   if (step.kind === 'SMALL') {
     const model = findSmallModel(props.models, step.modelId)
     if (model?.name) return { text: model.name, configured: true }
@@ -734,9 +740,8 @@ function stepDisplaySub(step, classesSummary) {
       const text = t('选择模型后配置类别')
       return { text, title: text, placeholder: true }
     }
-    if (step.lineCrossing) {
-      const text = [step.lineCrossing.ax != null ? t('双向过线') : '',
-        step.lineCrossing.zones?.length ? t('{count} 个区域', { count: step.lineCrossing.zones.length }) : ''].filter(Boolean).join(' · ')
+    if (hasPassage(step)) {
+      const text = passageSummary(step, t)
       return { text, title: text, placeholder: false }
     }
     const count = step.classes?.length || 0

@@ -109,10 +109,7 @@
                   <strong class="row-title" data-i18n-ignore :title="row.raw.name">{{ row.raw.name || '—' }}</strong>
                   <div class="row-meta">
                     <span>{{ $tp('{count} 个节点', { count: (row.raw.steps || []).length }) }}</span>
-                    <span v-if="row.raw.steps?.[0]?.lineCrossing?.ax != null"> · {{ $tp('双向过线') }}</span>
-                    <span v-if="row.raw.steps?.[0]?.lineCrossing?.zones?.length">
-                      · {{ $tp('{count} 个区域', { count: row.raw.steps[0].lineCrossing.zones.length }) }}
-                    </span>
+                    <span v-if="hasPassage(row.raw.steps?.[0])"> · {{ passageSummary(row.raw.steps[0], $tp) }}</span>
                   </div>
                   <div v-if="hasJevStep(row.raw.steps)" class="row-meta row-meta--jev">
                     {{ $tp('含 Jev · 每次发送当前画面和前序结果') }}
@@ -148,9 +145,9 @@
                         v-if="idx > 0"
                         class="chain-edge"
                         :class="{ 'is-always': step.when === 'ALWAYS' }"
-                        :title="$tp(row.raw.steps[idx - 1]?.lineCrossing ? '规则触发后继续' : step.when === 'ALWAYS' ? '始终继续' : '命中后继续')"
+                        :title="$tp(hasPassage(row.raw.steps[idx - 1]) ? '规则触发后继续' : step.when === 'ALWAYS' ? '始终继续' : '命中后继续')"
                       >
-                        <span v-if="row.raw.steps[idx - 1]?.lineCrossing" class="edge-label">{{ $tp('触发') }}</span>
+                        <span v-if="hasPassage(row.raw.steps[idx - 1])" class="edge-label">{{ $tp('触发') }}</span>
                         <span v-else-if="step.when === 'ALWAYS'" class="edge-label">{{ $tp('始终') }}</span>
                         <el-icon class="edge-arrow" aria-hidden="true"><ArrowRight /></el-icon>
                       </span>
@@ -184,16 +181,22 @@
                         </el-tag>
                         <strong class="step-model" data-i18n-ignore>{{ stepDisplayName(step) }}</strong>
                         <el-tag v-if="idx > 0" size="small" effect="plain" :type="step.when === 'ALWAYS' ? 'warning' : 'info'">
-                          {{ $tp(row.raw.steps[idx - 1]?.lineCrossing ? '规则触发后继续' : step.when === 'ALWAYS' ? '始终继续' : '命中后继续') }}
+                          {{ $tp(hasPassage(row.raw.steps[idx - 1]) ? '规则触发后继续' : step.when === 'ALWAYS' ? '始终继续' : '命中后继续') }}
                         </el-tag>
                         <el-tag v-if="step.alert" size="small" type="danger" effect="light">{{ $tp('告警') }}</el-tag>
                       </div>
                       <div class="flow-step-sub">
-                        <span>{{ $tp('置信度') }} {{ formatConfidence(step.confidence) }}</span>
+                        <span v-if="step.models?.length">{{ $tp(step.match === 'ALL' ? '全部命中' : '任一命中') }}</span>
+                        <span v-else>{{ $tp('置信度') }} {{ formatConfidence(step.confidence) }}</span>
                         <span v-if="step.reportInterval != null">· {{ $tp('间隔 {seconds} 秒', { seconds: step.reportInterval }) }}</span>
                         <span v-if="step.kind === 'JEV'" class="jev-note">· {{ $tp('每次发送当前画面和前序结果') }}</span>
                       </div>
-                      <p v-if="step.prompt" class="flow-step-prompt" data-i18n-ignore>{{ step.prompt }}</p>
+                      <template v-if="step.models?.length">
+                        <p v-for="model in step.models" :key="model.modelId || model.providerId" class="flow-step-prompt" data-i18n-ignore>
+                          {{ model.modelName }} · {{ formatConfidence(model.confidence) }} {{ model.prompt }}
+                        </p>
+                      </template>
+                      <p v-else-if="step.prompt" class="flow-step-prompt" data-i18n-ignore>{{ step.prompt }}</p>
                     </li>
                   </ol>
                 </div>
@@ -220,26 +223,30 @@
         </el-table-column>
 
         <!-- Column 3: Running Status -->
-        <el-table-column :label="$tp('运行状态')" width="172">
+        <el-table-column :label="$tp('运行状态')" :width="currentLocale.startsWith('zh') ? 208 : 248">
           <template #default="{ row }">
-            <div class="status-cell">
-              <span class="status-pill" :class="'is-' + ruleStatusTone(row.category, row.raw)">
+            <div class="status-cell" :class="'is-' + rowTone(row)">
+              <span class="status-pill">
                 <span class="status-dot" aria-hidden="true"></span>
                 <span>{{ $tp(rowStatusText(row)) }}</span>
               </span>
-              <div v-if="rowStatusNote(row)" class="status-note">
-                {{ rowStatusNote(row) }}
-              </div>
+              <el-tooltip v-if="rowStatusNote(row)" :content="rowStatusNote(row)" placement="top-start"
+                :show-after="300" popper-class="status-note-tooltip">
+                <div class="status-note">{{ rowStatusNote(row) }}</div>
+              </el-tooltip>
             </div>
           </template>
         </el-table-column>
 
         <!-- Column 4: Actions -->
-        <el-table-column :label="$tp('操作')" :width="currentLocale.startsWith('zh') ? 216 : 264" align="right" header-align="right" fixed="right">
+        <el-table-column :label="$tp('操作')" :width="currentLocale.startsWith('zh') ? 240 : 284" align="right" header-align="right" fixed="right">
           <template #default="{ row }">
             <div class="row-actions">
               <!-- Flow Actions -->
               <template v-if="row.category === 'flow'">
+                <el-button link type="primary" :title="$tp('运行详情')" @click="detailFlow = row.raw">
+                  {{ $tp('运行详情') }}
+                </el-button>
                 <el-button link type="primary" :disabled="flowBusyId === row.raw.id" @click="emit('edit-flow', row.raw)">
                   {{ $tp('编辑') }}
                 </el-button>
@@ -338,6 +345,7 @@
       @saved="handleAudioSaved"
     />
 
+    <CloudDetectionDetails v-if="detailFlow" :flow="detailFlow" @close="detailFlow = null" />
     <!-- Audio Simulation Test Dialog -->
     <AudioSimulationDialog
       v-if="testingAudio"
@@ -361,7 +369,9 @@ import { authManager } from '@/utils/auth'
 import { audioStateLabel, formatConfidence as formatAudioConfidence } from '@/utils/audioMonitor.mjs'
 import { getTaskTypeLabel } from '@/utils/algorithmTaxonomy.mjs'
 import { cameraKey, cameraStatus, canConfigureCamera } from './managedCameras.mjs'
+import { hasPassage, passageSummary } from './cloudFlowState.mjs'
 import { WORKSPACE_CATEGORY_ALL, WORKSPACE_CATEGORY_META, buildCategoryTabs, buildWorkspaceRows, filterWorkspaceRows, ruleStatusTone, summarizeWorkspaceStatus } from './cloudWorkspaceRows.mjs'
+import CloudDetectionDetails from './CloudDetectionDetails.vue'
 import AudioRuleEditor from './AudioRuleEditor.vue'
 import AudioSimulationDialog from './AudioSimulationDialog.vue'
 
@@ -371,12 +381,13 @@ const props = defineProps({
   canReview: { type: Boolean, default: false },
   flowEditorOpen: { type: Boolean, default: false }
 })
-const emit = defineEmits(['back', 'create-flow', 'edit-flow', 'evidence'])
+const emit = defineEmits(['update:camera', 'back', 'create-flow', 'edit-flow', 'evidence'])
 const router = useRouter()
 
 const MAX_INLINE_STEPS = 5
 const states = {
   DISABLED: '已停用',
+  PAUSED_OFFLINE: '离线暂停',
   QUEUED: '排队中',
   PREPARING: '准备中',
   CONNECTING: '正在连接视频源',
@@ -394,7 +405,9 @@ const stepKindLabels = { SMALL: '小模型', MULTIMODAL: '多模态', VISION: '�
 const stepKindTags = { SMALL: 'primary', MULTIMODAL: 'success', VISION: 'warning', JEV: 'info' }
 const stepKindLabel = kind => stepKindLabels[kind] || kind || '—'
 const stepKindTagType = kind => stepKindTags[kind] || 'info'
-const stepDisplayName = step => step?.modelName || step?.modelId || step?.providerId || '—'
+const stepDisplayName = step => step?.models?.length
+  ? step.models.map(item => item.modelName).join(step.match === 'ALL' ? ' + ' : ' / ')
+  : step?.modelName || step?.modelId || step?.providerId || '—'
 const visibleSteps = steps => Array.isArray(steps) ? steps.slice(0, MAX_INLINE_STEPS) : []
 const hasJevStep = steps => Array.isArray(steps) && steps.some(step => step?.kind === 'JEV')
 const audioLabels = value => Array.isArray(value) ? value.join(', ') : value
@@ -434,7 +447,7 @@ const activeCategory = ref(WORKSPACE_CATEGORY_ALL)
 
 // Flows state
 const flows = ref([]), flowLoading = ref(false), flowError = ref(''), flowBusyId = ref(null)
-const flowRunningCount = computed(() => flows.value.filter(row => row.state === 'RUNNING').length)
+const flowRunningCount = computed(() => props.camera.state === 'OFFLINE' ? 0 : flows.value.filter(row => row.state === 'RUNNING').length)
 
 // Audio rules state (scoped to current camera)
 const audioRules = ref([]), audioPage = ref(1), audioTotal = ref(0), audioLoading = ref(false), audioError = ref(''), audioBusy = ref(false)
@@ -460,7 +473,8 @@ const totalRuleCount = computed(() => categoryTabs.value[0]?.count || 0)
 
 const workspaceSummary = computed(() => summarizeWorkspaceStatus(allRows.value, totalRuleCount.value))
 
-const anyLoading = computed(() => flowLoading.value || audioLoading.value)
+const cameraLoading = ref(false)
+const anyLoading = computed(() => cameraLoading.value || flowLoading.value || audioLoading.value)
 
 const activeTableLoading = computed(() => {
   if (activeCategory.value === 'flow') return flowLoading.value
@@ -492,12 +506,24 @@ const emptySubtitle = computed(() => {
   return '可新建视觉检测流程，或为当前摄像机添加音频监听规则'
 })
 
+const detailFlow = ref(null)
+
+function paused(row) {
+  return row.raw.enabled && (row.raw.state === 'PAUSED_OFFLINE' || row.raw.runtimeState === 'PAUSED_OFFLINE' ||
+    props.camera.state === 'OFFLINE')
+}
 function rowStatusText(row) {
+  if (paused(row)) return '离线暂停'
   if (row.category === 'audio') return audioStateLabel(row.raw)
   return states[row.raw.state] || row.raw.state || '等待应用'
 }
 
+function rowTone(row) {
+  return paused(row) ? 'muted' : ruleStatusTone(row.category, row.raw)
+}
+
 function rowStatusNote(row) {
+  if (paused(row)) return translatePhrase('设备上线后自动恢复')
   if (row.category === 'audio') {
     return row.raw.runtimeMessage ? translateUiMessage(row.raw.runtimeMessage) : ''
   }
@@ -507,6 +533,34 @@ function rowStatusNote(row) {
 const identity = authManager.getIdentitySnapshot()
 let disposed = false, flowSeq = 0, audioSeq = 0, timer, audioPolling = false
 const isCurrent = () => !disposed && authManager.isIdentityCurrent(identity)
+
+let cameraSeq = 0, cameraPending = false
+async function loadCamera(background = false) {
+  if (!isCurrent() || (background && cameraPending)) return
+  const seq = ++cameraSeq
+  const { protocol } = props.camera
+  const id = String(props.camera.id)
+  const targetKey = cameraKey(props.camera)
+  const current = () => seq === cameraSeq && isCurrent() && cameraKey(props.camera) === targetKey
+  cameraPending = true
+  if (!background) cameraLoading.value = true
+  try {
+    const rows = await cloudDevice.cameraDetails(protocol, [id])
+    if (!current()) return
+    // WVP scopes the lookup by protocol and may omit it from individual rows.
+    const detail = rows.find(row => row && String(row.id) === id && (!row.protocol || row.protocol === protocol))
+    emit('update:camera', detail
+      ? { ...props.camera, ...detail, protocol, id, state: detail.state ?? null, unavailable: false }
+      : { protocol, id, state: null, unavailable: true })
+  } catch {
+    if (current()) emit('update:camera', { ...props.camera, state: null })
+  } finally {
+    if (seq === cameraSeq) {
+      cameraPending = false
+      cameraLoading.value = false
+    }
+  }
+}
 
 function openAudioCreate() {
   if (!canCreate.value) return
@@ -650,12 +704,14 @@ function handleAudioEvent(eventId) {
 }
 
 function refreshAll() {
+  loadCamera()
   loadFlows()
   loadAudioRules()
 }
 
 function pollWorkspace() {
   if (globalThis.document?.hidden || props.flowEditorOpen) return
+  loadCamera(true)
   if (!flowBusyId.value) loadFlows(true)
   if (!audioBusy.value && !editingAudio.value && !testingAudio.value && !audioLoading.value && !audioError.value && !audioPolling) {
     audioPolling = true
@@ -675,13 +731,11 @@ watch(() => cameraKey(props.camera), () => {
   audioError.value = ''
   editingAudio.value = null
   testingAudio.value = null
-  loadFlows()
-  loadAudioRules()
+  refreshAll()
 })
 
 onMounted(() => {
-  loadFlows()
-  loadAudioRules()
+  refreshAll()
   timer = setInterval(pollWorkspace, 10000)
 })
 
@@ -693,6 +747,7 @@ onUnmounted(() => {
 })
 
 defineExpose({
+  configuredSteps: computed(() => flows.value.flatMap(flow => flow.steps || [])),
   reloadFlows: () => loadFlows(),
   refreshAll
 })
@@ -1061,10 +1116,43 @@ defineExpose({
   font-variant-numeric: tabular-nums;
 }
 .status-cell {
+  --status-fg: #64748b;
+  --status-bg: #f1f5f9;
+  --status-note-bg: #f8fafc;
+  --status-note-border: #cbd5e1;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+.status-cell.is-success {
+  --status-fg: #059669;
+  --status-bg: #ecfdf5;
+  --status-note-bg: #f3fbf7;
+  --status-note-border: #6ee7b7;
+}
+.status-cell.is-primary {
+  --status-fg: #2563eb;
+  --status-bg: #eff6ff;
+  --status-note-bg: #f5f8ff;
+  --status-note-border: #93c5fd;
+}
+.status-cell.is-warning {
+  --status-fg: #b45309;
+  --status-bg: #fffbeb;
+  --status-note-bg: #fffcf2;
+  --status-note-border: #fcd34d;
+}
+.status-cell.is-danger {
+  --status-fg: #dc2626;
+  --status-bg: #fef2f2;
+  --status-note-bg: #fff7f7;
+  --status-note-border: #fca5a5;
+}
+.status-cell > .status-pill {
+  align-self: flex-start;
+  max-width: 100%;
 }
 .status-pill {
   display: inline-flex;
@@ -1077,32 +1165,29 @@ defineExpose({
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
+  min-width: 0;
+  background: var(--status-bg);
+  color: var(--status-fg);
 }
-.status-pill.is-success {
-  background: #ecfdf5;
-  color: #059669;
-}
-.status-pill.is-primary {
-  background: #eff6ff;
-  color: #2563eb;
-}
-.status-pill.is-warning {
-  background: #fffbeb;
-  color: #b45309;
-}
-.status-pill.is-danger {
-  background: #fef2f2;
-  color: #dc2626;
-}
-.status-pill.is-muted {
-  background: #f1f5f9;
-  color: #64748b;
+.status-pill > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .status-note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  padding: 5px 8px;
+  border-left: 2px solid var(--status-note-border);
+  border-radius: 0 6px 6px 0;
+  background: var(--status-note-bg);
   font-size: 12px;
-  line-height: 1.4;
-  color: #6b778c;
+  line-height: 1.5;
+  color: #5b6577;
   overflow-wrap: anywhere;
+  cursor: default;
 }
 .row-actions {
   display: inline-flex;
@@ -1349,5 +1434,12 @@ defineExpose({
   line-height: 1.45;
   color: #334155;
   overflow-wrap: anywhere;
+}
+</style>
+
+<style>
+.status-note-tooltip.el-popper {
+  max-width: 320px;
+  line-height: 1.6;
 }
 </style>

@@ -23,11 +23,11 @@
         </button>
       </div>
 
-      <div v-else-if="activeStep" class="inspector-head-tools">
+      <div v-else-if="activeNode" class="inspector-head-tools">
         <button
           type="button"
           class="icon-tool-btn"
-          :disabled="disabled || activeStepIndex <= 0 || (activeStepIndex === 1 && !!steps[0]?.lineCrossing)"
+          :disabled="disabled || activeStepIndex <= 0 || (activeStepIndex === 1 && hasPassage(steps[0]))"
           :title="$tp('前移一步')"
           :aria-label="$tp('前移一步')"
           @click="emit('move', { fromIndex: activeStepIndex, toIndex: activeStepIndex - 1 })"
@@ -37,7 +37,7 @@
         <button
           type="button"
           class="icon-tool-btn"
-          :disabled="disabled || !!activeStep.lineCrossing || activeStepIndex >= steps.length - 1"
+          :disabled="disabled || hasPassage(activeNode) || activeStepIndex >= steps.length - 1"
           :title="$tp('后移一步')"
           :aria-label="$tp('后移一步')"
           @click="emit('move', { fromIndex: activeStepIndex, toIndex: activeStepIndex + 1 })"
@@ -141,7 +141,7 @@
       </template>
 
       <!-- CLOUD STEP INSPECTOR (Shared by Cloud Mode & Device Cloud Review Steps) -->
-      <template v-else-if="activeStep">
+      <template v-else-if="activeNode">
         <el-alert
           v-if="activeStepErrors.length"
           type="warning"
@@ -151,480 +151,452 @@
         />
 
         <el-alert
-          v-if="activeStep.kind === 'JEV'"
-          type="info"
-          :closable="false"
-          show-icon
-          :title="$tp('每次将当前画面和前序结果发给 Jev，可能产生费用。')"
-        />
-
-        <el-alert
-          v-if="activeStep.kind !== 'SMALL' && !canReview"
+          v-if="activeNode.kind !== 'SMALL' && !canReview"
           type="error"
           :closable="false"
           show-icon
           :title="$tp('当前账号未获得大模型目录授权，无法配置此节点，请删除后改用小模型或联系管理员。')"
         />
 
-        <el-form label-position="top" :disabled="disabled" class="inspector-form" @submit.prevent>
-          <!-- Cloud Small Model Configuration (Tenant-wide catalog, on-demand weight & compute) -->
-          <template v-if="activeStep.kind === 'SMALL'">
-            <el-form-item required>
-              <template #label>
-                <div class="label-with-action">
-                  <span>{{ $tp('云端小模型') }}</span>
-                  <el-button
-                    link
-                    type="primary"
-                    size="small"
-                    :icon="Refresh"
-                    :loading="smallModelsLoading"
-                    :disabled="disabled"
-                    @click="emit('retry-models')"
-                  >
-                    {{ $tp('刷新目录') }}
-                  </el-button>
-                </div>
-              </template>
+        <p v-if="activeNode.kind === 'SMALL' && distinctSmallCount > MAX_SMALL_WEIGHTS" class="field-warn">
+          {{ $tp('同一流程最多使用 {max} 种小模型权重，当前已选 {count} 种。', { max: MAX_SMALL_WEIGHTS, count: distinctSmallCount }) }}
+        </p>
 
-              <el-popover
-                :visible="catalogOpen"
-                placement="left-start"
-                :width="420"
-                :offset="10"
-                :show-arrow="false"
-                :teleported="true"
-                :popper-options="catalogPopperOptions"
-                popper-class="small-model-catalog-popover"
-              >
-                <template #reference>
-                  <button
-                    ref="catalogTriggerRef"
-                    type="button"
-                    class="model-picker-trigger"
-                    :class="{
-                      'is-open': catalogOpen,
-                      'is-empty': !hasSelectedSmallModelId,
-                      'is-disabled': disabled,
-                      'is-warn': Boolean(selectedSmallModelIssue)
-                    }"
-                    :disabled="disabled"
-                    :aria-expanded="catalogOpen"
-                    @click="toggleCatalog"
-                  >
-                    <template v-if="!hasSelectedSmallModelId">
-                      <div class="model-picker-empty-row">
-                        <span class="model-picker-placeholder">
-                          {{ $tp(smallModelsLoading && !models.length ? '正在加载小模型目录…' : '请选择小模型') }}
-                        </span>
-                        <el-icon class="model-picker-arrow" :class="{ 'is-open': catalogOpen }">
-                          <ArrowDown />
-                        </el-icon>
-                      </div>
-                    </template>
-                    <template v-else>
-                      <div class="model-picker-selected">
-                        <div class="model-picker-head">
-                          <span
-                            class="model-picker-name"
-                            data-i18n-ignore
-                            :title="selectedSmallDisplayName"
-                          >
-                            {{ selectedSmallDisplayName }}
-                          </span>
-                          <el-icon class="model-picker-arrow" :class="{ 'is-open': catalogOpen }">
-                            <ArrowDown />
-                          </el-icon>
-                        </div>
-                        <div class="model-picker-badges">
-                          <span
-                            v-if="activeSmallTypeMeta"
-                            class="model-meta-pill is-type"
-                            :class="'is-' + activeSmallTypeMeta.tone"
-                          >
-                            {{ $tp(activeSmallTypeMeta.label) }}
-                          </span>
-                          <span v-if="selectedSmallModel?.version != null" class="model-meta-pill is-version tabular">
-                            v{{ selectedSmallModel.version }}
-                          </span>
-                          <span
-                            v-if="selectedSmallSourceMeta"
-                            class="model-meta-pill is-source"
-                            :class="'is-' + selectedSmallSourceMeta.tone"
-                          >
-                            {{ $tp(selectedSmallSourceMeta.label) }}
-                          </span>
-                          <span v-if="selectedSmallModel && !selectedSmallModel.available" class="model-meta-pill is-unavail">
-                            {{ $tp('暂不可选') }}
-                          </span>
-                          <span
-                            v-else-if="smallModelsLoaded && !smallModelsLoading && !selectedSmallModel"
-                            class="model-meta-pill is-unavail"
-                          >
-                            {{ $tp('不在目录中') }}
-                          </span>
-                        </div>
-                        <div
-                          v-if="selectedSmallModel?.trainingName && selectedSmallModel.trainingName !== selectedSmallModel.name"
-                          class="model-picker-origin"
-                          data-i18n-ignore
-                          :title="selectedSmallModel.trainingName"
-                        >
-                          {{ $tp('原任务') }}：{{ selectedSmallModel.trainingName }}
-                        </div>
-                      </div>
-                    </template>
-                  </button>
-                </template>
+        <div class="step-tabs" role="tablist" :aria-label="$tp('节点配置页签')" @keydown="onTabKeydown">
+          <button
+            :id="tabId('models')"
+            type="button"
+            role="tab"
+            class="step-tab"
+            :class="{ 'is-active': activeTab === 'models' }"
+            :aria-selected="activeTab === 'models'"
+            :aria-controls="panelId('models')"
+            :tabindex="activeTab === 'models' ? 0 : -1"
+            @click="switchTab('models')"
+          >
+            <span class="step-tab-label">{{ $tp('选择模型') }}</span>
+            <span v-if="modelsTabHasError" class="step-tab-dot" aria-hidden="true" />
+          </button>
 
-                <div ref="catalogPopRef" class="catalog-panel">
-                  <div class="catalog-toolbar">
-                    <el-input
-                      ref="catalogSearchInputRef"
-                      v-model="catalogSearch"
-                      size="small"
-                      clearable
-                      :prefix-icon="Search"
-                      :placeholder="$tp('按模型名称或原训练任务检索')"
-                    />
-                    <el-button
-                      size="small"
-                      plain
-                      :icon="Refresh"
-                      :loading="smallModelsLoading"
-                      :disabled="disabled"
-                      @click="emit('retry-models')"
-                    >
-                      {{ $tp('刷新') }}
-                    </el-button>
-                  </div>
+          <button
+            :id="tabId('rules')"
+            type="button"
+            role="tab"
+            class="step-tab"
+            :class="{ 'is-active': activeTab === 'rules' }"
+            :aria-selected="activeTab === 'rules'"
+            :aria-controls="panelId('rules')"
+            :tabindex="activeTab === 'rules' ? 0 : -1"
+            @click="switchTab('rules')"
+          >
+            <span class="step-tab-label">{{ $tp('检测规则') }}</span>
+            <span v-if="selectedIds.length" class="step-tab-count tabular">{{ selectedIds.length }}</span>
+            <span v-if="rulesTabHasError" class="step-tab-dot" aria-hidden="true" />
+          </button>
+        </div>
 
-                  <div class="catalog-type-tabs" role="tablist" :aria-label="$tp('按模型类型筛选')">
-                    <button
-                      v-for="tab in catalogTypeTabs"
-                      :key="tab.value"
-                      type="button"
-                      role="tab"
-                      class="catalog-type-tab"
-                      :class="{ 'is-active': catalogTypeFilter === tab.value }"
-                      :aria-selected="catalogTypeFilter === tab.value"
-                      @click="catalogTypeFilter = tab.value"
-                    >
-                      <span>{{ $tp(tab.label) }}</span>
-                      <em class="tabular">{{ tab.count }}</em>
-                    </button>
-                  </div>
+        <!-- TAB 1: SELECT MODELS -->
+        <div
+          v-if="activeTab === 'models'"
+          :id="panelId('models')"
+          role="tabpanel"
+          :aria-labelledby="tabId('models')"
+          class="models-tab-panel"
+        >
+          <template v-if="activeNode.kind === 'SMALL'">
+            <div v-if="smallModelsError" class="inline-error">
+              <span>{{ translateUiMessage(smallModelsError) }}</span>
+              <el-button link type="primary" size="small" :disabled="disabled || smallModelsLoading" @click="emit('retry-models')">
+                {{ $tp('重试') }}
+              </el-button>
+            </div>
+            <p v-else-if="smallModelsLoaded && !smallModelsLoading && !models.length" class="field-warn">
+              {{ $tp('当前暂无已完成的视觉小模型，训练完成后将自动出现在目录中。') }}
+            </p>
+            <p v-else-if="smallModelsLoaded && !smallModelsLoading && !availableSmallCount" class="field-warn">
+              {{ $tp('目录中暂无可直接选用的小模型，可稍候等待自动更新或检查模型状态。') }}
+            </p>
+          </template>
+          <template v-else>
+            <div v-if="providerError && canReview" class="inline-error">
+              <span>{{ translateUiMessage(providerError) }}</span>
+              <el-button link type="primary" size="small" :disabled="disabled || providerLoading" @click="emit('retry-providers')">
+                {{ $tp('重试') }}
+              </el-button>
+            </div>
+            <p v-else-if="canReview && !providerLoading && !kindProviders.some(o => o.available)" class="field-warn">
+              {{ $tp('当前目录中暂无已授权可用的{name}服务，请在大模型管理中检查配置与授权。', {
+                name: $tp(STEP_KIND_META[activeNode.kind].label)
+              }) }}
+            </p>
+          </template>
 
-                  <div v-if="smallModelsError" class="catalog-inline-error">
-                    <span>{{ translateUiMessage(smallModelsError) }}</span>
-                    <el-button link type="primary" size="small" :loading="smallModelsLoading" @click="emit('retry-models')">
-                      {{ $tp('重试') }}
-                    </el-button>
-                  </div>
+          <ModelPickTable
+            :key="selectedKey"
+            compact
+            :rows="modelRows"
+            :selected-ids="selectedIds"
+            :loading="isCatalogLoading"
+            @toggle="toggleModel"
+          />
 
-                  <div class="catalog-list">
-                    <div v-if="smallModelsLoading && !models.length" class="catalog-empty">
-                      <p class="catalog-empty-title">{{ $tp('正在加载小模型目录…') }}</p>
-                    </div>
-
-                    <div v-else-if="!models.length" class="catalog-empty">
-                      <p class="catalog-empty-title">{{ $tp('当前目录暂无已完成的视觉小模型') }}</p>
-                      <p class="catalog-empty-desc">
-                        {{ $tp('完成视觉模型训练后即可直接在此选用，云端将按需准备文件并分配算力。') }}
-                      </p>
-                      <el-button size="small" plain :loading="smallModelsLoading" @click="emit('retry-models')">
-                        {{ $tp('刷新目录') }}
-                      </el-button>
-                    </div>
-
-                    <div v-else-if="!filteredCatalogModels.length" class="catalog-empty">
-                      <p class="catalog-empty-title">{{ $tp('未找到匹配的小模型') }}</p>
-                      <el-button link type="primary" size="small" @click="resetCatalogFilters">
-                        {{ $tp('重置筛选') }}
-                      </el-button>
-                    </div>
-
-                    <template v-else>
-                      <button
-                        v-for="model in filteredCatalogModels"
-                        :key="model.modelId"
-                        type="button"
-                        class="catalog-item"
-                        :class="{
-                          'is-selected': isModelSelected(model),
-                          'is-unavailable': !model.available
-                        }"
-                        :disabled="disabled || !model.available"
-                        :aria-disabled="disabled || !model.available"
-                        @click="pickCatalogModel(model)"
-                      >
-                        <div class="catalog-item-top">
-                          <span class="catalog-item-name" data-i18n-ignore :title="model.name || model.modelId">
-                            {{ model.name || model.modelId }}
-                          </span>
-                          <el-icon v-if="isModelSelected(model)" class="catalog-item-check">
-                            <Check />
-                          </el-icon>
-                          <span v-else-if="!model.available" class="catalog-unavail-pill">
-                            {{ $tp('不可选') }}
-                          </span>
-                        </div>
-
-                        <div class="catalog-item-meta">
-                          <span
-                            v-if="SMALL_ANNOTATION_META[model.annotationType]"
-                            class="model-meta-pill is-type"
-                            :class="'is-' + SMALL_ANNOTATION_META[model.annotationType].tone"
-                          >
-                            {{ $tp(SMALL_ANNOTATION_META[model.annotationType].label) }}
-                          </span>
-                          <span v-if="model.version != null" class="model-meta-pill is-version tabular">
-                            v{{ model.version }}
-                          </span>
-                          <span
-                            v-if="SMALL_MODEL_SOURCE_META[model.source]"
-                            class="model-meta-pill is-source"
-                            :class="'is-' + SMALL_MODEL_SOURCE_META[model.source].tone"
-                          >
-                            {{ $tp(SMALL_MODEL_SOURCE_META[model.source].label) }}
-                          </span>
-                          <span v-if="isModelSelected(model) && !model.available" class="model-meta-pill is-unavail">
-                            {{ $tp('当前已选 · 不可用') }}
-                          </span>
-                        </div>
-
-                        <div
-                          v-if="model.trainingName && model.trainingName !== model.name"
-                          class="catalog-item-origin"
-                          data-i18n-ignore
-                          :title="model.trainingName"
-                        >
-                          {{ $tp('原任务') }}：{{ model.trainingName }}
-                        </div>
-
-                        <div
-                          v-if="!model.available"
-                          class="catalog-item-reason"
-                          :title="modelUnavailableReason(model)"
-                        >
-                          {{ modelUnavailableReason(model) }}
-                        </div>
-                      </button>
-                    </template>
-                  </div>
-
-                  <div class="catalog-footer">
-                    <span class="tabular">
-                      {{ $tp('共 {total} 个 · 可选 {available} 个', { total: models.length, available: availableSmallCount }) }}
-                    </span>
-                    <span v-if="catalogSearch.trim() || catalogTypeFilter !== 'ALL'" class="tabular">
-                      {{ $tp('当前显示 {shown} 个', { shown: filteredCatalogModels.length }) }}
-                    </span>
-                  </div>
-                </div>
-              </el-popover>
-
-              <div v-if="smallModelsError" class="inline-error">
-                <span>{{ translateUiMessage(smallModelsError) }}</span>
-                <el-button link type="primary" size="small" :disabled="disabled || smallModelsLoading" @click="emit('retry-models')">
-                  {{ $tp('重试') }}
-                </el-button>
-              </div>
-              <p v-else-if="selectedSmallModelIssue" class="field-warn">
-                {{ selectedSmallModelIssue }}
-              </p>
-              <p v-else-if="smallModelsLoaded && !smallModelsLoading && !models.length" class="field-warn">
-                {{ $tp('当前暂无已完成的视觉小模型，训练完成后可点击刷新目录选用。') }}
-              </p>
-              <p v-else-if="smallModelsLoaded && !smallModelsLoading && !availableSmallCount" class="field-warn">
-                {{ $tp('目录中暂无可直接选用的小模型，可打开目录查看原因或刷新重试。') }}
-              </p>
-
-              <p v-if="distinctSmallCount > MAX_SMALL_WEIGHTS" class="field-warn">
-                {{ $tp('同一流程最多使用 {max} 种小模型权重，当前已选 {count} 种。', { max: MAX_SMALL_WEIGHTS, count: distinctSmallCount }) }}
-              </p>
-            </el-form-item>
-
-            <div
-              v-if="canDraw"
-              class="passage-rule-row"
-              :class="{ 'is-configured': Boolean(activeStep.lineCrossing) }"
+          <div class="models-tab-footer">
+            <el-button
+              type="primary"
+              class="next-rules-btn"
+              :disabled="!selectedIds.length"
+              @click="switchTab('rules')"
             >
-              <template v-if="!activeStep.lineCrossing">
-                <span class="passage-rule-title">{{ $tp('过线与区域') }}</span>
-                <el-button
-                  size="small"
-                  plain
-                  :disabled="disabled"
-                  @click="emit('draw-passage')"
-                >
-                  {{ $tp('画线 / 画区域') }}
-                </el-button>
-              </template>
-              <template v-else>
-                <div class="passage-rule-head">
-                  <span class="passage-rule-title">
-                    <span class="passage-rule-dot" aria-hidden="true"></span>
-                    {{ $tp('过线与区域') }}
-                  </span>
-                  <el-button
-                    link
-                    type="primary"
-                    size="small"
-                    :disabled="disabled"
-                    :aria-label="$tp('编辑空间规则')"
-                    @click="emit('draw-passage')"
-                  >
-                    {{ $tp('编辑') }}
-                  </el-button>
-                </div>
-                <div class="passage-rule-stats">
-                  <span
-                    class="passage-stat-pill"
-                    :class="{ 'is-active': Boolean(activeStep.lineCrossing.ax != null) }"
-                  >
-                    <span>{{ $tp('过线') }}</span>
-                    <em class="tabular">{{ (activeStep.lineCrossing.ax != null ? 1 : 0) }}</em>
-                  </span>
-                  <span
-                    class="passage-stat-pill"
-                    :class="{ 'is-active': Boolean(activeStep.lineCrossing.zones?.length) }"
-                  >
-                    <span>{{ $tp('区域') }}</span>
-                    <em class="tabular">{{ activeStep.lineCrossing.zones?.length || 0 }}</em>
-                  </span>
-                </div>
-              </template>
+              <span>{{ $tp('下一步：检测规则') }}</span>
+              <el-icon class="el-icon--right"><ArrowRight /></el-icon>
+            </el-button>
+          </div>
+        </div>
+
+        <!-- TAB 2: DETECTION RULES -->
+        <div
+          v-else
+          :id="panelId('rules')"
+          role="tabpanel"
+          :aria-labelledby="tabId('rules')"
+          class="rules-tab-panel"
+        >
+          <div v-if="!selectedMembers.length" class="rules-empty">
+            <span class="empty-note">{{ $tp('当前节点尚未选择模型') }}</span>
+            <el-button type="primary" plain size="small" @click="switchTab('models')">
+              {{ $tp('返回选择模型') }}
+            </el-button>
+          </div>
+
+          <el-form v-else label-position="top" :disabled="disabled" class="inspector-form" @submit.prevent>
+            <div v-if="selectedMembers.length > 1" class="match-mode-bar">
+              <span class="match-mode-label">{{ $tp('命中条件') }}</span>
+              <el-radio-group
+                size="small"
+                :model-value="activeNode.match || 'ANY'"
+                @change="match => patchNode({ match })"
+              >
+                <el-radio-button value="ANY">{{ $tp('任一命中') }}</el-radio-button>
+                <el-radio-button value="ALL">{{ $tp('全部命中') }}</el-radio-button>
+              </el-radio-group>
             </div>
 
-            <el-form-item v-if="!activeStep.lineCrossing">
-              <template #label>
-                <div class="label-with-action">
-                  <span>{{ $tp(classFieldLabel) }}</span>
-                  <span v-if="isActiveStepLabelsLoading" class="label-status">{{ $tp('加载类别中…') }}</span>
-                </div>
-              </template>
+            <div class="rules-table-wrap">
+              <table class="rules-table">
+                <thead>
+                  <tr>
+                    <th class="col-model" scope="col">{{ $tp('已选模型') }}</th>
+                    <th class="col-conf" scope="col">{{ $tp('置信度') }}</th>
+                    <th class="col-actions" scope="col">{{ $tp('操作') }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <template v-for="(item, index) in selectedMembers" :key="memberId(item)">
+                    <tr
+                      class="rule-row"
+                      :class="{
+                        'is-expanded': expandedIndex === index,
+                        'has-error': memberHasError(item)
+                      }"
+                      @click="toggleExpand(index)"
+                    >
+                      <td class="col-model">
+                        <div class="rule-model-cell">
+                          <div class="rule-model-head">
+                            <span
+                              v-if="memberHasError(item)"
+                              class="rule-error-dot"
+                              :title="memberFirstError(item)"
+                              aria-hidden="true"
+                            />
+                            <span
+                              class="rule-model-name"
+                              data-i18n-ignore
+                              :title="memberDisplayName(item)"
+                            >
+                              {{ memberDisplayName(item) }}
+                            </span>
+                          </div>
+                          <div
+                            class="rule-model-summary"
+                            :class="{
+                              'is-error': memberHasIssueOrMissingPrompt(item)
+                            }"
+                            :title="ruleSummaryText(item)"
+                          >
+                            {{ ruleSummaryText(item) }}
+                          </div>
+                        </div>
+                      </td>
 
-              <el-select
-                class="class-multi-select"
-                popper-class="cloud-flow-class-select-popper"
-                :model-value="activeStep.classes"
-                multiple
-                clearable
-                filterable
-                collapse-tags
-                collapse-tags-tooltip
-                :max-collapse-tags="3"
-                :loading="isActiveStepLabelsLoading"
-                :disabled="disabled || !hasSelectedSmallModelId || isActiveStepLabelsLoading || (!classOptionItems.length && !activeStep.classes.length)"
-                :placeholder="classSelectPlaceholder"
-                @update:model-value="val => patchStep({ classes: val })"
-              >
-                <el-option
-                  v-for="item in classOptionItems"
-                  :key="item.value"
-                  :value="item.value"
-                  :label="item.label"
-                >
-                  <div class="class-option-row" :title="item.label">
-                    <span class="class-option-text">{{ item.label }}</span>
-                    <span v-if="item.isBackground && isActiveSmallSegmentation" class="class-bg-tag">
-                      {{ $tp('默认排除') }}
-                    </span>
-                  </div>
-                </el-option>
-              </el-select>
+                      <td class="col-conf">
+                        <span
+                          class="rule-conf-val tabular"
+                          :class="{ 'is-invalid': isMemberConfidenceInvalid(item) }"
+                        >
+                          {{ formatConfidencePercent(item.confidence) }}
+                        </span>
+                      </td>
 
-              <div v-if="isActiveStepLabelsError" class="inline-error">
-                <span>{{ translateUiMessage(smallLabelsError) }}</span>
-                <el-button
-                  link
-                  type="primary"
-                  size="small"
-                  :disabled="disabled || isActiveStepLabelsLoading"
-                  @click="emit('retry-labels', activeSmallModelId)"
-                >
-                  {{ $tp('重试') }}
-                </el-button>
-              </div>
-              <p class="field-help">{{ classFieldHelp }}</p>
-            </el-form-item>
-          </template>
+                      <td class="col-actions" @click.stop>
+                        <div class="rule-row-actions">
+                          <button
+                            type="button"
+                            class="rule-toggle-btn"
+                            :class="{ 'is-expanded': expandedIndex === index }"
+                            :aria-expanded="expandedIndex === index"
+                            @click="toggleExpand(index)"
+                          >
+                            <span>{{ $tp(expandedIndex === index ? '收起' : '编辑') }}</span>
+                            <el-icon class="rule-chevron"><ArrowDown /></el-icon>
+                          </button>
+                          <button
+                            type="button"
+                            class="rule-remove-btn"
+                            :disabled="disabled"
+                            :title="$tp('移除模型')"
+                            :aria-label="$tp('移除模型')"
+                            @click="removeMember(index)"
+                          >
+                            <el-icon><Delete /></el-icon>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
 
-          <!-- Multimodal / Vision / Jev configuration -->
-          <template v-else>
-            <el-form-item :label="$tp('模型服务')" required>
-              <div v-if="providerError && canReview" class="inline-error">
-                <span>{{ translateUiMessage(providerError) }}</span>
-                <el-button link type="primary" size="small" :disabled="disabled" @click="emit('retry-providers')">
-                  {{ $tp('重试') }}
-                </el-button>
-              </div>
-              <template v-else>
-                <el-select
-                  :model-value="activeStep.providerId !== '' && activeStep.providerId != null ? String(activeStep.providerId) : undefined"
-                  filterable
-                  :loading="providerLoading"
-                  :disabled="disabled || !canReview || providerLoading"
-                  :placeholder="$tp(kindProviders.length ? '请选择模型服务' : '暂无可用模型服务')"
-                  @change="onProviderChange"
-                >
-                  <el-option
-                    v-if="missingProviderOption"
-                    :value="missingProviderOption.value"
-                    :label="missingProviderOption.label"
-                    disabled
-                  />
-                  <el-option
-                    v-for="opt in kindProviders"
-                    :key="String(opt.id)"
-                    :value="String(opt.id)"
-                    :label="formatProviderLabel(opt, t)"
-                    :disabled="!opt.available"
-                  >
-                    <div class="provider-option-row">
-                      <span class="provider-option-name" data-i18n-ignore>{{ formatProviderLabel(opt, t) }}</span>
-                      <span v-if="opt.mediaCapability" class="provider-cap-tag">
-                        {{ $tp(MEDIA_CAPABILITY_LABELS[opt.mediaCapability] || opt.mediaCapability) }}
-                      </span>
-                    </div>
-                  </el-option>
-                </el-select>
+                    <tr v-if="expandedIndex === index" class="rule-editor-row">
+                      <td colspan="3" class="rule-editor-cell">
+                        <div class="rule-inline-editor">
+                          <!-- SMALL MODEL INLINE EDITOR -->
+                          <template v-if="item.kind === 'SMALL'">
+                            <p v-if="memberSmallModelIssue(item)" class="field-warn">
+                              {{ memberSmallModelIssue(item) }}
+                            </p>
 
-                <p v-if="canReview && !providerLoading && !kindProviders.some(o => o.available)" class="field-warn">
-                  {{ $tp('当前目录中暂无已授权可用的{name}服务，请在大模型管理中检查配置与授权。', {
-                    name: $tp(STEP_KIND_META[activeStep.kind].label)
-                  }) }}
-                </p>
-                <p v-else-if="canReview && !providerLoading && activeStep.providerId && !selectedProvider?.available" class="field-warn">
-                  {{ $tp('原配置模型「{name}」当前未授权或不可用，请重新选择。', {
-                    name: activeStep.modelName || activeStep.providerId
-                  }) }}
-                </p>
-                <p v-else-if="selectedProvider?.available && activeStep.kind !== 'JEV'" class="field-help">
-                  <template v-if="String(selectedProvider.id) === '-1'">
-                    {{ $tp('内置视觉服务 · {cap}。', { cap: $tp(MEDIA_CAPABILITY_LABELS[selectedProvider.mediaCapability] || '持续分析') }) }}
+                            <div
+                              v-if="canDrawMember(item)"
+                              class="passage-rule-row"
+                              :class="{ 'is-configured': Boolean(item.lineCrossing) }"
+                            >
+                              <template v-if="!item.lineCrossing">
+                                <span class="passage-rule-title">{{ $tp('过线与区域') }}</span>
+                                <el-button
+                                  size="small"
+                                  plain
+                                  :disabled="disabled"
+                                  @click="emit('draw-passage', index)"
+                                >
+                                  {{ $tp('画线 / 画区域') }}
+                                </el-button>
+                              </template>
+                              <template v-else>
+                                <div class="passage-rule-head">
+                                  <span class="passage-rule-title">
+                                    <span class="passage-rule-dot" aria-hidden="true" />
+                                    {{ $tp('过线与区域') }}
+                                  </span>
+                                  <el-button
+                                    link
+                                    type="primary"
+                                    size="small"
+                                    :disabled="disabled"
+                                    :aria-label="$tp('编辑空间规则')"
+                                    @click="emit('draw-passage', index)"
+                                  >
+                                    {{ $tp('编辑') }}
+                                  </el-button>
+                                </div>
+                                <div class="passage-rule-stats">
+                                  <span
+                                    class="passage-stat-pill"
+                                    :class="{ 'is-active': Boolean(item.lineCrossing.ax != null) }"
+                                  >
+                                    <span>{{ $tp('过线') }}</span>
+                                    <em class="tabular">{{ item.lineCrossing.ax != null ? 1 : 0 }}</em>
+                                  </span>
+                                  <span
+                                    class="passage-stat-pill"
+                                    :class="{ 'is-active': Boolean(item.lineCrossing.zones?.length) }"
+                                  >
+                                    <span>{{ $tp('区域') }}</span>
+                                    <em class="tabular">{{ item.lineCrossing.zones?.length || 0 }}</em>
+                                  </span>
+                                </div>
+                              </template>
+                            </div>
+
+                            <el-form-item v-if="!item.lineCrossing">
+                              <template #label>
+                                <div class="label-with-action">
+                                  <span>{{ $tp(memberClassFieldLabel(item)) }}</span>
+                                  <span v-if="isMemberLabelsLoading(item)" class="label-status">{{ $tp('加载类别中…') }}</span>
+                                </div>
+                              </template>
+
+                              <el-select
+                                class="class-multi-select"
+                                popper-class="cloud-flow-class-select-popper"
+                                :model-value="item.classes"
+                                multiple
+                                clearable
+                                filterable
+                                collapse-tags
+                                collapse-tags-tooltip
+                                :max-collapse-tags="3"
+                                :loading="isMemberLabelsLoading(item)"
+                                :disabled="disabled || isMemberLabelsLoading(item) || (!expandedClassOptionItems.length && !(item.classes?.length))"
+                                :placeholder="memberClassSelectPlaceholder(item, expandedClassOptionItems)"
+                                @update:model-value="val => patchMember(index, { classes: val })"
+                              >
+                                <el-option
+                                  v-for="opt in expandedClassOptionItems"
+                                  :key="opt.value"
+                                  :value="opt.value"
+                                  :label="opt.label"
+                                >
+                                  <div class="class-option-row" :title="opt.label">
+                                    <span class="class-option-text">{{ opt.label }}</span>
+                                    <span v-if="opt.isBackground && isMemberSegmentation(item)" class="class-bg-tag">
+                                      {{ $tp('默认排除') }}
+                                    </span>
+                                  </div>
+                                </el-option>
+                              </el-select>
+
+                              <div v-if="isMemberLabelsError(item)" class="inline-error">
+                                <span>{{ translateUiMessage(smallLabelsError) }}</span>
+                                <el-button
+                                  link
+                                  type="primary"
+                                  size="small"
+                                  :disabled="disabled || isMemberLabelsLoading(item)"
+                                  @click="emit('retry-labels', normalizeModelId(item.modelId))"
+                                >
+                                  {{ $tp('重试') }}
+                                </el-button>
+                              </div>
+                              <p class="field-help">{{ memberClassFieldHelp(item, expandedClassOptionItems) }}</p>
+                            </el-form-item>
+
+                            <el-form-item :label="$tp('置信度阈值（0.01 - 1）')" required>
+                              <div class="slider-input-row">
+                                <el-slider
+                                  :model-value="safeConfidenceValue(item)"
+                                  :min="MIN_CONFIDENCE"
+                                  :max="MAX_CONFIDENCE"
+                                  :step="0.01"
+                                  :show-tooltip="false"
+                                  @update:model-value="val => patchMember(index, { confidence: val })"
+                                />
+                                <el-input-number
+                                  :model-value="item.confidence"
+                                  :min="MIN_CONFIDENCE"
+                                  :max="MAX_CONFIDENCE"
+                                  :step="0.05"
+                                  :precision="2"
+                                  :value-on-clear="defaultConfidenceForKind(item.kind)"
+                                  controls-position="right"
+                                  @update:model-value="val => patchMember(index, { confidence: val })"
+                                />
+                              </div>
+                              <p v-if="isMemberConfidenceInvalid(item)" class="inline-error">
+                                <span>{{ $tp('置信度须在 {min} 至 {max} 之间', { min: MIN_CONFIDENCE, max: MAX_CONFIDENCE }) }}</span>
+                              </p>
+                            </el-form-item>
+
+                            <el-form-item
+                              v-if="isMemberSegmentation(item)"
+                              :label="$tp('最小画面占比（0 - 100%）')"
+                              required
+                            >
+                              <div class="slider-input-row">
+                                <el-slider
+                                  :model-value="areaRatioToPercent(item.minAreaRatio)"
+                                  :min="MIN_AREA_PERCENT"
+                                  :max="MAX_AREA_PERCENT"
+                                  :step="0.1"
+                                  :show-tooltip="false"
+                                  @update:model-value="val => onMemberMinAreaPercentChange(index, val)"
+                                />
+                                <el-input-number
+                                  :model-value="areaRatioToPercent(item.minAreaRatio)"
+                                  :min="MIN_AREA_PERCENT"
+                                  :max="MAX_AREA_PERCENT"
+                                  :step="0.1"
+                                  :precision="1"
+                                  :value-on-clear="DEFAULT_MIN_AREA_PERCENT"
+                                  controls-position="right"
+                                  @update:model-value="val => onMemberMinAreaPercentChange(index, val)"
+                                />
+                              </div>
+                              <p v-if="isMemberMinAreaInvalid(item)" class="inline-error">
+                                <span>{{ $tp('最小画面占比须在 {min}% 至 {max}% 之间', { min: MIN_AREA_PERCENT, max: MAX_AREA_PERCENT }) }}</span>
+                              </p>
+                              <p class="field-help">
+                                {{ $tp('分割区域占整幅画面的最小比例（默认 1%，0% 表示不限制占比）。') }}
+                              </p>
+                            </el-form-item>
+                          </template>
+
+                          <!-- MULTIMODAL / VISION / JEV INLINE EDITOR -->
+                          <template v-else>
+                            <p v-if="memberProviderIssue(item)" class="field-warn">
+                              {{ memberProviderIssue(item) }}
+                            </p>
+
+                            <el-form-item :label="$tp('判断条件')" required>
+                              <el-input
+                                :model-value="item.prompt"
+                                type="textarea"
+                                :rows="4"
+                                :maxlength="MAX_PROMPT_LENGTH"
+                                show-word-limit
+                                :placeholder="promptPlaceholder"
+                                @update:model-value="val => patchMember(index, { prompt: val })"
+                              />
+                              <p v-if="memberPromptError(item)" class="inline-error">
+                                <span>{{ memberPromptError(item) }}</span>
+                              </p>
+                            </el-form-item>
+
+                            <el-form-item
+                              :label="$tp(item.kind === 'JEV' ? '条件成立概率阈值（0.01 - 1）' : '置信度阈值（0.01 - 1）')"
+                              required
+                            >
+                              <div class="slider-input-row">
+                                <el-slider
+                                  :model-value="safeConfidenceValue(item)"
+                                  :min="MIN_CONFIDENCE"
+                                  :max="MAX_CONFIDENCE"
+                                  :step="0.01"
+                                  :show-tooltip="false"
+                                  @update:model-value="val => patchMember(index, { confidence: val })"
+                                />
+                                <el-input-number
+                                  :model-value="item.confidence"
+                                  :min="MIN_CONFIDENCE"
+                                  :max="MAX_CONFIDENCE"
+                                  :step="0.05"
+                                  :precision="2"
+                                  :value-on-clear="defaultConfidenceForKind(item.kind)"
+                                  controls-position="right"
+                                  @update:model-value="val => patchMember(index, { confidence: val })"
+                                />
+                              </div>
+                              <p v-if="isMemberConfidenceInvalid(item)" class="inline-error">
+                                <span>{{ $tp('置信度须在 {min} 至 {max} 之间', { min: MIN_CONFIDENCE, max: MAX_CONFIDENCE }) }}</span>
+                              </p>
+                            </el-form-item>
+                          </template>
+                        </div>
+                      </td>
+                    </tr>
                   </template>
-                  <template v-else>
-                    {{ $tp('将{cap}发送给所选服务，可能产生费用。', { cap: $tp(MEDIA_CAPABILITY_LABELS[selectedProvider.mediaCapability] || '画面分析') }) }}
-                  </template>
-                </p>
-              </template>
-            </el-form-item>
-
-            <el-form-item :label="$tp('判断条件')" required>
-              <el-input
-                :model-value="activeStep.prompt"
-                type="textarea"
-                :rows="4"
-                :maxlength="MAX_PROMPT_LENGTH"
-                show-word-limit
-                :placeholder="promptPlaceholder"
-                @update:model-value="val => patchStep({ prompt: val })"
-              />
-            </el-form-item>
-          </template>
-        </el-form>
+                </tbody>
+              </table>
+            </div>
+          </el-form>
+        </div>
       </template>
 
       <!-- END NODE SUMMARY INSPECTOR -->
@@ -706,7 +678,7 @@
           <p class="field-note">{{ $tp(UNIFIED_DEVICE_ALERT_HINT) }}</p>
         </div>
 
-        <!-- Camera Source: Sample FPS & Recording Settings -->
+        <!-- Camera source settings are specific to the active capture engine. -->
         <el-form
           v-else-if="isSourceSelected"
           label-position="top"
@@ -714,7 +686,27 @@
           class="inspector-form more-settings-form"
           @submit.prevent
         >
-          <div class="more-settings-group">
+          <div v-if="!hasCaptureSettings" class="more-settings-group">
+            <div class="more-group-head">
+              <span class="more-group-title">{{ $tp('检测模式') }}</span>
+            </div>
+            <el-radio-group
+              :model-value="form.detectionMode"
+              :aria-label="$tp('检测模式')"
+              size="small"
+              class="full-radio-group"
+              @update:model-value="val => emit('update-form', { detectionMode: val })"
+            >
+              <el-radio-button value="REALTIME">{{ $tp('实时优先') }}</el-radio-button>
+              <el-radio-button value="COMPLETE">{{ $tp('完整性优先') }}</el-radio-button>
+            </el-radio-group>
+            <p class="field-help">
+              {{ $tp(form.detectionMode === 'COMPLETE'
+                ? '按顺序分析片段。繁忙时结果会延迟，队列满后可能漏检。'
+                : '优先分析最新片段。繁忙时跳过积压片段，结果仍需等待模型返回。') }}
+            </p>
+          </div>
+          <div v-if="hasCaptureSettings || invalidSettings" class="more-settings-group">
             <el-form-item :label="$tp('采样频率（帧/秒）')" required>
               <el-input-number
                 :model-value="form.sampleFps"
@@ -732,7 +724,7 @@
             </el-form-item>
           </div>
 
-          <div class="more-settings-group">
+          <div v-if="hasCaptureSettings || invalidSettings" class="more-settings-group">
             <div class="more-group-head">
               <span class="more-group-title">{{ $tp('告警前后录像（秒）') }}</span>
               <el-button
@@ -772,9 +764,9 @@
           </div>
         </el-form>
 
-        <!-- Model Step: Entering Condition, Alert, Confidence, Area Ratio, Report Interval -->
+        <!-- Node-Level Settings: Entering Condition, Node Alert, Report Interval -->
         <el-form
-          v-else-if="activeStep"
+          v-else-if="activeNode"
           label-position="top"
           :disabled="disabled"
           class="inspector-form more-settings-form"
@@ -783,26 +775,26 @@
           <div v-if="showStepWhenControl" class="more-settings-group">
             <div class="more-group-head">
               <span class="more-group-title">{{ $tp('进入条件') }}</span>
-              <span v-if="activeStepIndex === 1 && steps[0]?.lineCrossing" class="when-fixed-chip">
+              <span v-if="activeStepIndex === 1 && hasPassage(steps[0])" class="when-fixed-chip">
                 {{ $tp('规则触发后继续') }}
               </span>
               <span v-else class="card-meta">{{ $tp('连线规则') }}</span>
             </div>
-            <p v-if="activeStepIndex === 1 && steps[0]?.lineCrossing" class="field-help">
+            <p v-if="activeStepIndex === 1 && hasPassage(steps[0])" class="field-help">
               {{ $tp('过线、入区或满足区域条件后，执行本节点。') }}
             </p>
             <template v-else>
               <el-radio-group
-                :model-value="activeStepWhen"
+                :model-value="activeNodeWhen"
                 size="small"
                 class="full-radio-group"
-                @update:model-value="val => patchStep({ when: val })"
+                @update:model-value="val => patchNode({ when: val })"
               >
                 <el-radio-button value="ALWAYS">{{ $tp('始终继续') }}</el-radio-button>
                 <el-radio-button value="HIT">{{ $tp('命中后继续') }}</el-radio-button>
               </el-radio-group>
               <p class="field-help">
-                {{ $tp(activeStepWhen === 'HIT'
+                {{ $tp(activeNodeWhen === 'HIT'
                   ? '仅当上一步命中时，才继续执行本节点。'
                   : '无论上一步是否命中，均继续执行本节点。') }}
               </p>
@@ -813,83 +805,30 @@
             <div class="more-group-head">
               <span class="more-group-title">{{ $tp('本节点告警') }}</span>
               <el-switch
-                :model-value="activeStep.alert"
+                :model-value="activeNode.alert"
                 :aria-label="$tp('开启本节点告警')"
-                @update:model-value="val => patchStep({ alert: val }, true)"
+                @update:model-value="val => patchNode({ alert: val }, true)"
               />
             </div>
             <p class="field-help">
               <template v-if="isDeviceMode">{{ $tp(UNIFIED_DEVICE_ALERT_HINT) }}</template>
               <template v-else>
-                {{ $tp(activeStep.alert
+                {{ $tp(activeNode.alert
                   ? '本节点命中时告警。可同时开启多个节点。'
                   : '此步骤只传递判断结果，不告警。') }}
               </template>
             </p>
 
-            <el-form-item :label="$tp(activeStep.kind === 'JEV' ? '条件成立概率阈值（0.01 - 1）' : '置信度阈值（0.01 - 1）')" required>
-              <div class="slider-input-row">
-                <el-slider
-                  :model-value="Number(activeStep.confidence) || 0.5"
-                  :min="MIN_CONFIDENCE"
-                  :max="MAX_CONFIDENCE"
-                  :step="0.01"
-                  :show-tooltip="false"
-                  @update:model-value="val => patchStep({ confidence: val })"
-                />
-                <el-input-number
-                  :model-value="activeStep.confidence"
-                  :min="MIN_CONFIDENCE"
-                  :max="MAX_CONFIDENCE"
-                  :step="0.05"
-                  :precision="2"
-                  :value-on-clear="defaultConfidenceForKind(activeStep.kind)"
-                  controls-position="right"
-                  @update:model-value="val => patchStep({ confidence: val })"
-                />
-              </div>
-            </el-form-item>
-
-            <el-form-item
-              v-if="activeStep.kind === 'SMALL' && isActiveSmallSegmentation"
-              :label="$tp('最小画面占比（0 - 100%）')"
-              required
-            >
-              <div class="slider-input-row">
-                <el-slider
-                  :model-value="minAreaPercent"
-                  :min="MIN_AREA_PERCENT"
-                  :max="MAX_AREA_PERCENT"
-                  :step="0.1"
-                  :show-tooltip="false"
-                  @update:model-value="onMinAreaPercentChange"
-                />
-                <el-input-number
-                  :model-value="minAreaPercent"
-                  :min="MIN_AREA_PERCENT"
-                  :max="MAX_AREA_PERCENT"
-                  :step="0.1"
-                  :precision="1"
-                  :value-on-clear="DEFAULT_MIN_AREA_PERCENT"
-                  controls-position="right"
-                  @update:model-value="onMinAreaPercentChange"
-                />
-              </div>
-              <p class="field-help">
-                {{ $tp('分割区域占整幅画面的最小比例（默认 1%，0% 表示不限制占比）。') }}
-              </p>
-            </el-form-item>
-
             <el-form-item v-if="!isDeviceMode" :label="$tp('告警上报间隔（秒）')" required>
               <el-input-number
-                :model-value="activeStep.reportInterval"
+                :model-value="activeNode.reportInterval"
                 :min="MIN_INTERVAL"
                 :max="MAX_INTERVAL"
                 :step="5"
                 :precision="0"
                 :value-on-clear="30"
                 controls-position="right"
-                @update:model-value="val => patchStep({ reportInterval: val })"
+                @update:model-value="val => patchNode({ reportInterval: val })"
               />
             </el-form-item>
           </div>
@@ -900,20 +839,18 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, unref, watch } from 'vue'
+import { computed, ref, unref, watch } from 'vue'
+import ModelPickTable from '@/components/ModelPickTable.vue'
 import {
   Aim,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
-  Check,
   CircleCheck,
   Connection,
   Delete,
   Lock,
   MagicStick,
-  Refresh,
-  Search,
   VideoCamera,
   View
 } from '@element-plus/icons-vue'
@@ -922,8 +859,7 @@ import CloudMoreSettings from './CloudMoreSettings.vue'
 import { detectionClassLabel } from '@/i18n/detectionClasses'
 import {
   DEFAULT_MIN_AREA_PERCENT,
-  DEFAULT_MIN_AREA_RATIO,
-  DEFAULT_SMALL_ANNOTATION_TYPE,
+  FLOW_DEFAULTS,
   MAX_AREA_PERCENT,
   MAX_AREA_RATIO,
   MAX_BATCH_CAMERAS,
@@ -944,28 +880,26 @@ import {
   MIN_PRE_SECONDS,
   MIN_SAMPLE_FPS,
   SMALL_ANNOTATION_META,
-  SMALL_ANNOTATION_TYPES,
   SMALL_MODEL_SOURCE_META,
   STEP_KIND_META,
   UNIFIED_DEVICE_ALERT_HINT,
   areaRatioToPercent,
-  FLOW_DEFAULTS,
-  hasSmallSteps,
-  sourceSettingErrors,
-  stepSettingErrors,
+  createDraftStep,
   defaultConfidenceForKind,
   findFlowProvider,
   findSmallModel,
-  formatProviderLabel,
-  hasModelId,
+  hasPassage,
+  hasSmallSteps,
   isBackgroundClassLabel,
   isSegmentationType,
   isTechnicalBackgroundLabel,
-  normalizeAnnotationType,
+  memberId,
   normalizeModelId,
   percentToAreaRatio,
   providersByKind,
   resolveStepAnnotationType,
+  sourceSettingErrors,
+  stepMembers,
   targetCameraKey,
   targetDisplayName
 } from './cloudFlowState.mjs'
@@ -977,6 +911,7 @@ const props = defineProps({
   dispatch: { type: Boolean, default: false },
   selectedKey: { type: String, required: true },
   steps: { type: Array, required: true },
+  configuredSteps: { type: Array, default: () => [] },
   targets: { type: Array, default: () => [] },
   form: { type: Object, required: true },
   isEdit: { type: Boolean, default: false },
@@ -1007,34 +942,14 @@ const emit = defineEmits([
   'update-target-stream',
   'retry-stream',
   'retry-models',
+  'focus-model',
   'retry-labels',
   'retry-providers'
 ])
 
 const inspectorBodyRef = ref(null)
-const catalogOpen = ref(false)
-const catalogSearch = ref('')
-const catalogTypeFilter = ref('ALL')
-const catalogTriggerRef = ref(null)
-const catalogPopRef = ref(null)
-const catalogSearchInputRef = ref(null)
-
-const catalogPopperOptions = {
-  modifiers: [
-    {
-      name: 'flip',
-      options: {
-        fallbackPlacements: ['bottom-end', 'bottom-start', 'top-end', 'top-start']
-      }
-    },
-    {
-      name: 'preventOverflow',
-      options: {
-        padding: 12
-      }
-    }
-  ]
-}
+const activeTab = ref('models')
+const expandedIndex = ref(-1)
 
 const isDeviceLockedSelected = computed(() => props.isDeviceMode && props.selectedKey === 'device')
 const isSourceSelected = computed(() => !props.isDeviceMode && props.selectedKey === 'source')
@@ -1045,129 +960,235 @@ const deviceModelTitle = computed(() =>
 const availableSmallCount = computed(() => props.models.filter(model => model.available).length)
 
 const activeStepIndex = computed(() => props.steps.findIndex(step => step._key === props.selectedKey))
-const activeStep = computed(() => (activeStepIndex.value >= 0 ? props.steps[activeStepIndex.value] : null))
-const activeStepErrors = computed(() => (activeStep.value ? (props.stepErrors[activeStep.value._key] || []) : []))
-const activeStepWhen = computed(() => (activeStep.value?.when === 'HIT' ? 'HIT' : 'ALWAYS'))
-const showStepWhenControl = computed(() => Boolean(activeStep.value) && (props.isDeviceMode || activeStepIndex.value > 0))
+const activeNode = computed(() => props.steps[activeStepIndex.value] || null)
+const selectedMembers = computed(() => stepMembers(activeNode.value).filter(item => memberId(item)))
+const selectedIds = computed(() => selectedMembers.value.map(memberId))
+
+const activeStepErrors = computed(() => (activeNode.value ? (props.stepErrors[activeNode.value._key] || []) : []))
+const activeNodeWhen = computed(() => (activeNode.value?.when === 'HIT' ? 'HIT' : 'ALWAYS'))
+const showStepWhenControl = computed(() => Boolean(activeNode.value) && (props.isDeviceMode || activeStepIndex.value > 0))
+const isCatalogLoading = computed(() =>
+  activeNode.value?.kind === 'SMALL' ? props.smallModelsLoading : props.providerLoading
+)
+
 // Pure large-model flows use the service's adaptive window.
 const hasCaptureSettings = computed(() => !props.steps.length || hasSmallSteps(props.steps))
+
+const isNodeReportIntervalInvalid = computed(() => {
+  if (props.isDeviceMode || !activeNode.value) return false
+  const interval = Number(activeNode.value.reportInterval)
+  return !Number.isInteger(interval) || interval < MIN_INTERVAL || interval > MAX_INTERVAL
+})
+
 const invalidSettings = computed(() => {
   if (isSourceSelected.value) return sourceSettingErrors(props.form).length > 0
-  if (!activeStep.value) return false
-  return stepSettingErrors(activeStep.value, isActiveSmallSegmentation.value, props.isDeviceMode).length > 0
+  if (!activeNode.value) return false
+  return isNodeReportIntervalInvalid.value
 })
-const hasMoreSettings = computed(() => isDeviceLockedSelected.value || Boolean(activeStep.value) ||
-  (isSourceSelected.value && (hasCaptureSettings.value || invalidSettings.value)))
+
+const hasMoreSettings = computed(() => isDeviceLockedSelected.value || Boolean(activeNode.value) || isSourceSelected.value)
+
 const hasCustomSettings = computed(() => {
   if (isDeviceLockedSelected.value) return props.deviceAlert
-  if (isSourceSelected.value) return Object.keys(FLOW_DEFAULTS).some(key => props.form[key] !== FLOW_DEFAULTS[key])
-  const step = activeStep.value
-  if (!step) return false
-  return step.when === 'HIT' || step.alert !== (activeStepIndex.value === props.steps.length - 1) ||
-    step.confidence !== defaultConfidenceForKind(step.kind) ||
-    (isActiveSmallSegmentation.value && step.minAreaRatio !== DEFAULT_MIN_AREA_RATIO) ||
-    (!props.isDeviceMode && step.reportInterval !== 30)
-})
-
-const activeSmallModelId = computed(() => (
-  activeStep.value?.kind === 'SMALL' ? normalizeModelId(activeStep.value.modelId) : ''
-))
-const hasSelectedSmallModelId = computed(() => activeSmallModelId.value !== '')
-
-const selectedSmallModel = computed(() =>
-  activeStep.value?.kind === 'SMALL' ? findSmallModel(props.models, activeStep.value.modelId) : null
-)
-
-const activeSmallAnnotationType = computed(() => (
-  activeStep.value?.kind === 'SMALL' ? resolveStepAnnotationType(activeStep.value, props.models) : ''
-))
-const canDraw = computed(() => !props.isDeviceMode && props.targets.length === 1 &&
-  activeStepIndex.value === 0 && activeSmallAnnotationType.value === 'object_detection' &&
-  selectedSmallModel.value?.available && (activeStep.value?.lineCrossing || Object.keys(selectedSmallModel.value.labels || {}).length > 0))
-const activeSmallTypeMeta = computed(() => (
-  activeSmallAnnotationType.value ? SMALL_ANNOTATION_META[activeSmallAnnotationType.value] || null : null
-))
-const isActiveSmallSegmentation = computed(() => isSegmentationType(activeSmallAnnotationType.value))
-
-const selectedSmallSourceMeta = computed(() => {
-  const source = selectedSmallModel.value?.source
-  return source ? SMALL_MODEL_SOURCE_META[source] || null : null
-})
-
-const selectedSmallDisplayName = computed(() => (
-  selectedSmallModel.value?.name || activeStep.value?.modelName || activeSmallModelId.value
-))
-
-const selectedSmallModelIssue = computed(() => {
-  if (activeStep.value?.kind !== 'SMALL') return ''
-  if (!props.smallModelsLoaded || props.smallModelsLoading || !hasSelectedSmallModelId.value) return ''
-  if (!selectedSmallModel.value) {
-    return t('当前模型「{name}」不在目录中，请重新选择。', { name: selectedSmallDisplayName.value })
+  if (isSourceSelected.value) {
+    if (!hasCaptureSettings.value) return props.form.detectionMode !== FLOW_DEFAULTS.detectionMode
+    return ['sampleFps', 'preSeconds', 'postSeconds'].some(key => props.form[key] !== FLOW_DEFAULTS[key])
   }
-  if (!selectedSmallModel.value.available) {
-    if (selectedSmallModel.value.reason) {
+  const node = activeNode.value
+  if (!node) return false
+  return node.when === 'HIT' ||
+    node.alert !== (activeStepIndex.value === props.steps.length - 1) ||
+    (!props.isDeviceMode && node.reportInterval !== 30)
+})
+
+const kindProviders = computed(() => {
+  if (!activeNode.value || activeNode.value.kind === 'SMALL') return []
+  return providersByKind(props.providers, activeNode.value.kind)
+})
+
+function tabId(tab) {
+  return `cfi-tab-${props.selectedKey}-${tab}`
+}
+
+function panelId(tab) {
+  return `cfi-panel-${props.selectedKey}-${tab}`
+}
+
+function memberSmallModel(item) {
+  return item?.kind === 'SMALL' ? findSmallModel(props.models, item.modelId) : null
+}
+
+function memberProvider(item) {
+  if (!item || item.kind === 'SMALL') return null
+  return findFlowProvider(props.providers, item.kind, item.providerId)
+}
+
+function memberAnnotationType(item) {
+  return item?.kind === 'SMALL' ? resolveStepAnnotationType(item, props.models) : ''
+}
+
+function isMemberSegmentation(item) {
+  return isSegmentationType(memberAnnotationType(item))
+}
+
+function memberDisplayName(item) {
+  if (!item) return ''
+  if (item.kind === 'SMALL') {
+    return memberSmallModel(item)?.name || item.modelName || normalizeModelId(item.modelId)
+  }
+  const provider = memberProvider(item)
+  return provider?.modelName || provider?.name || item.modelName || memberId(item)
+}
+
+function canDrawMember(item) {
+  if (props.isDeviceMode || props.targets.length !== 1 || activeStepIndex.value !== 0) return false
+  if (!item || item.kind !== 'SMALL') return false
+  if (memberAnnotationType(item) !== 'object_detection') return false
+  const model = memberSmallModel(item)
+  if (!model?.available) return false
+  return Boolean(item.lineCrossing) || Object.keys(model.labels || {}).length > 0
+}
+
+function memberSmallModelIssue(item) {
+  if (item?.kind !== 'SMALL') return ''
+  const id = normalizeModelId(item.modelId)
+  if (!props.smallModelsLoaded || props.smallModelsLoading || props.smallModelsError || !id) return ''
+  const model = memberSmallModel(item)
+  const name = memberDisplayName(item)
+  if (!model) {
+    return t('当前模型「{name}」不在目录中，请重新选择。', { name })
+  }
+  if (!model.available) {
+    if (model.reason) {
       return t('当前模型「{name}」暂不可选：{reason}', {
-        name: selectedSmallDisplayName.value,
-        reason: translateUiMessage(selectedSmallModel.value.reason)
+        name,
+        reason: translateUiMessage(model.reason)
       })
     }
-    return t('当前模型「{name}」暂不可用，请重新选择。', { name: selectedSmallDisplayName.value })
+    return t('当前模型「{name}」暂不可用，请重新选择。', { name })
+  }
+  if (!memberAnnotationType(item)) {
+    return t('所选小模型缺少有效的任务类型')
   }
   return ''
-})
+}
 
-const searchMatchedModels = computed(() => {
-  const keyword = catalogSearch.value.trim().toLowerCase()
-  if (!keyword) return props.models
-  return props.models.filter(model => {
-    const nameMatch = String(model.name || '').toLowerCase().includes(keyword)
-    const trainingMatch = String(model.trainingName || '').toLowerCase().includes(keyword)
-    return nameMatch || trainingMatch
-  })
-})
-
-const catalogTypeTabs = computed(() => {
-  const counts = { ALL: searchMatchedModels.value.length }
-  for (const type of SMALL_ANNOTATION_TYPES) counts[type] = 0
-  for (const model of searchMatchedModels.value) {
-    const type = normalizeAnnotationType(model.annotationType) || DEFAULT_SMALL_ANNOTATION_TYPE
-    counts[type] = (counts[type] || 0) + 1
+function memberProviderIssue(item) {
+  if (!item || item.kind === 'SMALL') return ''
+  if (!props.canReview || props.providerLoading || props.providerError || !item.providerId) return ''
+  const provider = memberProvider(item)
+  if (!provider || !provider.available) {
+    return t('原配置模型「{name}」当前未授权或不可用，请重新选择。', {
+      name: item.modelName || item.providerId
+    })
   }
-  return [
-    { value: 'ALL', label: '全部', count: counts.ALL },
-    ...SMALL_ANNOTATION_TYPES.map(type => ({
-      value: type,
-      label: SMALL_ANNOTATION_META[type].label,
-      count: counts[type] || 0
-    }))
-  ]
-})
+  return ''
+}
 
-const filteredCatalogModels = computed(() => {
-  const list = catalogTypeFilter.value === 'ALL'
-    ? searchMatchedModels.value
-    : searchMatchedModels.value.filter(
-      model => (normalizeAnnotationType(model.annotationType) || DEFAULT_SMALL_ANNOTATION_TYPE) === catalogTypeFilter.value
-    )
-  const available = []
-  const unavailable = []
-  for (const model of list) {
-    if (model.available) available.push(model)
-    else unavailable.push(model)
+function memberPromptError(item) {
+  if (!item || item.kind === 'SMALL') return ''
+  const raw = String(item.prompt || '')
+  const len = raw.trim().length
+  if (raw.length > 0 && len < 1) {
+    return t('请填写判断条件')
   }
-  return [...available, ...unavailable]
-})
+  if (len > MAX_PROMPT_LENGTH) {
+    return t('判断条件不能超过 {max} 字', { max: MAX_PROMPT_LENGTH })
+  }
+  return ''
+}
 
-const isActiveStepLabelsLoading = computed(() =>
-  Boolean(props.smallLabelsLoading && activeSmallModelId.value && props.smallLabelsTargetId === activeSmallModelId.value)
+function isMemberConfidenceInvalid(item) {
+  const conf = Number(item?.confidence)
+  return !Number.isFinite(conf) || conf < MIN_CONFIDENCE || conf > MAX_CONFIDENCE
+}
+
+function isMemberMinAreaInvalid(item) {
+  if (!isMemberSegmentation(item)) return false
+  const ratio = item.minAreaRatio == null || item.minAreaRatio === '' ? NaN : Number(item.minAreaRatio)
+  return !Number.isFinite(ratio) || ratio < MIN_AREA_RATIO || ratio > MAX_AREA_RATIO
+}
+
+function memberErrors(item) {
+  const errors = []
+  if (!item) return errors
+  if (item.kind === 'SMALL') {
+    const issue = memberSmallModelIssue(item)
+    if (issue) errors.push(issue)
+    if (isMemberMinAreaInvalid(item)) {
+      errors.push(t('最小画面占比须在 {min}% 至 {max}% 之间', {
+        min: MIN_AREA_PERCENT,
+        max: MAX_AREA_PERCENT
+      }))
+    }
+  } else {
+    const issue = memberProviderIssue(item)
+    if (issue) errors.push(issue)
+    const promptLen = String(item.prompt || '').trim().length
+    if (promptLen < 1) {
+      errors.push(t('请填写判断条件'))
+    } else if (promptLen > MAX_PROMPT_LENGTH) {
+      errors.push(t('判断条件不能超过 {max} 字', { max: MAX_PROMPT_LENGTH }))
+    }
+  }
+  if (isMemberConfidenceInvalid(item)) {
+    errors.push(t('置信度须在 {min} 至 {max} 之间', { min: MIN_CONFIDENCE, max: MAX_CONFIDENCE }))
+  }
+  return errors
+}
+
+function memberHasError(item) {
+  return memberErrors(item).length > 0
+}
+
+function memberFirstError(item) {
+  return memberErrors(item)[0] || ''
+}
+
+function memberHasIssueOrMissingPrompt(item) {
+  if (!item) return false
+  if (item.kind === 'SMALL') return Boolean(memberSmallModelIssue(item))
+  return Boolean(memberProviderIssue(item)) || String(item.prompt || '').trim().length < 1 ||
+    String(item.prompt || '').trim().length > MAX_PROMPT_LENGTH
+}
+
+const firstInvalidMemberIndex = computed(() =>
+  selectedMembers.value.findIndex(item => memberHasError(item))
 )
 
-const isActiveStepLabelsError = computed(() =>
-  Boolean(props.smallLabelsError && activeSmallModelId.value && props.smallLabelsTargetId === activeSmallModelId.value)
+const rulesTabHasError = computed(() =>
+  selectedMembers.value.length > 0 && firstInvalidMemberIndex.value >= 0
 )
 
-const classOptionItems = computed(() => {
-  const rawLabels = selectedSmallModel.value?.labels
+const modelsTabHasError = computed(() => {
+  const node = activeNode.value
+  if (!node) return false
+  if (node.kind === 'SMALL') {
+    if (props.smallModelsError || props.distinctSmallCount > MAX_SMALL_WEIGHTS) return true
+    if (props.smallModelsLoaded && !props.smallModelsLoading && (!props.models.length || !availableSmallCount.value)) {
+      return true
+    }
+  } else if (props.canReview) {
+    if (props.providerError) return true
+    if (!props.providerLoading && !kindProviders.value.some(o => o.available)) return true
+  }
+  return selectedMembers.value.length === 0 && activeStepErrors.value.length > 0
+})
+
+function isMemberLabelsLoading(item) {
+  const id = item?.kind === 'SMALL' ? normalizeModelId(item.modelId) : ''
+  return Boolean(props.smallLabelsLoading && id && props.smallLabelsTargetId === id)
+}
+
+function isMemberLabelsError(item) {
+  const id = item?.kind === 'SMALL' ? normalizeModelId(item.modelId) : ''
+  return Boolean(props.smallLabelsError && id && props.smallLabelsTargetId === id)
+}
+
+function memberClassOptionItems(item) {
+  if (!item || item.kind !== 'SMALL') return []
+  const segmentation = isMemberSegmentation(item)
+  const rawLabels = memberSmallModel(item)?.labels
   const entries = rawLabels && typeof rawLabels === 'object' && !Array.isArray(rawLabels)
     ? Object.entries(rawLabels)
         .filter(([key]) => String(key).trim() !== '' && Number.isInteger(Number(key)))
@@ -1189,17 +1210,17 @@ const classOptionItems = computed(() => {
       : (detectionClassLabel(rawStr, unref(currentLocale)) || rawStr || t('类别 #{id}', { id: value }))
     const isBackground = rawIsBg || isBackgroundClassLabel(localized)
     const option = { value, label: localized, isBackground }
-    if (isActiveSmallSegmentation.value && isBackground) {
+    if (segmentation && isBackground) {
       background.push(option)
     } else {
       foreground.push(option)
     }
   }
 
-  const ordered = isActiveSmallSegmentation.value ? [...foreground, ...background] : foreground
+  const ordered = segmentation ? [...foreground, ...background] : foreground
 
-  if (activeStep.value?.kind === 'SMALL' && Array.isArray(activeStep.value.classes)) {
-    for (const id of activeStep.value.classes) {
+  if (Array.isArray(item.classes)) {
+    for (const id of item.classes) {
       if (!Number.isInteger(id) || seenValues.has(id)) continue
       seenValues.add(id)
       ordered.push({
@@ -1211,65 +1232,136 @@ const classOptionItems = computed(() => {
   }
 
   return ordered
-})
+}
 
-const hasExplicitBackgroundSelected = computed(() => {
-  if (!isActiveSmallSegmentation.value || !activeStep.value?.classes?.length) return false
-  const bgValues = new Set(classOptionItems.value.filter(item => item.isBackground).map(item => item.value))
-  return activeStep.value.classes.some(id => bgValues.has(id))
-})
+const expandedMember = computed(() =>
+  expandedIndex.value >= 0 ? (selectedMembers.value[expandedIndex.value] || null) : null
+)
 
-const classFieldLabel = computed(() => {
-  if (activeSmallAnnotationType.value === 'image_classification') return '目标分类类别'
-  if (isActiveSmallSegmentation.value) return '目标分割类别'
+const expandedClassOptionItems = computed(() => memberClassOptionItems(expandedMember.value))
+
+function memberClassFieldLabel(item) {
+  const type = memberAnnotationType(item)
+  if (type === 'image_classification') return '目标分类类别'
+  if (isSegmentationType(type)) return '目标分割类别'
   return '目标检测类别'
-})
+}
 
-const classSelectPlaceholder = computed(() => {
-  if (!hasSelectedSmallModelId.value) return t('请先选择小模型')
-  if (isActiveStepLabelsLoading.value) return t('正在加载类别…')
-  if (isActiveStepLabelsError.value) return t('类别加载失败，请重试')
-  if (!classOptionItems.value.length) return t('当前模型暂无可选类别')
-  if (isActiveSmallSegmentation.value) return t('全部前景类别（默认排除背景）')
+function memberClassSelectPlaceholder(item, options = memberClassOptionItems(item)) {
+  if (isMemberLabelsLoading(item)) return t('正在加载类别…')
+  if (isMemberLabelsError(item)) return t('类别加载失败，请重试')
+  if (!options.length) return t('当前模型暂无可选类别')
+  if (isMemberSegmentation(item)) return t('全部前景类别（默认排除背景）')
   return t('全部类别')
-})
+}
 
-const classFieldHelp = computed(() => {
-  if (!hasSelectedSmallModelId.value) {
-    return t('选择小模型后可勾选关注类别，留空匹配全部。')
-  }
-  if (isActiveSmallSegmentation.value) {
-    if (hasExplicitBackgroundSelected.value) {
+function memberClassFieldHelp(item, options = memberClassOptionItems(item)) {
+  if (isMemberSegmentation(item)) {
+    const bgValues = new Set(options.filter(opt => opt.isBackground).map(opt => opt.value))
+    if (Array.isArray(item.classes) && item.classes.some(id => bgValues.has(id))) {
       return t('已手动包含背景类别。')
     }
     return t('留空默认匹配全部前景类别（排除背景），也可手动勾选。')
   }
   return t('留空表示匹配全部类别。')
-})
+}
 
-const minAreaPercent = computed(() => {
-  if (!activeStep.value) return DEFAULT_MIN_AREA_PERCENT
-  return areaRatioToPercent(activeStep.value.minAreaRatio)
-})
+function safeConfidenceValue(item) {
+  const num = Number(item?.confidence)
+  if (!Number.isFinite(num)) return defaultConfidenceForKind(item?.kind)
+  return Math.max(MIN_CONFIDENCE, Math.min(MAX_CONFIDENCE, num))
+}
 
-const kindProviders = computed(() => {
-  if (!activeStep.value || activeStep.value.kind === 'SMALL') return []
-  return providersByKind(props.providers, activeStep.value.kind)
-})
+function formatConfidencePercent(confidence) {
+  const num = Number(confidence)
+  if (!Number.isFinite(num)) return '—'
+  return `${Math.round(num * 100)}%`
+}
 
-const selectedProvider = computed(() => {
-  if (!activeStep.value || activeStep.value.kind === 'SMALL') return null
-  return findFlowProvider(props.providers, activeStep.value.kind, activeStep.value.providerId)
-})
-
-const missingProviderOption = computed(() => {
-  if (!activeStep.value || activeStep.value.kind === 'SMALL') return null
-  const id = activeStep.value.providerId
-  if (id === '' || id == null || selectedProvider.value) return null
-  return {
-    value: String(id),
-    label: `${activeStep.value.modelName || id} · ${t('不可用')}`
+function ruleSummaryText(item) {
+  if (!item) return ''
+  if (item.kind === 'SMALL') {
+    const issue = memberSmallModelIssue(item)
+    if (issue) return issue
+    if (item.lineCrossing) {
+      const lines = item.lineCrossing.ax != null ? 1 : 0
+      const zones = item.lineCrossing.zones?.length || 0
+      return lines || zones
+        ? t('过线 {lines} · 区域 {zones}', { lines, zones })
+        : t('过线与区域')
+    }
+    const base = item.classes?.length
+      ? t('{count} 个类别', { count: item.classes.length })
+      : (isMemberSegmentation(item) ? t('全部前景类别') : t('全部类别'))
+    if (isMemberSegmentation(item)) {
+      return `${base} · ${t('占比')} ≥ ${areaRatioToPercent(item.minAreaRatio)}%`
+    }
+    return base
   }
+  const issue = memberProviderIssue(item)
+  if (issue) return issue
+  const trimmed = String(item.prompt || '').trim()
+  return trimmed || t('请填写判断条件')
+}
+
+const modelRows = computed(() => {
+  const node = activeNode.value
+  if (!node) return []
+  const small = node.kind === 'SMALL'
+  const configured = new Set(
+    props.configuredSteps
+      .concat(props.steps)
+      .filter(item => item.kind === node.kind)
+      .flatMap(item => item.models || stepMembers(item))
+      .map(memberId)
+  )
+  const catalogItems = small ? props.models : kindProviders.value
+  const catalogIds = new Set()
+  const rows = catalogItems.map(item => {
+    const id = String(small ? item.modelId : item.id)
+    catalogIds.add(id)
+    const type = SMALL_ANNOTATION_META[item.annotationType]
+    return {
+      id,
+      name: small ? item.name : (item.modelName || item.name),
+      version: item.version != null ? `v${item.version}` : '',
+      annotationType: item.annotationType,
+      category: small
+        ? t(type?.shortLabel || '目标检测')
+        : t(MEDIA_CAPABILITY_LABELS[item.mediaCapability] || '画面分析'),
+      meta: small
+        ? [t(SMALL_MODEL_SOURCE_META[item.source]?.label || '模型库'), item.trainingName].filter(Boolean).join(' · ')
+        : item.name,
+      configured: configured.has(id) ? t('已配置') : '',
+      reason: !item.available ? translateUiMessage(item.reason || t('暂不可用')) : '',
+      disabled: props.disabled || (!item.available && !selectedIds.value.includes(id))
+    }
+  })
+
+  const catalogReady = small
+    ? (props.smallModelsLoaded && !props.smallModelsLoading && !props.smallModelsError)
+    : (!props.providerLoading && !props.providerError && props.canReview)
+
+  if (catalogReady) {
+    for (const member of selectedMembers.value) {
+      const id = memberId(member)
+      if (!id || catalogIds.has(id)) continue
+      const type = SMALL_ANNOTATION_META[member.annotationType]
+      rows.unshift({
+        id,
+        name: member.modelName || id,
+        version: '',
+        annotationType: member.annotationType,
+        category: small ? t(type?.shortLabel || '目标检测') : t(STEP_KIND_META[node.kind]?.shortLabel || ''),
+        meta: '',
+        configured: configured.has(id) ? t('已配置') : '',
+        reason: t('不在当前目录中，请重新选择'),
+        disabled: props.disabled
+      })
+    }
+  }
+
+  return rows
 })
 
 const alertingItems = computed(() => {
@@ -1284,13 +1376,16 @@ const alertingItems = computed(() => {
   }
   props.steps.forEach((step, index) => {
     if (!step.alert) return
+    const members = stepMembers(step).filter(item => memberId(item))
     const metaLabel = step.kind === 'SMALL' && resolveStepAnnotationType(step, props.models)
       ? t(SMALL_ANNOTATION_META[resolveStepAnnotationType(step, props.models)].label)
       : t(STEP_KIND_META[step.kind]?.shortLabel || step.kind)
+    const baseName = step.modelName || metaLabel
+    const nameLabel = members.length > 1 ? `${baseName} +${members.length - 1}` : baseName
     list.push({
       key: step._key,
       num: String(index + (props.isDeviceMode ? 2 : 1)).padStart(2, '0'),
-      label: `${metaLabel} · ${step.modelName || metaLabel}`,
+      label: `${metaLabel} · ${nameLabel}`,
       meta: props.isDeviceMode ? t('云端') : `${step.reportInterval}s`
     })
   })
@@ -1314,157 +1409,187 @@ const headerMeta = computed(() => {
       subtitle: t('起点 · 视频源配置')
     }
   }
-  if (activeStep.value) {
-    const meta = STEP_KIND_META[activeStep.value.kind] || STEP_KIND_META.SMALL
+  if (activeNode.value) {
+    const meta = STEP_KIND_META[activeNode.value.kind] || STEP_KIND_META.SMALL
     const iconMap = { SMALL: Aim, MULTIMODAL: MagicStick, VISION: View, JEV: Connection }
     const current = String(activeStepIndex.value + (props.isDeviceMode ? 2 : 1)).padStart(2, '0')
     const total = String(props.steps.length + (props.isDeviceMode ? 1 : 0)).padStart(2, '0')
-    const smallSuffix = activeStep.value.kind === 'SMALL' && activeSmallTypeMeta.value
-      ? ` · ${t(activeSmallTypeMeta.value.label)}`
-      : ''
+    let suffix = ''
+    if (selectedMembers.value.length > 1) {
+      suffix = ` · ${t('{count} 个模型', { count: selectedMembers.value.length })}`
+    } else if (activeNode.value.kind === 'SMALL' && selectedMembers.value.length === 1) {
+      const typeMeta = SMALL_ANNOTATION_META[memberAnnotationType(selectedMembers.value[0])]
+      if (typeMeta) suffix = ` · ${t(typeMeta.label)}`
+    }
     return {
       tone: meta.tone,
-      icon: iconMap[activeStep.value.kind] || Aim,
+      icon: iconMap[activeNode.value.kind] || Aim,
       title: t(meta.label),
       subtitle: (props.isDeviceMode
         ? t('云端复核 · 步骤 {current} / {total}', { current, total })
-        : t('步骤 {current} / {total}', { current, total })) + smallSuffix
+        : t('步骤 {current} / {total}', { current, total })) + suffix
     }
   }
   return {
     tone: 'end',
     icon: CircleCheck,
-    title: t('结束'),
+    title: t('告警输出'),
     subtitle: t(props.isDeviceMode ? '终点 · 复核流程总览' : '终点 · 流程输出总览')
   }
 })
 
 const promptPlaceholder = computed(() => {
-  if (activeStep.value?.kind === 'JEV') {
-    return t('描述 Jev 外部决策接口的判断条件与关注规则（1-400 字）')
+  if (activeNode.value?.kind === 'JEV') {
+    return t('描述 Jev 外部决策接口的判断条件与关注规则')
   }
-  if (activeStep.value?.kind === 'VISION') {
-    return t('例如：画面中出现人员攀爬围栏或异常滞留时判定命中（1-400 字）')
+  if (activeNode.value?.kind === 'VISION') {
+    return t('例如：画面中出现人员攀爬围栏或异常滞留时判定命中')
   }
-  return t('例如：确认画面中是否存在未佩戴安全帽人员，忽略玻璃反光（1-400 字）')
+  return t('例如：确认画面中是否存在未佩戴安全帽人员，忽略玻璃反光')
 })
 
-function isModelSelected(model) {
-  return hasModelId(activeSmallModelId.value) && normalizeModelId(model?.modelId) === activeSmallModelId.value
+function pickDefaultExpandedIndex() {
+  if (!selectedMembers.value.length) return -1
+  return firstInvalidMemberIndex.value >= 0 ? firstInvalidMemberIndex.value : 0
 }
 
-function modelUnavailableReason(model) {
-  if (model?.reason) return translateUiMessage(model.reason)
-  return t('模型文件尚未归档，暂不可选用')
+function switchTab(tab) {
+  if (tab === 'rules') {
+    if (!selectedMembers.value.length) {
+      expandedIndex.value = -1
+    } else if (
+      expandedIndex.value < 0 ||
+      expandedIndex.value >= selectedMembers.value.length ||
+      (activeTab.value !== 'rules' && firstInvalidMemberIndex.value >= 0 && !memberHasError(selectedMembers.value[expandedIndex.value]))
+    ) {
+      expandedIndex.value = pickDefaultExpandedIndex()
+    }
+  }
+  activeTab.value = tab
 }
 
-function toggleCatalog() {
-  if (props.disabled) return
-  catalogOpen.value = !catalogOpen.value
-  if (catalogOpen.value) {
-    nextTick(() => catalogSearchInputRef.value?.focus?.())
+function onTabKeydown(event) {
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault()
+    switchTab(activeTab.value === 'models' ? 'rules' : 'models')
   }
 }
 
-function resetCatalogFilters() {
-  catalogSearch.value = ''
-  catalogTypeFilter.value = 'ALL'
+function toggleExpand(index) {
+  if (index < 0 || index >= selectedMembers.value.length) return
+  expandedIndex.value = expandedIndex.value === index ? -1 : index
 }
 
-function pickCatalogModel(model) {
-  if (props.disabled || !model || !model.available) return
-  onSmallModelChange(model.modelId)
-  catalogOpen.value = false
-}
-
-function patchStep(patch, alertTouched = false) {
+function patchNode(patch, alertTouched = false) {
   if (activeStepIndex.value < 0) return
   emit('update-step', { index: activeStepIndex.value, patch, alertTouched })
 }
 
-function onSmallModelChange(modelId) {
-  const nextId = normalizeModelId(modelId)
-  if (!nextId || !activeStep.value) return
-  const prevId = normalizeModelId(activeStep.value.modelId)
-  const model = findSmallModel(props.models, nextId)
-  const nextAnnotationType = normalizeAnnotationType(model?.annotationType) || DEFAULT_SMALL_ANNOTATION_TYPE
-  const nextSegmentation = isSegmentationType(nextAnnotationType)
-  const isSameModel = prevId !== '' && prevId === nextId
-
-  let nextMinAreaRatio = null
-  if (nextSegmentation) {
-    const prevRatio = activeStep.value.minAreaRatio
-    const hasValidPrevRatio = prevRatio !== null &&
-      prevRatio !== undefined &&
-      prevRatio !== '' &&
-      Number.isFinite(Number(prevRatio)) &&
-      Number(prevRatio) >= MIN_AREA_RATIO &&
-      Number(prevRatio) <= MAX_AREA_RATIO
-    nextMinAreaRatio = hasValidPrevRatio ? Number(prevRatio) : DEFAULT_MIN_AREA_RATIO
+function patchMember(index, patch) {
+  if (activeStepIndex.value < 0 || !activeNode.value) return
+  if (index <= 0) {
+    emit('update-step', { index: activeStepIndex.value, patch, alertTouched: false })
+    return
   }
-
-  patchStep({
-    modelId: nextId,
-    modelName: model?.name || '',
-    annotationType: nextAnnotationType,
-    classes: isSameModel ? activeStep.value.classes : [],
-    minAreaRatio: nextMinAreaRatio
-  })
+  const others = (activeNode.value.others || []).map((item, i) =>
+    i + 1 === index ? { ...item, ...patch } : item
+  )
+  emit('update-step', { index: activeStepIndex.value, patch: { others }, alertTouched: false })
 }
 
-function onMinAreaPercentChange(val) {
+function onMemberMinAreaPercentChange(index, val) {
   const nextPercent = val === null || val === undefined || val === ''
     ? DEFAULT_MIN_AREA_PERCENT
     : Number(val)
-  patchStep({ minAreaRatio: percentToAreaRatio(nextPercent) })
+  patchMember(index, { minAreaRatio: percentToAreaRatio(nextPercent) })
 }
 
-function onProviderChange(providerId) {
-  const provider = findFlowProvider(props.providers, activeStep.value.kind, providerId)
-  patchStep({
-    providerId: String(providerId),
-    modelName: provider?.modelName || provider?.name || ''
-  })
+function nextExpandedAfterRemove(removedIndex, remainingLength) {
+  if (remainingLength <= 0) return -1
+  if (expandedIndex.value < 0) return -1
+  if (removedIndex < expandedIndex.value) return expandedIndex.value - 1
+  if (removedIndex === expandedIndex.value) return Math.min(removedIndex, remainingLength - 1)
+  return expandedIndex.value
 }
 
-function onDocumentMouseDown(event) {
-  if (!catalogOpen.value) return
-  const path = event.composedPath ? event.composedPath() : []
-  const inTrigger = catalogTriggerRef.value &&
-    (catalogTriggerRef.value.contains(event.target) || path.includes(catalogTriggerRef.value))
-  const inPop = catalogPopRef.value &&
-    (catalogPopRef.value.contains(event.target) || path.includes(catalogPopRef.value))
-  if (!inTrigger && !inPop) {
-    catalogOpen.value = false
+function applyMembers(nextMembers, nextExpandedIndex) {
+  const node = activeNode.value
+  if (!node || activeStepIndex.value < 0) return
+  const [first = createDraftStep(node.kind), ...others] = nextMembers
+  const patch = {
+    ...first,
+    others,
+    _key: node._key,
+    _alertTouched: node._alertTouched,
+    lineCrossing: first.lineCrossing || null,
+    when: node.when,
+    alert: node.alert,
+    reportInterval: node.reportInterval,
+    match: others.length && node.match === 'ALL' ? 'ALL' : 'ANY'
   }
+  expandedIndex.value = nextExpandedIndex
+  emit('update-step', { index: activeStepIndex.value, patch })
 }
 
-function onDocumentKeyDown(event) {
-  if (event.key === 'Escape' && catalogOpen.value) {
-    event.stopPropagation()
-    catalogOpen.value = false
+function removeMember(index) {
+  if (props.disabled) return
+  if (index < 0 || index >= selectedMembers.value.length) return
+  const list = [...selectedMembers.value]
+  list.splice(index, 1)
+  applyMembers(list, nextExpandedAfterRemove(index, list.length))
+}
+
+function toggleModel(row) {
+  if (props.disabled || row?.disabled) return
+  const node = activeNode.value
+  if (!node) return
+  const list = [...selectedMembers.value]
+  const index = selectedIds.value.indexOf(row.id)
+  if (index >= 0) {
+    list.splice(index, 1)
+    applyMembers(list, nextExpandedAfterRemove(index, list.length))
+    return
   }
+  list.push(createDraftStep(node.kind, {
+    modelId: row.id,
+    providerId: row.id,
+    modelName: row.name,
+    annotationType: row.annotationType,
+    prompt: list.length ? '' : node.prompt
+  }))
+  const nextExpanded = expandedIndex.value >= 0 ? expandedIndex.value : 0
+  applyMembers(list, nextExpanded)
 }
 
-watch([() => props.selectedKey, () => props.isDeviceMode], () => {
-  catalogOpen.value = false
-  resetCatalogFilters()
+const focusedSmallModelId = computed(() => {
+  if (activeNode.value?.kind !== 'SMALL' || !selectedMembers.value.length) return ''
+  const target = expandedIndex.value >= 0 && selectedMembers.value[expandedIndex.value]
+    ? selectedMembers.value[expandedIndex.value]
+    : selectedMembers.value[0]
+  return normalizeModelId(target?.modelId)
+})
+
+watch(() => activeNode.value?._key, key => {
+  if (key) {
+    const hasModels = selectedMembers.value.length > 0
+    activeTab.value = hasModels ? 'rules' : 'models'
+    expandedIndex.value = hasModels ? pickDefaultExpandedIndex() : -1
+  } else {
+    activeTab.value = 'models'
+    expandedIndex.value = -1
+  }
   if (inspectorBodyRef.value) inspectorBodyRef.value.scrollTop = 0
-}, { flush: 'post' })
+}, { immediate: true })
 
-watch(() => props.disabled, isDisabled => {
-  if (isDisabled) catalogOpen.value = false
+watch(() => selectedMembers.value.length, len => {
+  if (len === 0) {
+    expandedIndex.value = -1
+  } else if (expandedIndex.value >= len) {
+    expandedIndex.value = len - 1
+  }
 })
 
-onMounted(() => {
-  document.addEventListener('mousedown', onDocumentMouseDown)
-  document.addEventListener('keydown', onDocumentKeyDown, true)
-})
-
-onBeforeUnmount(() => {
-  document.removeEventListener('mousedown', onDocumentMouseDown)
-  document.removeEventListener('keydown', onDocumentKeyDown, true)
-})
+watch(focusedSmallModelId, id => emit('focus-model', id), { immediate: true })
 </script>
 
 <style scoped>
@@ -1502,7 +1627,7 @@ onBeforeUnmount(() => {
   border-radius: 7px;
   display: inline-grid;
   place-items: center;
-  font-size: 15px;
+  font-size: 16px;
   flex: none;
 }
 
@@ -1531,7 +1656,7 @@ onBeforeUnmount(() => {
 
 .inspector-head-text span {
   display: block;
-  font-size: 11.5px;
+  font-size: 12px;
   color: #6b778c;
   margin-top: 1px;
   overflow: hidden;
@@ -1581,24 +1706,402 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  padding: 12px 14px 24px;
+  padding: 12px 14px 20px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .inspector-body > * {
   flex-shrink: 0;
 }
 
+/* Two Independent Tabs */
+.step-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-bottom: 1px solid #e4eaf3;
+}
+
+.step-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: #6b778c;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.step-tab:hover {
+  color: #1f2329;
+  background: #f8fafd;
+}
+
+.step-tab:focus-visible {
+  outline: 2px solid var(--el-color-primary, #409eff);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+
+.step-tab.is-active {
+  color: #2563eb;
+  font-weight: 600;
+}
+
+.step-tab.is-active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: #4086f5;
+  border-radius: 2px 2px 0 0;
+}
+
+.step-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.step-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.step-tab.is-active .step-tab-count {
+  background: #eef5ff;
+  color: #2563eb;
+}
+
+.step-tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #dc2626;
+  flex: none;
+}
+
+/* Tab 1: Select Models */
+.models-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.models-tab-panel .model-pick-table {
+  --model-list-height: clamp(220px, 44vh, 420px);
+}
+
+.models-tab-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 6px;
+}
+
+.models-tab-footer .next-rules-btn {
+  width: 100%;
+  height: 36px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* Tab 2: Detection Rules */
+.rules-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.rules-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 22px 14px;
+  background: #f8fafd;
+  border: 1px dashed #d5dfee;
+  border-radius: 6px;
+  text-align: center;
+}
+
+.match-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.match-mode-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: #6b778c;
+}
+
+.rules-table-wrap {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #e4eaf3;
+  border-radius: 6px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.rules-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.rules-table thead th {
+  height: 30px;
+  padding: 0 8px;
+  background: #f8fafc;
+  border-bottom: 1px solid #e4eaf3;
+  color: #6b778c;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.rules-table .col-model {
+  width: auto;
+}
+
+.rules-table .col-conf {
+  width: 68px;
+  text-align: right;
+  padding-left: 4px;
+  padding-right: 6px;
+}
+
+.rules-table .col-actions {
+  width: 108px;
+  text-align: right;
+  padding-left: 4px;
+  padding-right: 6px;
+}
+
+.rule-row {
+  cursor: pointer;
+  background: #ffffff;
+  transition: background-color 0.14s ease;
+}
+
+.rule-row:hover {
+  background: #f5f9ff;
+}
+
+.rule-row.is-expanded {
+  background: #eef5ff;
+}
+
+.rule-row.is-expanded td:first-child {
+  box-shadow: inset 3px 0 0 #4086f5;
+}
+
+.rule-row td {
+  padding: 7px 8px;
+  border-bottom: 1px solid #ebeef5;
+  vertical-align: middle;
+}
+
+.rule-row.is-expanded td {
+  border-bottom-color: #d9e8fe;
+}
+
+.rules-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.rule-model-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rule-model-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.rule-error-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #dc2626;
+  flex: none;
+}
+
+.rule-model-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1f2329;
+  line-height: 1.35;
+}
+
+.rule-row.is-expanded .rule-model-name {
+  color: #1e3a5f;
+}
+
+.rule-model-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: #6b778c;
+  line-height: 1.35;
+}
+
+.rule-model-summary.is-error {
+  color: #b45309;
+}
+
+.rule-conf-val {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 500;
+  color: #1f2329;
+  white-space: nowrap;
+}
+
+.rule-conf-val.is-invalid {
+  color: #dc2626;
+  font-weight: 600;
+}
+
+.rule-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.rule-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #4086f5;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.rule-toggle-btn:hover {
+  background: #e6f0ff;
+  color: #2563eb;
+}
+
+.rule-toggle-btn.is-expanded {
+  color: #2563eb;
+}
+
+.rule-toggle-btn:focus-visible {
+  outline: 2px solid var(--el-color-primary, #409eff);
+  outline-offset: 1px;
+}
+
+.rule-chevron {
+  font-size: 12px;
+  transition: transform 0.16s ease;
+}
+
+.rule-toggle-btn.is-expanded .rule-chevron {
+  transform: rotate(180deg);
+}
+
+.rule-remove-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #8c97a8;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.rule-remove-btn:hover:not(:disabled) {
+  background: #fef2f2;
+  color: #dc2626;
+}
+
+.rule-remove-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.rule-editor-cell {
+  padding: 10px 12px 12px;
+  background: #f8fafd;
+  border-bottom: 1px solid #e4eaf3;
+  box-shadow: inset 3px 0 0 #4086f5;
+}
+
+.rule-inline-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
 .inspector-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  min-width: 0;
 }
 
 .inspector-form :deep(.el-form-item) {
   margin-bottom: 0;
+  min-width: 0;
 }
 
 .inspector-form :deep(.el-form-item__content) {
@@ -1606,17 +2109,18 @@ onBeforeUnmount(() => {
   align-items: stretch;
   gap: 5px;
   line-height: normal;
+  min-width: 0;
 }
 
 .inspector-form :deep(.el-form-item__label) {
   display: flex;
   align-items: center;
   padding-right: 0;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   color: #1f2329;
   line-height: 1.4;
-  margin-bottom: 5px;
+  margin-bottom: 4px;
   width: 100%;
 }
 
@@ -1630,111 +2134,10 @@ onBeforeUnmount(() => {
 }
 
 .label-status {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 400;
   color: #4086f5;
   flex: none;
-}
-
-.model-picker-trigger {
-  width: 100%;
-  border: 1px solid #dbe4f0;
-  border-radius: 6px;
-  background: #ffffff;
-  padding: 8px 10px;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 0.15s, box-shadow 0.15s, background-color 0.15s;
-}
-
-.model-picker-trigger:hover:not(:disabled) {
-  border-color: #9dc2fa;
-  background: #fcfdff;
-}
-
-.model-picker-trigger.is-open {
-  border-color: #4086f5;
-  box-shadow: 0 0 0 2px rgba(64, 134, 245, 0.14);
-}
-
-.model-picker-trigger.is-warn:not(.is-open) {
-  border-color: #f3c98b;
-  background: #fffdf8;
-}
-
-.model-picker-trigger:disabled {
-  background: #f5f7fa;
-  cursor: not-allowed;
-  opacity: 0.72;
-}
-
-.model-picker-empty-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 20px;
-}
-
-.model-picker-placeholder {
-  font-size: 13px;
-  color: #94a3b8;
-}
-
-.model-picker-selected {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 0;
-}
-
-.model-picker-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-.model-picker-name {
-  flex: 1;
-  min-width: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: #1f2329;
-  line-height: 1.4;
-  white-space: normal;
-  word-break: break-word;
-  overflow-wrap: anywhere;
-}
-
-.model-picker-arrow {
-  color: #8c97a8;
-  font-size: 13px;
-  flex: none;
-  margin-top: 2px;
-  transition: transform 0.16s ease, color 0.15s;
-}
-
-.model-picker-arrow.is-open {
-  transform: rotate(180deg);
-  color: #4086f5;
-}
-
-.model-picker-badges {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.model-picker-origin {
-  font-size: 11.5px;
-  color: #6b778c;
-  line-height: 1.4;
-  white-space: normal;
-  word-break: break-word;
-  overflow-wrap: anywhere;
 }
 
 .passage-rule-row {
@@ -1743,9 +2146,9 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 6px 8px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #f8fafd;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: #ffffff;
   border: 1px solid #e4eaf3;
   min-width: 0;
 }
@@ -1753,7 +2156,7 @@ onBeforeUnmount(() => {
 .passage-rule-row.is-configured {
   flex-direction: column;
   align-items: stretch;
-  gap: 7px;
+  gap: 6px;
   background: #f5f9ff;
   border-color: #cfe0fc;
 }
@@ -1770,7 +2173,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   color: #1f2329;
   line-height: 1.4;
@@ -1803,7 +2206,7 @@ onBeforeUnmount(() => {
   height: 22px;
   padding: 0 8px;
   border-radius: 5px;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1;
   border: 1px solid #e2e8f0;
   background: #ffffff;
@@ -1858,7 +2261,8 @@ onBeforeUnmount(() => {
 }
 
 .inspector-form :deep(.el-select),
-.inspector-form :deep(.el-input-number) {
+.inspector-form :deep(.el-input-number),
+.inspector-form :deep(.el-textarea) {
   width: 100%;
 }
 
@@ -1886,7 +2290,7 @@ onBeforeUnmount(() => {
 }
 
 .card-title {
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 600;
   color: #1f2329;
 }
@@ -1899,7 +2303,7 @@ onBeforeUnmount(() => {
 }
 
 .scope-chip {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: #345b96;
   background: #ffffff;
@@ -1910,7 +2314,7 @@ onBeforeUnmount(() => {
 }
 
 .card-meta {
-  font-size: 11.5px;
+  font-size: 12px;
   color: #6b778c;
 }
 
@@ -1938,7 +2342,7 @@ onBeforeUnmount(() => {
 }
 
 .camera-stream-top strong {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   color: #1f2329;
   overflow: hidden;
@@ -1947,7 +2351,7 @@ onBeforeUnmount(() => {
 }
 
 .proto-tag {
-  font-size: 11px;
+  font-size: 12px;
   color: #6b778c;
   background: #ffffff;
   border: 1px solid #e4eaf3;
@@ -1978,10 +2382,12 @@ onBeforeUnmount(() => {
 
 .slider-input-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 92px;
+  grid-template-columns: minmax(0, 1fr) 88px;
   align-items: center;
   gap: 8px;
   width: 100%;
+  padding-left: 4px;
+  box-sizing: border-box;
 }
 
 .more-settings-form {
@@ -2009,7 +2415,7 @@ onBeforeUnmount(() => {
 }
 
 .more-group-title {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   color: #1f2329;
 }
@@ -2017,7 +2423,7 @@ onBeforeUnmount(() => {
 .when-fixed-chip {
   display: inline-flex;
   align-items: center;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   color: #2563eb;
   background: #eef5ff;
@@ -2025,30 +2431,6 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   padding: 1px 8px;
   line-height: 1.5;
-  flex: none;
-}
-
-.provider-option-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-.provider-option-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.provider-cap-tag {
-  font-size: 11px;
-  color: #6b778c;
-  background: #f1f4f9;
-  border-radius: 4px;
-  padding: 0 5px;
-  line-height: 1.55;
   flex: none;
 }
 
@@ -2085,6 +2467,7 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: #dc2626;
   line-height: 1.45;
+  margin: 0;
 }
 
 .kv-list {
@@ -2092,7 +2475,7 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 6px 12px;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .kv-list dt {
@@ -2140,7 +2523,7 @@ onBeforeUnmount(() => {
 }
 
 .alert-step-idx {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: #4086f5;
   background: #eef5ff;
@@ -2152,7 +2535,7 @@ onBeforeUnmount(() => {
 .alert-step-name {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 12px;
   color: #1f2329;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2160,7 +2543,7 @@ onBeforeUnmount(() => {
 }
 
 .alert-step-meta {
-  font-size: 11.5px;
+  font-size: 12px;
   color: #6b778c;
   flex: none;
 }
@@ -2168,320 +2551,32 @@ onBeforeUnmount(() => {
 .tabular {
   font-variant-numeric: tabular-nums;
 }
+
+@media (max-height: 800px) {
+  .inspector-head {
+    padding: 10px 14px;
+  }
+
+  .inspector-body {
+    padding: 10px 14px 16px;
+    gap: 8px;
+  }
+
+  .models-tab-panel .model-pick-table {
+    --model-list-height: clamp(185px, 38vh, 290px);
+  }
+
+  .rule-row td {
+    padding: 6px 8px;
+  }
+
+  .rule-editor-cell {
+    padding: 9px 10px 10px;
+  }
+}
 </style>
 
 <style>
-.model-meta-pill {
-  display: inline-flex;
-  align-items: center;
-  height: 19px;
-  padding: 0 6px;
-  border-radius: 4px;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1;
-  border: 1px solid #e4eaf3;
-  background: #f4f7fc;
-  color: #4b5563;
-  white-space: nowrap;
-}
-
-.model-meta-pill.is-type.is-detection {
-  background: #eef5ff;
-  border-color: #c5dcfe;
-  color: #2563eb;
-}
-
-.model-meta-pill.is-type.is-classification {
-  background: #f2f5ff;
-  border-color: #d4defc;
-  color: #3b5ccc;
-}
-
-.model-meta-pill.is-type.is-instance-seg {
-  background: #edf7ff;
-  border-color: #c2e2fc;
-  color: #0b69a3;
-}
-
-.model-meta-pill.is-type.is-semantic-seg {
-  background: #eef8f9;
-  border-color: #c3e4e8;
-  color: #0f766e;
-}
-
-.model-meta-pill.is-version {
-  background: #f8fafd;
-  border-color: #dbe4f0;
-  color: #334155;
-}
-
-.model-meta-pill.is-source.is-library {
-  background: #f0f6ff;
-  border-color: #d4e5fe;
-  color: #345b96;
-}
-
-.model-meta-pill.is-source.is-training {
-  background: #f6f8fb;
-  border-color: #dce4f0;
-  color: #526075;
-}
-
-.model-meta-pill.is-source.is-preset {
-  background: #f3f6fa;
-  border-color: #d8e1ed;
-  color: #475569;
-}
-
-.model-meta-pill.is-unavail {
-  background: #fff7e6;
-  border-color: #f8dca8;
-  color: #b45309;
-}
-
-.el-popover.el-popper.small-model-catalog-popover {
-  padding: 0;
-  border-radius: 10px;
-  border: 1px solid #dbe4f0;
-  background: #ffffff;
-  max-width: calc(100vw - 24px);
-  box-shadow: 0 12px 30px -6px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15, 23, 42, 0.03);
-  overflow: hidden;
-}
-
-.small-model-catalog-popover .catalog-panel {
-  display: flex;
-  flex-direction: column;
-  max-height: min(520px, calc(100dvh - 36px));
-}
-
-.small-model-catalog-popover .catalog-toolbar {
-  padding: 10px 10px 8px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  border-bottom: 1px solid #edf1f7;
-  flex: none;
-}
-
-.small-model-catalog-popover .catalog-toolbar .el-input {
-  flex: 1;
-  min-width: 0;
-}
-
-.small-model-catalog-popover .catalog-type-tabs {
-  padding: 8px 10px;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  background: #f8fafd;
-  border-bottom: 1px solid #edf1f7;
-  flex: none;
-}
-
-.small-model-catalog-popover .catalog-type-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 25px;
-  padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid #e2e9f3;
-  background: #ffffff;
-  color: #4b5563;
-  font-size: 12px;
-  cursor: pointer;
-  transition: border-color 0.14s, background-color 0.14s, color 0.14s;
-}
-
-.small-model-catalog-popover .catalog-type-tab em {
-  font-style: normal;
-  font-size: 11px;
-  color: #8c97a8;
-}
-
-.small-model-catalog-popover .catalog-type-tab:hover {
-  border-color: #aac7f7;
-  color: #2563eb;
-}
-
-.small-model-catalog-popover .catalog-type-tab.is-active {
-  background: #eef5ff;
-  border-color: #4086f5;
-  color: #2563eb;
-  font-weight: 600;
-}
-
-.small-model-catalog-popover .catalog-type-tab.is-active em {
-  color: #2563eb;
-}
-
-.small-model-catalog-popover .catalog-inline-error {
-  padding: 7px 10px;
-  background: #fef2f2;
-  border-bottom: 1px solid #fecaca;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-  color: #dc2626;
-  flex: none;
-}
-
-.small-model-catalog-popover .catalog-list {
-  flex: 1;
-  min-height: 110px;
-  max-height: min(340px, 46dvh);
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.small-model-catalog-popover .catalog-empty {
-  padding: 24px 16px;
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-}
-
-.small-model-catalog-popover .catalog-empty-title {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 500;
-  color: #4b5563;
-}
-
-.small-model-catalog-popover .catalog-empty-desc {
-  margin: 0 0 4px;
-  font-size: 12px;
-  color: #6b778c;
-  line-height: 1.5;
-}
-
-.small-model-catalog-popover .catalog-item {
-  width: 100%;
-  border: 1px solid #e6ecf5;
-  border-radius: 8px;
-  background: #ffffff;
-  padding: 9px 10px;
-  text-align: left;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  transition: border-color 0.14s, background-color 0.14s;
-}
-
-.small-model-catalog-popover .catalog-item:hover:not(:disabled) {
-  border-color: #aac7f7;
-  background: #f6faff;
-}
-
-.small-model-catalog-popover .catalog-item.is-selected {
-  border-color: #4086f5;
-  background: #eef5ff;
-}
-
-.small-model-catalog-popover .catalog-item.is-unavailable {
-  background: #fafbfd;
-  border-color: #eaeff6;
-  cursor: not-allowed;
-}
-
-.small-model-catalog-popover .catalog-item-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-.small-model-catalog-popover .catalog-item-name {
-  flex: 1;
-  min-width: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: #1f2329;
-  line-height: 1.4;
-  white-space: normal;
-  word-break: break-word;
-  overflow-wrap: anywhere;
-}
-
-.small-model-catalog-popover .catalog-item.is-unavailable .catalog-item-name {
-  color: #6b778c;
-  font-weight: 500;
-}
-
-.small-model-catalog-popover .catalog-item-check {
-  color: #4086f5;
-  font-size: 15px;
-  flex: none;
-  margin-top: 2px;
-}
-
-.small-model-catalog-popover .catalog-unavail-pill {
-  font-size: 11px;
-  font-weight: 500;
-  color: #8c97a8;
-  background: #f1f4f9;
-  border: 1px solid #e2e8f0;
-  border-radius: 4px;
-  padding: 1px 6px;
-  line-height: 1.4;
-  flex: none;
-}
-
-.small-model-catalog-popover .catalog-item-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.small-model-catalog-popover .catalog-item-origin {
-  font-size: 11.5px;
-  color: #6b778c;
-  line-height: 1.4;
-  white-space: normal;
-  word-break: break-word;
-  overflow-wrap: anywhere;
-}
-
-.small-model-catalog-popover .catalog-item-reason {
-  font-size: 11.5px;
-  color: #9a5b13;
-  background: #fff8eb;
-  border: 1px solid #f7dfaf;
-  border-radius: 5px;
-  padding: 4px 7px;
-  line-height: 1.45;
-  white-space: normal;
-  word-break: break-word;
-  overflow-wrap: anywhere;
-}
-
-.small-model-catalog-popover .catalog-footer {
-  padding: 7px 10px;
-  border-top: 1px solid #edf1f7;
-  background: #f8fafd;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 11.5px;
-  color: #6b778c;
-  flex: none;
-}
-
 .cloud-flow-class-select-popper {
   max-width: min(400px, calc(100vw - 24px));
 }
@@ -2511,7 +2606,7 @@ onBeforeUnmount(() => {
 }
 
 .cloud-flow-class-select-popper .class-bg-tag {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: #64748b;
   background: #f1f5f9;
