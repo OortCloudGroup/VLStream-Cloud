@@ -47,9 +47,11 @@ import org.apache.commons.io.input.BoundedInputStream;
 /** Minimal OpenAI-compatible multimodal chat client. */
 @Service
 @RequiredArgsConstructor
+@lombok.extern.slf4j.Slf4j
 public class OpenAiVisionClient {
 
 	public static final int MAX_TEST_VIDEO_BYTES = 8 * 1024 * 1024;
+	public static final int MAX_CONDITION_LENGTH = 2000;
 	public static final int MAX_ANNOTATION_IMAGE_BYTES = 8 * 1024 * 1024;
 	private static final int MAX_ANNOTATION_RESPONSE_BYTES = 2 * 1024 * 1024;
 	private static final int MAX_ANNOTATION_CONTENT_CHARS = 1024 * 1024;
@@ -428,6 +430,10 @@ public class OpenAiVisionClient {
 
 	private String send(LlmProvider provider, String payload, String operation, Consumer<String> delta, boolean toolPlan) {
 		HttpURLConnection connection = null;
+		boolean live = provider.isVisionProvider() && LIVE_VIDEO.equals(operation);
+		int status = -1;
+		String phase = "建立连接";
+		long started = System.nanoTime();
 		int timeoutMillis = Math.max(5, Math.min(defaultInt(provider.getTimeoutSeconds(), 120), 600)) * 1000;
 		try {
 			String apiKey = resolveApiKey(provider);
@@ -442,18 +448,25 @@ public class OpenAiVisionClient {
 			byte[] body = payload.getBytes(StandardCharsets.UTF_8);
 			connection = (HttpURLConnection) new URL(completionsUrl(provider.getBaseUrl())).openConnection();
 			connection.setInstanceFollowRedirects(false);
-			connection.setConnectTimeout(timeoutMillis);
+			// Fail fast on an unreachable internal endpoint. The inference read budget remains independent.
+			connection.setConnectTimeout(live ? Math.min(4000, timeoutMillis) : timeoutMillis);
 			connection.setReadTimeout(timeoutMillis);
 			connection.setRequestMethod("POST");
 			connection.setDoOutput(true);
 			// Streaming mode keeps HttpURLConnection from replaying a paid POST.
 			connection.setFixedLengthStreamingMode(body.length);
+			// Clip spacing can straddle the vision server's keep-alive timeout. A streaming POST
+			// cannot safely be replayed on a stale socket. Scope this to the built-in service.
+			if (provider.isVisionProvider()) connection.setRequestProperty("Connection", "close");
 			connection.setRequestProperty("Content-Type", "application/json");
 			connection.setRequestProperty("Authorization", "Bearer " + apiKey);
 			try (OutputStream output = connection.getOutputStream()) {
+				phase = "发送请求";
 				output.write(body);
 			}
-			int status = connection.getResponseCode();
+			phase = "等待响应";
+			status = connection.getResponseCode();
+			if (live && status < 0) throw new java.io.EOFException();
 			if (toolPlan) exposeRelayRequestId(connection.getHeaderField("X-Oneapi-Request-Id"));
 			if (status < 200 || status >= 300) {
 				if (provider.isVisionProvider()) {
@@ -481,7 +494,10 @@ public class OpenAiVisionClient {
 				readSceneStream(connection.getInputStream(), delta);
 				return null;
 			}
-			JSONArray choices = JSONUtil.parseObj(readModelResponse(connection.getInputStream())).getJSONArray("choices");
+			phase = "读取响应";
+			String response = readModelResponse(connection.getInputStream());
+			phase = "解析响应";
+			JSONArray choices = JSONUtil.parseObj(response).getJSONArray("choices");
 			if (choices == null || choices.size() != 1) throw new ServiceException(operation + "模型响应缺少单条结果");
 			JSONObject choice = choices.getJSONObject(0);
 			String finishReason = choice.getStr("finish_reason");
@@ -509,16 +525,30 @@ public class OpenAiVisionClient {
 			// A closed preview connection or an unusable edit cancels upstream work without another response.
 			throw exception;
 		} catch (SocketTimeoutException exception) {
+			if (live) throw liveFailure(phase, status, started, exception, "内置视觉服务" + phase + "超时");
 			if (provider.isVisionProvider()) throw new ServiceException("内置视觉服务响应超时", 504);
 			if (toolPlan) throw new ServiceException("等待 OortCloud 模型回复超时，本次未执行新的 VLS 操作。请稍后重试。", 504);
 			throw new ServiceException(operation + "模型请求超时，上游执行情况未知");
 		} catch (Exception exception) {
+			if (live) {
+				boolean format = exception instanceof com.fasterxml.jackson.core.JsonProcessingException || "解析响应".equals(phase);
+				String reason = format ? "内置视觉服务响应格式无效" : exception instanceof IOException
+					? "内置视觉服务连接异常（" + phase + "）" : "内置视觉请求处理异常";
+				throw liveFailure(phase, status, started, exception, reason);
+			}
 			if (provider.isVisionProvider()) throw new ServiceException("内置视觉服务通信失败或响应无效", 502);
 			if (toolPlan) throw new ServiceException("未能读取 OortCloud 模型回复，本次未执行新的 VLS 操作。请稍后重试。", 502);
 			throw new ServiceException(operation + "模型通信失败或返回格式无效，上游执行情况未知");
 		} finally {
 			if (connection != null) connection.disconnect();
 		}
+	}
+
+	private static LiveVisionFailure liveFailure(String phase, int status, long started, Exception cause, String reason) {
+		// Exception text and response bodies may include camera material, endpoint URLs or secrets.
+		log.warn("Built-in vision phase={} status={} elapsedMs={} error={}", phase, status,
+			java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started), cause.getClass().getSimpleName());
+		return new LiveVisionFailure(reason, true);
 	}
 
 	/** Correlate this assistant response with its relay request without retaining prompts or credentials. */

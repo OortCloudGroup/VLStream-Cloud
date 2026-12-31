@@ -75,7 +75,7 @@ class DeviceReviewRuntimeTest {
     }
 
     private void next(boolean expired) {
-        assertEquals(1, jdbc.update("UPDATE vls_device_review_execution SET lease_owner='worker',phase='RUNNING' WHERE phase<>'DONE'"));
+        assertEquals(1, jdbc.update("UPDATE vls_device_review_execution SET lease_owner='worker',lease_until=?,phase='RUNNING' WHERE phase<>'DONE'", System.currentTimeMillis() + 240000));
         runtime.execute(1L, "A", "worker", expired);
     }
 

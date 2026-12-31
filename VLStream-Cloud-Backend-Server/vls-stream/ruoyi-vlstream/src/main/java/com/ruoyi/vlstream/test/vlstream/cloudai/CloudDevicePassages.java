@@ -1,6 +1,7 @@
 package com.ruoyi.vlstream.test.vlstream.cloudai;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -51,7 +52,8 @@ public class CloudDevicePassages {
                         || at.asLong() > System.currentTimeMillis() + 60000)
                     throw new ServiceException("通行记录时间或序号无效");
                 JsonNode binding = CloudDeviceEvents.member(snapshot.path("rules"), "bindingId", row.path("bindingId").asText());
-                JsonNode rule = binding.path("lineCrossing");
+                JsonNode model = passageModel(binding, snapshot.path("models"), row.path("modelId").asText(""));
+                JsonNode rule = model.path("lineCrossing");
                 JsonNode target = rule;
                 if (row.hasNonNull("zoneId")) {
                     target = CloudPassageRules.zone(rule, row);
@@ -60,7 +62,7 @@ public class CloudDevicePassages {
                 }
                 JsonNode id = row.path("classId");
                 if (!id.isIntegralNumber() || !id.canConvertToInt() || !target.has("classId")
-                        || id.intValue() != target.path("classId").asInt() || !binding.path("labels").has(id.asText()))
+                        || id.intValue() != target.path("classId").asInt() || !model.path("labels").has(id.asText()))
                     throw new ServiceException("通行类别与运行时的配置不符");
                 String kind = "OBSERVED";
                 if (group == crossings) {
@@ -72,7 +74,7 @@ public class CloudDevicePassages {
                 if (cameraName.codePointCount(0, cameraName.length()) > 255)
                     cameraName = cameraName.substring(0, cameraName.offsetByCodePoints(0, 255));
                 rows.add(new Object[]{run.get("id"), seq.asLong(), tenant, run.get("actor_id"), scope,
-                    binding.path("bindingId").asText(), cameraName, binding.path("labels").path(id.asText()).asText(), kind, at.asLong(),
+                    binding.path("bindingId").asText(), cameraName, subject(model, id.asText()), kind, at.asLong(),
                     target.path("id").asText(null), target.path("name").asText(null)});
             }
         }
@@ -81,6 +83,28 @@ public class CloudDevicePassages {
             + "binding_id,camera_name,class_name,record_kind,detected_at,zone_id,zone_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) "
             + "ON DUPLICATE KEY UPDATE sequence_no=vls_cloud_device_passage.sequence_no", rows);
         return Collections.max(sequences);
+    }
+
+    // Old outboxes did not include a model ID. Accept that contract only for root-level geometry.
+    static JsonNode passageModel(JsonNode binding, JsonNode weights, String modelId) {
+        if (modelId.isEmpty() && binding.hasNonNull("lineCrossing")) return binding;
+        for (JsonNode member : binding.path("steps").path(0).path("models")) {
+            if (member.hasNonNull("lineCrossing") && modelId.equals(member.path("modelId").asText())) {
+                JsonNode weight = CloudDeviceEvents.member(weights, "modelId", modelId);
+                ObjectNode selected = member.deepCopy();
+                return selected.set("labels", weight.path("labels"));
+            }
+        }
+        throw new ServiceException("通行记录与检测模型不一致");
+    }
+
+    // Keep the real binding and zone IDs. The existing daily grouping includes class_name.
+    private static String subject(JsonNode model, String category) {
+        String name = model.path("labels").path(category).asText();
+        if (!model.has("kind")) return name;
+        String suffix = " · " + org.apache.commons.lang3.StringUtils.left(model.path("modelName").asText(), 80)
+            + " (#" + model.path("modelId").asText() + ")";
+        return name.substring(0, name.offsetByCodePoints(0, Math.min(name.codePointCount(0, name.length()), 255 - suffix.length()))) + suffix;
     }
 
     public Map<String, Object> report(String requestedDay) {
@@ -109,31 +133,14 @@ public class CloudDevicePassages {
         }
         if (day.equals(today)) {
             List<Map<String, Object>> bindings = jdbc.queryForList("SELECT id,camera_json,rule_json FROM vls_cloud_device_binding "
-                + "WHERE " + access.where() + " AND deleted_at=0 AND JSON_CONTAINS_PATH(rule_json,'one','$.lineCrossing') "
+                + "WHERE " + access.where() + " AND deleted_at=0 AND JSON_CONTAINS_PATH(rule_json,'one','$.lineCrossing','$.steps[0].models[*].lineCrossing') "
                 + "ORDER BY id", access.args());
             for (Map<String, Object> binding : bindings) {
                 JsonNode rule = service.read(String.valueOf(binding.get("rule_json")));
-                JsonNode passage = rule.path("lineCrossing");
-                List<JsonNode> targets = new ArrayList<>();
-                if (passage.has("ax")) targets.add(passage);
-                passage.path("zones").forEach(targets::add);
-                String bindingId = String.valueOf(binding.get("id"));
-                String cameraName = service.read(String.valueOf(binding.get("camera_json"))).path("name").asText();
-                for (JsonNode target : targets) {
-                    String name = rule.path("labels").path(target.path("classId").asText()).asText();
-                    String zoneId = target.path("id").asText(null);
-                    if (observed.contains(Arrays.asList(bindingId, name, zoneId))) continue;
-                    Map<String, Object> row = new LinkedHashMap<>();
-                    row.put("bindingId", bindingId);
-                    row.put("cameraName", cameraName);
-                    row.put("className", name);
-                    row.put("zoneId", zoneId);
-                    row.put("zoneName", target.path("name").asText(null));
-                    row.put("observed", false);
-                    row.put("observedMinutes", 0);
-                    row.put("inCount", null);
-                    row.put("outCount", null);
-                    rows.add(row);
+                if (rule.hasNonNull("lineCrossing")) addUnobserved(binding, rule, observed, rows);
+                for (JsonNode model : rule.path("steps").path(0).path("models")) {
+                    if (model.hasNonNull("lineCrossing"))
+                        addUnobserved(binding, passageModel(rule, rule.path("weights"), model.path("modelId").asText()), observed, rows);
                 }
             }
         }
@@ -141,5 +148,31 @@ public class CloudDevicePassages {
         result.put("day", day.toString());
         result.put("records", rows);
         return result;
+    }
+
+    private void addUnobserved(Map<String,Object> binding, JsonNode rule, Set<List<String>> observed,
+                               List<Map<String,Object>> rows) {
+        JsonNode passage = rule.path("lineCrossing");
+        List<JsonNode> targets = new ArrayList<>();
+        if (passage.has("ax")) targets.add(passage);
+        passage.path("zones").forEach(targets::add);
+        String bindingId = String.valueOf(binding.get("id"));
+        String cameraName = service.read(String.valueOf(binding.get("camera_json"))).path("name").asText();
+        for (JsonNode target : targets) {
+            String name = subject(rule, target.path("classId").asText());
+            String zoneId = target.path("id").asText(null);
+            if (observed.contains(Arrays.asList(bindingId, name, zoneId))) continue;
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("bindingId", bindingId);
+            row.put("cameraName", cameraName);
+            row.put("className", name);
+            row.put("zoneId", zoneId);
+            row.put("zoneName", target.path("name").asText(null));
+            row.put("observed", false);
+            row.put("observedMinutes", 0);
+            row.put("inCount", null);
+            row.put("outCount", null);
+            rows.add(row);
+        }
     }
 }

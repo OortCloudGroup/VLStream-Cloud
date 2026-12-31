@@ -140,8 +140,23 @@ public class DeviceReviewRuntime {
                 }
             } else {
                 if (runId != null) throw new ServiceException("复核执行顺序异常");
-                DeviceReviewEvidence.Window window = media.load(task, step.path("inputMode").asText());
-                result = models.evaluate(step, trace, window.getFrames(), window.getVideo());
+                ArrayNode decisions = trace.arrayNode();
+                Map<String,DeviceReviewEvidence.Window> windows = new java.util.HashMap<>();
+                for (JsonNode model : FlowNode.members(step)) {
+                    if (jdbc.update("UPDATE vls_device_review_execution SET lease_until=? WHERE task_id=? AND tenant_id=?"
+                            + " AND lease_owner=? AND phase='RUNNING' AND lease_until>?", System.currentTimeMillis() + 240000,
+                            id, tenant, lease, System.currentTimeMillis()) != 1) return;
+                    try {
+                        String mode = model.path("inputMode").asText();
+                        if (!windows.containsKey(mode)) windows.put(mode, media.load(task, mode));
+                        DeviceReviewEvidence.Window window = windows.get(mode);
+                        decisions.add(models.evaluate(model, trace, window.getFrames(), window.getVideo()));
+                    } catch (Exception error) {
+                        if (!step.has("models")) throw error;
+                        decisions.add(FlowNode.failure(model));
+                    }
+                }
+                result = FlowNode.combine(step, decisions);
             }
         } catch (Exception failure) {
             int retries = plans.read(task.getConfigSnapshotJson()).path("maxRetries").asInt(2);
@@ -162,8 +177,10 @@ public class DeviceReviewRuntime {
         String scope = plans.scope();
         if (!scope.equals(snapshot.path("executionScope").asText()) || !guard.allows(scope, snapshot))
             throw new ServiceException("复核算力归属不符");
-        JsonNode fixed = CloudDeviceEvents.member(snapshot.path("models"), "modelId", step.path("modelId").asText());
-        snapshot.putArray("models").add(fixed);
+        JsonNode available = snapshot.path("models");
+        ArrayNode weights = snapshot.putArray("models");
+        for (JsonNode member : FlowNode.members(step))
+            weights.add(CloudDeviceEvents.member(available, "modelId", member.path("modelId").asText()));
         snapshot.putArray("rules");
         snapshot.putArray("cameras");
         snapshot.put("reviewTask", task.getId().toString()).set("reviewStep", step);
@@ -186,6 +203,7 @@ public class DeviceReviewRuntime {
         if (!"COMPLETED".equals(run.get("state")) || task.getId() != snapshot.path("reviewTask").asLong()
                 || !step.equals(snapshot.path("reviewStep"))) throw new ServiceException("小模型复核结果无效");
         JsonNode result = plans.read((String)run.get("detail_json")).path("reviewResult");
+        if (step.has("models")) return FlowNode.verify(step, result, null);
         double score = result.path("confidence").asDouble(-1);
         if (!result.path("hit").isBoolean() || !Double.isFinite(score) || score < 0 || score > 1
                 || result.path("hit").asBoolean() && score + 0.00001 < step.path("confidence").asDouble())

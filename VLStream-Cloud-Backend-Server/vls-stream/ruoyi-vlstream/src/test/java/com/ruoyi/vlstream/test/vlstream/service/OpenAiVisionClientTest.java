@@ -86,15 +86,7 @@ class OpenAiVisionClientTest {
             assertEquals(3, request.get().getJSONArray("messages").getJSONObject(0).getJSONArray("content").size());
             assertFalse(request.get().containsKey("response_format"));
             assertEquals(1024, request.get().getInt("max_tokens").intValue());
-            // Minimal MP4 container accepted by the same video track validator as a real clip.
-            byte[] clip = java.nio.ByteBuffer.allocate(69)
-                .putInt(16).put("ftyp".getBytes(StandardCharsets.US_ASCII)).putLong(0)
-                .putInt(44).put("moov".getBytes(StandardCharsets.US_ASCII))
-                .putInt(36).put("trak".getBytes(StandardCharsets.US_ASCII))
-                .putInt(28).put("mdia".getBytes(StandardCharsets.US_ASCII))
-                .putInt(20).put("hdlr".getBytes(StandardCharsets.US_ASCII)).putLong(0)
-                .put("vide".getBytes(StandardCharsets.US_ASCII))
-                .putInt(9).put("mdat".getBytes(StandardCharsets.US_ASCII)).put((byte) 1).array();
+            byte[] clip = videoFixture();
             answer.set("{\"reason\":\"可见人员\",\"decision\":\"满足\",\"confidence\":0.97}");
             assertEquals("CONFIRMED", client.reviewLiveVideo(provider, "watch", clip).getDecision());
             JSONObject format = request.get().getJSONObject("response_format");
@@ -120,6 +112,66 @@ class OpenAiVisionClientTest {
             answer.set("");
             assertThrows(ServiceException.class, () -> client.test(provider, "test", Collections.singletonList(jpg)));
             assertThrows(ServiceException.class, () -> client.testVideo(provider, "test", jpg));
+        } finally { server.stop(0); }
+    }
+
+    // Minimal MP4 container accepted by the same video track validator as a real clip.
+    private static byte[] videoFixture() {
+        return java.nio.ByteBuffer.allocate(69)
+            .putInt(16).put("ftyp".getBytes(StandardCharsets.US_ASCII)).putLong(0)
+            .putInt(44).put("moov".getBytes(StandardCharsets.US_ASCII))
+            .putInt(36).put("trak".getBytes(StandardCharsets.US_ASCII))
+            .putInt(28).put("mdia".getBytes(StandardCharsets.US_ASCII))
+            .putInt(20).put("hdlr".getBytes(StandardCharsets.US_ASCII)).putLong(0)
+            .put("vide".getBytes(StandardCharsets.US_ASCII))
+            .putInt(9).put("mdat".getBytes(StandardCharsets.US_ASCII)).put((byte) 1).array();
+    }
+
+    @Test void liveClipsDoNotReuseAnExpiringConnectionOrReplayAPost() throws Exception {
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+            new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        java.util.Set<Integer> ports = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        java.util.concurrent.atomic.AtomicInteger requests = new java.util.concurrent.atomic.AtomicInteger();
+        server.createContext("/v1/chat/completions", exchange -> {
+            int call = requests.incrementAndGet();
+            cn.hutool.core.io.IoUtil.read(exchange.getRequestBody());
+            // Simulate the peer closing a previous connection as the next clip is sent.
+            if (!ports.add(exchange.getRemoteAddress().getPort()) || call == 3) {
+                exchange.close();
+                return;
+            }
+            exchange.getResponseHeaders().set("Keep-Alive", "timeout=5, max=100");
+            String content = "{\"reason\":\"无人\",\"decision\":\"不满足\",\"confidence\":1}";
+            byte[] response = (call == 4 ? "{invalid-private-response" :
+                new JSONObject().set("choices", Collections.singletonList(new JSONObject()
+                    .set("message", new JSONObject().set("content", content)))).toString()).getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, response.length);
+            try (java.io.OutputStream out = exchange.getResponseBody()) { out.write(response); }
+        });
+        server.start();
+        try {
+            LlmProvider provider = new LlmProvider();
+            provider.setVisionProvider(true);
+            provider.setAuthorized(true);
+            provider.setEnabled(true);
+            provider.setApiKeyCiphertext("local");
+            provider.setModelName("Qwen3-VL-4B-Instruct");
+            provider.setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/v1");
+            when(apiKeyCipher.decrypt("local")).thenReturn("vision-test-key");
+            for (int i = 0; i < 2; i++) {
+                assertEquals("REJECTED", client.reviewLiveVideo(provider, "watch", videoFixture()).getDecision());
+            }
+            assertEquals(2, ports.size());
+            OpenAiVisionClient.LiveVisionFailure closed = assertThrows(OpenAiVisionClient.LiveVisionFailure.class,
+                () -> client.reviewLiveVideo(provider, "watch", videoFixture()));
+            assertTrue(closed.retryable);
+            assertTrue(closed.getMessage().contains("连接"));
+            assertEquals(3, requests.get());
+            OpenAiVisionClient.LiveVisionFailure invalid = assertThrows(OpenAiVisionClient.LiveVisionFailure.class,
+                () -> client.reviewLiveVideo(provider, "watch", videoFixture()));
+            assertTrue(invalid.getMessage().contains("响应格式"));
+            assertFalse(invalid.getMessage().contains("private"));
+            assertEquals(4, requests.get());
         } finally { server.stop(0); }
     }
 

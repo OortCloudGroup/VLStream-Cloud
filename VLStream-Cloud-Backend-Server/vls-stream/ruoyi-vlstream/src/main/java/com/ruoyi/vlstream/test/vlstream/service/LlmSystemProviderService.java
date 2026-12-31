@@ -164,12 +164,13 @@ public class LlmSystemProviderService {
 	}
 
 	private String visionKey() {
-		if (StringUtils.isNotBlank(properties.getVisionApiKey())) return properties.getVisionApiKey().trim();
-		if (StringUtils.isBlank(properties.getVisionApiKeyFile())) return null;
+		if (StringUtils.isNotBlank(properties.getVisionApiKey()) || StringUtils.isBlank(properties.getVisionApiKeyFile())) {
+			return properties.resolveVisionKey(properties.getVisionApiKey());
+		}
 		try {
 			java.nio.file.Path path = Paths.get(properties.getVisionApiKeyFile());
 			if (!Files.isRegularFile(path) || Files.size(path) > 8192) return null;
-			return StringUtils.removeStart(new String(Files.readAllBytes(path), StandardCharsets.UTF_8), "\uFEFF").trim();
+			return properties.resolveVisionKey(StringUtils.removeStart(new String(Files.readAllBytes(path), StandardCharsets.UTF_8), "\uFEFF"));
 		} catch (IOException | java.nio.file.InvalidPathException unavailable) {
 			return null;
 		}

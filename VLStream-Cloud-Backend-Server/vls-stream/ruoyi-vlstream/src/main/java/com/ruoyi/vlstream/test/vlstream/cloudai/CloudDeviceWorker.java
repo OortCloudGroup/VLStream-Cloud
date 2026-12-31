@@ -46,6 +46,7 @@ public class CloudDeviceWorker {
     private final ExecutionScopeWatch scopeWatch = new ExecutionScopeWatch("Cloud device worker", 60000);
     @Autowired private PlatformTransactionManager transactions;
     @Autowired private CloudFlowRelay flowRelay;
+    @Autowired private CloudDetectionHistory history;
     @Autowired private DeviceReviewEvidence reviewEvidence;
     @Autowired(required = false) private ComputeExecutionCoordinator executionCoordinator;
     private final String worker = UUID.randomUUID().toString();
@@ -143,6 +144,8 @@ public class CloudDeviceWorker {
                 }
                 if (authorized && !cancel && !state.path("exited").asBoolean() && state.path("detail").has("flowRequests"))
                     flowRelay.process(node, root, run, snapshot, state.path("detail").path("flowRequests"));
+                if (authorized && state.path("detail").path("samplesReady").asBoolean())
+                    history.collect(connection, root, run, snapshot);
                 state = archivePassages(connection, python, root, run, snapshot, state);
                 archive(connection, python, root, run, snapshot, state);
                 String status = state.path("state").asText("UNKNOWN");
@@ -200,7 +203,7 @@ public class CloudDeviceWorker {
     private void prepare(ComputeSsh.Connection connection, ComputeNode node, String python, String root, Map<String,Object> run, ObjectNode snapshot) throws IOException {
         connection.execute(python + " -c " + quote("import aiortc,aiohttp,av,cv2,torch,ultralytics; assert aiortc.__version__=='1.14.0'; assert ultralytics.__version__=='8.3.240'"),30);
         for (JsonNode rule : snapshot.path("rules")) {
-            if (rule.hasNonNull("lineCrossing")) {
+            if (CloudPassageRules.tracked(rule)) {
                 connection.execute(python + " -c " + quote("import sqlite3; from scipy.optimize import linear_sum_assignment"), 30);
                 break;
             }
@@ -236,7 +239,10 @@ public class CloudDeviceWorker {
         for (JsonNode model : config.path("models")) ((ObjectNode)model).remove("path");
         for (JsonNode rule : config.path("rules")) {
             ((ObjectNode)rule).remove("path");
-            for (JsonNode step : rule.path("steps")) ((ObjectNode)step).remove(Arrays.asList("providerIdentity", "prompt"));
+            for (JsonNode step : rule.path("steps")) {
+                ((ObjectNode)step).remove(Arrays.asList("providerIdentity", "prompt"));
+                for (JsonNode member : step.path("models")) ((ObjectNode)member).remove(Arrays.asList("providerIdentity", "prompt"));
+            }
         }
         config.put("kind","CLOUD_AI"); config.put("runId",String.valueOf(run.get("id"))); config.put("gpuIndex",node.getGpuIndex());
         boolean singleFrame = snapshot.has("reviewStep");

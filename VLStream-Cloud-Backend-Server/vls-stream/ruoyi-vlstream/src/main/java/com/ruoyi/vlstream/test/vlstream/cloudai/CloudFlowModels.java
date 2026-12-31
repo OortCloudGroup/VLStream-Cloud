@@ -33,6 +33,18 @@ public class CloudFlowModels {
         return p;
     }
 
+    // Select a live member for reader cadence only. Each call still verifies its own frozen identity.
+    static LlmProvider cadenceProvider(LlmReviewManagementService providers, JsonNode node) {
+        for (JsonNode model : FlowNode.members(node)) {
+            try {
+                return resolve(providers, model);
+            } catch (ServiceException unavailable) {
+                if (!node.has("models")) throw unavailable;
+            }
+        }
+        throw new ServiceException("当前节点暂无可用模型");
+    }
+
     static boolean accepts(JsonNode step, JsonNode previous) {
         return previous.isEmpty() || "ALWAYS".equals(step.path("when").asText())
             || previous.get(previous.size() - 1).path("hit").asBoolean();

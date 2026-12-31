@@ -496,6 +496,10 @@ public class CloudDeviceService {
                 row.put("state",active ? "STOPPING" : enabled ? "QUEUED" : "DISABLED");
                 row.put("message",active ? "正在收尾旧配置，确认退出后应用最新配置" : enabled ? "等待应用最新配置" : "配置已停用");
             }
+            if (enabled && ((JsonNode)row.get("camera")).path("_offline").asBoolean()) {
+                row.put("state", CloudCameraPresence.OFFLINE);
+                row.put("message", CloudCameraPresence.WAIT);
+            }
             row.remove("snapshot_json");row.remove("cancel_requested");row.remove("desired_revision");
             row.remove("tenant_id");row.remove("actor_id");row.remove("camera_key");row.remove("scope");row.remove("detail_json");
         }
@@ -515,6 +519,7 @@ public class CloudDeviceService {
         Map<String,JsonNode> cameras=new LinkedHashMap<>(),models=new LinkedHashMap<>();ArrayNode rules=json.createArrayNode();int pre=0,post=1;
         for(Map<String,Object> binding:jdbc.queryForList("SELECT * FROM vls_cloud_device_binding WHERE group_id=? AND enabled=1 AND deleted_at=0 ORDER BY id",group)) {
             JsonNode camera=read(String.valueOf(binding.get("camera_json")));ObjectNode rule=(ObjectNode)read(String.valueOf(binding.get("rule_json")));
+            if (camera.path("_offline").asBoolean()) continue;
             // Canonical camera key prevents separate grants from decoding the same stream twice.
             String key=String.valueOf(binding.get("camera_key"));cameras.putIfAbsent(key,camera);rule.put("cameraKey",cameras.get(key).path("grantId").asText());rule.put("bindingId",String.valueOf(binding.get("id")));
             if (rule.has("steps")) {

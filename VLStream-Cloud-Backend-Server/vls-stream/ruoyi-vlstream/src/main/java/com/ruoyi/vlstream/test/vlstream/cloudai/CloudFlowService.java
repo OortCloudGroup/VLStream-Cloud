@@ -95,6 +95,14 @@ public class CloudFlowService {
         Map<String,Object> old = id == null ? null : locked(access, id, input.revision, canReview, input.legacyBinding);
         ObjectNode gpu = config.models.isEmpty() ? null : devices.validate(config, true);
         ObjectNode plan = input.freeze(gpu, models);
+        if (gpu == null) {
+            // Older clients omit this field. An edit must not silently switch an existing camera to dropping clips.
+            String mode = input.detectionMode;
+            if (mode == null && old != null && old.get("group_id") == null) {
+                mode = devices.read((String)old.get("camera_json")).path("flow").path("detectionMode").asText("COMPLETE");
+            }
+            plan.put("detectionMode", mode == null ? "REALTIME" : mode);
+        }
         Set<String> changed = new TreeSet<>();
         String group = gpu == null || !gpu.hasNonNull("nodeId") ? null : devices.ensureGroup(access.tenant, access.actor, access.scope,
             gpu.path("nodeId").asLong(), gpu);
@@ -202,7 +210,8 @@ public class CloudFlowService {
             devices.includeCamera(access.tenant, access.actor, access.scope, camera.path("protocol").asText(), camera.path("deviceRowId").asText());
             JsonNode plan = row.get("group_id") == null ? camera.path("flow") : devices.read((String) row.get("rule_json"));
             for (JsonNode step : plan.path("steps"))
-                if (!"SMALL".equals(step.path("kind").asText())) CloudFlowModels.resolve(models, step);
+                if (!"SMALL".equals(step.path("kind").asText()))
+                    for (JsonNode member : FlowNode.members(step)) CloudFlowModels.resolve(models, member);
             if (plan.path("weights").size() != 0) {
                 activate(access, row, camera, (ObjectNode)plan);
                 return;

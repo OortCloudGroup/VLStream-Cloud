@@ -13,11 +13,97 @@ import numpy as np
 RESOURCES = Path(__file__).resolve().parents[2] / 'main' / 'resources'
 sys.path.insert(0, str(RESOURCES / 'cloudai'))
 from cloud_ai_media import save_event_images
-from detection_flow import passage_result, ask, execute_steps, FlowWindow, small_result
+from detection_flow import (SampleLog, passage_result, ask, execute_steps, FlowWindow, small_result,
+                            tracking_members, transition_batches, combine)
+from line_crossing import LineCounter, PassageOutbox
 from flow_inference import infer, load_weight, semantic_regions
 
 
 class ChainTest(unittest.IsolatedAsyncioTestCase):
+    def test_per_model_tracking_preserves_counts_and_groups_simultaneous_triggers(self):
+        for active in ((1,), (0, 1)):
+            with self.subTest(active=active), tempfile.TemporaryDirectory() as directory:
+                models = [dict(modelName=str(i), modelId=str(i), kind='SMALL',
+                               lineCrossing=dict(ax=.2, ay=.5, bx=.8, by=.5, positiveIn=True, classId=i))
+                          for i in range(2)]
+                node = dict(models=models, kind='SMALL')
+                tracked = tracking_members(dict(bindingId='B', steps=[node]))
+                counters = {i: LineCounter(line) for i, (_, line, _) in tracked.items()}
+                batches = []
+                root = Path(directory)
+                journal = PassageOutbox(root)
+                try:
+                    for frame, y in enumerate([410, 430, 470, 510, 550, 570]):
+                        transitions = {}
+                        for i, (_, geometry, key) in tracked.items():
+                            at = 100000 + frame * 100
+                            boxes = [dict(box=[400, y-140, 470, y], classId=i, confidence=.95)] if i in active else []
+                            entries = counters[i].observe(boxes, at, 1000, 1000, 1)
+                            journal.observe(key, geometry['classId'], at, entries)
+                            transitions[i] = list(counters[i].triggers())
+                        batches.extend(transition_batches(transitions))
+                finally:
+                    journal.close()
+                self.assertEqual(1, len(batches))
+                _, observations = batches[0]
+                self.assertEqual(list(active), list(observations))
+                results = [passage_result(m, {str(i): 'target'}, observations[i], g) if i in observations
+                           else small_result(m, {}, []) for i, (m, g, _) in tracked.items()]
+                self.assertEqual(active[0], combine(node, results)['modelIndex'])
+                self.assertTrue(combine(node, results)['hit'])
+                self.assertEqual(len(active) == 2, combine(dict(node, match='ALL'), results)['hit'])
+                output = PassageOutbox.read(root)
+                self.assertEqual(['0', '1'], [r['modelId'] for r in output['passageCoverage']])
+                self.assertEqual([('B', str(i), 'IN') for i in active],
+                                 [(r['bindingId'], r['modelId'], r['direction']) for r in output['passages']])
+
+    async def test_siblings_share_previous_trace_and_alert_only_once(self):
+        nodes = [dict(kind='SMALL', modelName=n) for n in ['one', 'two']]
+        visits, alerts = [], []
+
+        async def evaluate(index, model, previous):
+            visits.append((model['modelIndex'], len(previous)))
+            return dict(kind='SMALL', hit=model['modelIndex'] == 1, reason='ok'), [model['modelName']]
+
+        async def report(index, model, trace, boxes):
+            alerts.append((model['modelName'], boxes, len(trace)))
+
+        for mode in ('ANY', 'ALL'):
+            rule = dict(steps=[dict(kind='SMALL', models=nodes, match=mode, alert=True)])
+            trace = await execute_steps(rule, evaluate, report, lambda: False)
+            self.assertEqual(mode == 'ANY', trace[0]['hit'])
+            self.assertEqual(2, len(trace[0]['results']))
+        self.assertEqual([(0, 0), (1, 0)] * 2, visits)
+        self.assertEqual([('two', ['two'], 1)], alerts)
+
+    def test_feedback_per_second_but_only_one_preview_per_camera_slot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = SampleLog(root)
+            rule = dict(bindingId='B', revision=4, cameraKey='cam')
+            with patch('detection_flow.time.time', return_value=10.2):
+                for at in [9000, 9200, 10000, 11000, 12000]:
+                    frame = SimpleNamespace(at=at, frame=np.zeros((224, 128, 3), dtype=np.uint8))
+                    for i in range(2):
+                        hit = at == (9200 if i else 9000)
+                        log.record(rule, 0, dict(modelIndex=i), frame, dict(hit=hit,
+                                   reason='yes' if hit else 'no'), 10192, 1, 'FRAME')
+            self.assertTrue(log.flush(final=True))
+            items = json.loads((root / 'samples.json').read_text(encoding='utf-8'))
+            self.assertEqual(8, len(items))
+            self.assertEqual(2, sum(1 for row in items if row['preview']))
+            self.assertEqual([9000, 9200], items[0]['timestamps'])
+            self.assertEqual(2, items[0]['frames'])
+            self.assertEqual('yes', items[0]['feedback'])
+            self.assertEqual(9000, items[0]['feedbackAt'])
+            self.assertEqual(9000, items[1]['capturedAt'])
+            self.assertEqual(9200, items[1]['feedbackAt'])
+            self.assertEqual('yes', items[1]['feedback'])
+            self.assertEqual(1, items[1]['hits'])
+            self.assertFalse(items[1]['preview'])
+            (root / 'sample-ack.json').write_text(json.dumps(dict(seq=log.seq)))
+            self.assertFalse(log.flush(final=True))
+
     def test_timed_observation_has_no_fake_box_or_confidence(self):
         observed = dict(zoneId='north', zoneName='北门', classId=0, durationMs=10000, mode='absence', observation=True)
         result = passage_result(dict(modelName='人车'), {'0': 'person'}, [observed], {})

@@ -44,7 +44,9 @@ public class DeviceReviewPlans {
         flow.remove(Arrays.asList("nodeName","nodeId","weights","preSeconds","postSeconds","sampleFps"));
         flow.put("configuredAt", System.currentTimeMillis()).put("deviceModelId", modelId).put("deviceAlert", body.path("deviceAlert").asBoolean(false))
             .put("actor", CloudAiService.actor()).put("executionScope", devices.executionScope());
-        ((ObjectNode)flow.path("steps").get(0)).put("when", input.steps.get(0).incomingRule());
+        JsonNode first = flow.path("steps").get(0);
+        ((ObjectNode)first).put("when", input.steps.get(0).incomingRule());
+        for (JsonNode member : first.path("models")) ((ObjectNode)member).put("when", first.path("when").asText());
         if (weights != null) {
             weights.remove(Arrays.asList("cameras","description"));
             flow.set("gpu", weights);
@@ -77,6 +79,7 @@ public class DeviceReviewPlans {
         ArrayNode steps = result.putArray("steps");
         for (JsonNode node : frozen.path("steps")) {
             ((ObjectNode)node).remove(Arrays.asList("inputMode","reportInterval"));
+            for (JsonNode member : node.path("models")) ((ObjectNode)member).remove(Arrays.asList("inputMode", "reportInterval"));
             steps.add(node);
         }
         return result;

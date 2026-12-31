@@ -21,6 +21,22 @@ public class CloudFlowController {
         return R.data(service.list(protocol, deviceRowId, StpUtil.hasPermission(REVIEW)));
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private CloudDetectionHistory history;
+
+    @GetMapping("/{id}/samples")
+    public R<?> samples(@PathVariable String id, @RequestParam(required=false) Long until,
+                        @RequestParam(required=false) Long before, javax.servlet.http.HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return R.data(history.list(id, until, before, StpUtil.hasPermission(REVIEW)));
+    }
+
+    @GetMapping("/{id}/samples/{sample}/preview")
+    public R<?> preview(@PathVariable String id, @PathVariable Long sample, javax.servlet.http.HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return R.data(history.preview(id, sample, StpUtil.hasPermission(REVIEW)));
+    }
+
     @PostMapping
     public R<?> create(@RequestBody CloudDetectionPlan plan) {
         return R.data(service.save(null, plan, StpUtil.hasPermission(REVIEW)));

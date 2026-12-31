@@ -3,6 +3,7 @@ import asyncio
 import json
 import math
 import os
+import shutil
 import sys
 import threading
 import time
@@ -31,8 +32,10 @@ MAX_VIDEO_SAMPLES = 24
 
 
 class Window:
-    def __init__(self, continuous, max_interval=7):
+    def __init__(self, continuous, max_interval=7, realtime=False):
         self.continuous = bool(continuous)
+        self.realtime = self.continuous and realtime
+        self.pending = None
         self.sequence = self.missed = 0
         self.max_interval = max_interval
         self.interval = max_interval
@@ -70,17 +73,18 @@ class Window:
         self.frames.append((now, image))
         if not self.continuous:
             return
-        self._consume_feedback()
+        if not self.realtime:
+            self._consume_feedback()
         elapsed = 0.0 if self.sent is None else now - self.sent
-        # A busy model extends the next segment instead of leaving a gap or
-        # filling the disk with many short requests. Never trim past the previous boundary.
-        span = max(LIVE_SECONDS, elapsed + OVERLAP)
+        # Only ordered capture stretches a segment to cover the previous boundary.
+        span = LIVE_SECONDS if self.realtime else max(LIVE_SECONDS, elapsed + OVERLAP)
         while len(self.frames) > 1 and now - self.frames[1][0] >= span:
             self.frames.popleft()
         if len(self.frames) < 4 or now - self.frames[0][0] < 2.95:
             return
         # Interval is between capture boundaries, not a sleep after a response.
-        due = self.max_interval if self.outstanding else self.interval
+        # In realtime mode the consumer independently throttles inference under load.
+        due = 1.5 if self.realtime else (self.max_interval if self.outstanding else self.interval)
         if self.sent is not None and elapsed < due:
             return
         self.sent = now
@@ -94,7 +98,20 @@ class Window:
             writing = Path('writing')
             writing.mkdir()
             self.export(writing)
-            writing.rename(Path('segments') / f'{self.sequence:012d}')
+            published = Path('segments') / f'{self.sequence:012d}'
+            writing.rename(published)
+            if self.realtime:
+                # Compete with the reader via atomic renames. Never delete an in-use
+                # clip, including while later nodes are still reading the same input.
+                if self.pending is not None:
+                    try:
+                        self.pending.rename('retired')
+                    except FileNotFoundError:
+                        pass  # Already claimed by the reader.
+                    else:
+                        shutil.rmtree('retired')
+                self.pending = published
+                return
         except Exception as exc:
             raise ExportError from exc
         self.outstanding += 1
@@ -123,9 +140,15 @@ class Window:
         # Pick by timestamp, not frame index: uneven frame rates should not bias the evidence.
         count = 4 if self.continuous else 6
         start, end = self.frames[0][0], self.frames[-1][0]
+        images = []
         for i in range(count):
             target = start + (end - start) * i / (count - 1)
-            min(self.frames, key=lambda item: abs(item[0] - target))[1].save(folder / f'{i}.jpg', quality=90)
+            ts, still = min(self.frames, key=lambda item: abs(item[0] - target))
+            images.append(captured + round((ts - end) * 1000))
+            still.save(folder / f'{i}.jpg', quality=90)
+        (folder / 'frames.json').write_text(json.dumps(dict(videoFrames=len(samples), images=images,
+            video=[captured + round((ts - end) * 1000) for ts, _ in samples],
+            spanMs=round((end - start) * 1000))), encoding='ascii')
         (folder / 'ready').write_text(str(captured), encoding='ascii')
 
 
@@ -162,7 +185,7 @@ class ExportError(Exception):
 
 def live(config):
     source = config['source']
-    window = Window(True, config['maxIntervalMs'] / 1000)
+    window = Window(True, config['maxIntervalMs'] / 1000, config.get('realtime') is True)
 
     # Only the capture thread changes cadence and owns the frame buffer. A dead
     # parent closes the control pipe, so an orphan never keeps pulling a camera.

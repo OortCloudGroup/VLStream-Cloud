@@ -10,6 +10,7 @@ import com.ruoyi.vlstream.test.vlstream.service.JevDecisionClient;
 import com.ruoyi.vlstream.test.vlstream.service.LlmReviewManagementService;
 import com.ruoyi.vlstream.test.vlstream.service.ModelArtifactObjectStore;
 import com.ruoyi.vlstream.test.vlstream.service.VisionCapabilities;
+import com.ruoyi.vlstream.test.vlstream.service.OpenAiVisionClient;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.*;
@@ -23,6 +24,8 @@ public final class CloudDetectionPlan {
     public List<String> cameras;
     @com.fasterxml.jackson.annotation.JsonIgnore public Long nodeId;
     public boolean enabled;
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    public String detectionMode;
     public double sampleFps = 1;
     public int preSeconds = 5;
     public int postSeconds = 10;
@@ -42,6 +45,13 @@ public final class CloudDetectionPlan {
         public Double confidence;
         public int reportInterval = 30;
         public String prompt;
+        // Absent on original single-model nodes. The incoming edge and alarm belong to the node.
+        public List<Step> models;
+        public String match;
+
+        List<Step> members() {
+            return models == null ? Collections.singletonList(this) : models;
+        }
 
         String incomingRule() {
             return StringUtils.defaultIfEmpty(when, "ALWAYS");
@@ -84,6 +94,8 @@ public final class CloudDetectionPlan {
         if (steps == null || steps.isEmpty() || steps.size() > MAX_STEPS) throw new ServiceException("请添加 1 至 32 个检测节点");
         if (cameras == null || cameras.isEmpty() || cameras.size() > (editing ? 1 : 20)
                 || cameras.stream().anyMatch(StringUtils::isBlank)) throw new ServiceException("请选择有效的视频源");
+        if (detectionMode != null && !"REALTIME".equals(detectionMode) && !"COMPLETE".equals(detectionMode))
+            throw new ServiceException("请选择有效的检测模式");
         if (!Double.isFinite(sampleFps) || sampleFps < 0.2 || sampleFps > 30 || preSeconds < 0 || preSeconds > 60
                 || postSeconds < 1 || postSeconds > 120) throw new ServiceException("检测频率或录像时长无效");
         return validateSteps(canReview);
@@ -98,30 +110,42 @@ public final class CloudDetectionPlan {
         gpu.preSeconds = preSeconds;
         gpu.postSeconds = postSeconds;
         Set<Long> weights = new HashSet<>();
-        for (Step step : steps) {
-            if (step == null || !KINDS.contains(step.kind)) throw new ServiceException("检测节点类型无效");
-            if (step.lineCrossing != null && !step.lineCrossing.isNull()
-                    && (step != steps.get(0) || !"SMALL".equals(step.kind) || cameras == null || cameras.size() != 1))
-                throw new ServiceException("请在单台摄像机的首个目标检测节点画线或画区域");
-            if (step.when != null && !"ALWAYS".equals(step.when) && !"HIT".equals(step.when))
-                throw new ServiceException("请选择命中后继续或始终继续");
-            if (step.confidence != null && (!Double.isFinite(step.confidence) || step.confidence < 0.01 || step.confidence > 1)
-                    || step.reportInterval < 1 || step.reportInterval > 86400)
-                throw new ServiceException("置信度须为 1% 至 100%，告警间隔须为 1 至 86400 秒");
-            if ("SMALL".equals(step.kind)) {
-                if (step.modelId == null || step.modelId == Long.MIN_VALUE || step.providerId != null)
-                    throw new ServiceException("请选择小模型");
-                if (step.minAreaRatio != null && (!Double.isFinite(step.minAreaRatio) || step.minAreaRatio < 0 || step.minAreaRatio > 1))
-                    throw new ServiceException("最小画面占比须在 0% 至 100% 之间");
-                if (weights.add(step.modelId)) {
-                    CloudAiConfiguration.ModelRule rule = new CloudAiConfiguration.ModelRule();
-                    rule.modelId = step.modelId;
-                    gpu.models.add(rule);
+        for (Step node : steps) {
+            if (node == null || !KINDS.contains(node.kind) || node.members().isEmpty()
+                    || node.match != null && !Arrays.asList("ANY", "ALL").contains(node.match)
+                    || node.when != null && !Arrays.asList("HIT", "ALWAYS").contains(node.when)
+                    || node.reportInterval < 1 || node.reportInterval > 86400)
+                throw new ServiceException("请核对节点类型、模型、连线、告警间隔及命中方式");
+            Set<Long> ids = new HashSet<>();
+            for (Step step : node.members()) {
+                if (step == null || !node.kind.equals(step.kind) || node.models != null && step.models != null)
+                    throw new ServiceException("同一节点只能选择同类模型");
+                if (!ids.add("SMALL".equals(step.kind) ? step.modelId : step.providerId))
+                    throw new ServiceException("同一节点不能重复选择同一模型");
+                if (step.lineCrossing != null && !step.lineCrossing.isNull()
+                        && (node != steps.get(0) || !"SMALL".equals(step.kind) || cameras == null || cameras.size() != 1))
+                    throw new ServiceException("请在单台摄像机的首个目标检测节点画线或画区域");
+                if (step.when != null && !"ALWAYS".equals(step.when) && !"HIT".equals(step.when))
+                    throw new ServiceException("请选择命中后继续或始终继续");
+                if (step.confidence != null && (!Double.isFinite(step.confidence) || step.confidence < 0.01 || step.confidence > 1)
+                        || step.reportInterval < 1 || step.reportInterval > 86400)
+                    throw new ServiceException("置信度须为 1% 至 100%，告警间隔须为 1 至 86400 秒");
+                if ("SMALL".equals(step.kind)) {
+                    if (step.modelId == null || step.modelId == Long.MIN_VALUE || step.providerId != null)
+                        throw new ServiceException("请选择小模型");
+                    if (step.minAreaRatio != null && (!Double.isFinite(step.minAreaRatio) || step.minAreaRatio < 0 || step.minAreaRatio > 1))
+                        throw new ServiceException("最小画面占比须在 0% 至 100% 之间");
+                    if (weights.add(step.modelId)) {
+                        CloudAiConfiguration.ModelRule rule = new CloudAiConfiguration.ModelRule();
+                        rule.modelId = step.modelId;
+                        gpu.models.add(rule);
+                    }
+                } else {
+                    checkReview(canReview);
+                    if (step.providerId == null || step.modelId != null || StringUtils.isBlank(step.prompt)
+                            || step.prompt.length() > OpenAiVisionClient.MAX_CONDITION_LENGTH)
+                        throw new ServiceException("请选择大模型并填写 1 至 " + OpenAiVisionClient.MAX_CONDITION_LENGTH + " 字的判断条件");
                 }
-            } else {
-                checkReview(canReview);
-                if (step.providerId == null || step.modelId != null || StringUtils.isBlank(step.prompt) || step.prompt.length() > 400)
-                    throw new ServiceException("请选择大模型并填写 1 至 400 字的判断条件");
             }
         }
         if (weights.size() > 16) throw new ServiceException("每台 GPU 最多使用 16 个不同的小模型");
@@ -141,49 +165,64 @@ public final class CloudDetectionPlan {
         Map<Long, LlmProvider> selected = new HashMap<>();
         ArrayNode frozen = plan.putArray("steps");
         for (int i = 0; i < steps.size(); i++) {
-            Step step = steps.get(i);
-            boolean small = "SMALL".equals(step.kind);
-            ObjectNode item = frozen.addObject().put("kind", step.kind)
-                .put("when", i == 0 ? "ALWAYS" : i == 1 && plan.has("lineCrossing") ? "HIT" : step.incomingRule())
-                .put("alert", step.alert == null ? i == steps.size() - 1 : step.alert)
-                .put("reportInterval", step.reportInterval)
-                .put("confidence", step.confidence == null ? (small ? 0.5 : 0.8) : step.confidence);
-            if (small) {
-                String id = String.valueOf(step.modelId);
-                JsonNode model = models.get(id);
-                if (model == null) throw new ServiceException("小模型未通过校验");
-                String type = model.path("annotationType").asText("object_detection");
-                item.put("modelId", id).put("modelName", model.path("name").asText()).put("annotationType", type);
-                if (CloudModelCatalog.segmentation(type))
-                    item.put("minAreaRatio", step.minAreaRatio == null ? 0.01 : step.minAreaRatio);
-                Set<Integer> classes = new TreeSet<>();
-                if (step.lineCrossing != null && !step.lineCrossing.isNull()) {
-                    if (i != 0 || !"object_detection".equals(type) || !step.lineCrossing.isObject())
-                        throw new ServiceException("画线和画区域只能使用首个目标检测小模型");
-                    ObjectNode raw = (ObjectNode) step.lineCrossing.deepCopy();
-                    // Whole-frame alerts would bypass the trigger. Geometry owns its own target classes.
-                    ObjectNode rule = CloudPassageRules.validate(raw.put("keepAlerts", false), model.path("labels"));
-                    boolean triggers = rule.has("ax");
-                    for (JsonNode zone : rule.path("zones")) triggers |= zone.path("alerts").asBoolean();
-                    if (!triggers && (steps.size() > 1 || item.path("alert").asBoolean()))
-                        throw new ServiceException("请至少选择一个区域触发流程，或绘制计数线");
-                    for (JsonNode zone : rule.path("zones")) if (zone.hasNonNull("campus"))
-                        ((ObjectNode) zone).put("campusEvent", CloudCampusRules.valueOf(zone.path("campus").asText()).event);
-                    plan.set("lineCrossing", rule);
-                    plan.set("labels", model.path("labels"));
-                } else if (step.classes != null) for (Integer category : step.classes) {
-                    if (category == null || !model.path("labels").has(category.toString()))
-                        throw new ServiceException("检测类别不属于所选小模型");
-                    classes.add(category);
+            Step node = steps.get(i);
+            ArrayNode members = frozen.arrayNode();
+            for (Step step : node.members()) {
+                boolean small = "SMALL".equals(step.kind);
+                ObjectNode item = members.addObject().put("kind", step.kind)
+                    .put("when", i == 0 ? "ALWAYS" : i == 1 && CloudPassageRules.tracked(plan) ? "HIT" : node.incomingRule())
+                    .put("alert", node.alert == null ? i == steps.size() - 1 : node.alert)
+                    .put("reportInterval", node.reportInterval)
+                    .put("confidence", step.confidence == null ? (small ? 0.5 : 0.8) : step.confidence);
+                if (small) {
+                    String id = String.valueOf(step.modelId);
+                    JsonNode model = models.get(id);
+                    if (model == null) throw new ServiceException("小模型未通过校验");
+                    String type = model.path("annotationType").asText("object_detection");
+                    item.put("modelId", id).put("modelName", model.path("name").asText()).put("annotationType", type);
+                    if (CloudModelCatalog.segmentation(type))
+                        item.put("minAreaRatio", step.minAreaRatio == null ? 0.01 : step.minAreaRatio);
+                    Set<Integer> classes = new TreeSet<>();
+                    if (step.lineCrossing != null && !step.lineCrossing.isNull()) {
+                        if (i != 0 || !"object_detection".equals(type) || !step.lineCrossing.isObject())
+                            throw new ServiceException("只能在第一个节点的目标检测小模型上画线或画区域");
+                        ObjectNode raw = (ObjectNode) step.lineCrossing.deepCopy();
+                        // Whole-frame alerts would bypass the trigger. Geometry owns its own target classes.
+                        ObjectNode rule = CloudPassageRules.validate(raw.put("keepAlerts", false), model.path("labels"));
+                        boolean triggers = rule.has("ax");
+                        for (JsonNode zone : rule.path("zones")) triggers |= zone.path("alerts").asBoolean();
+                        if (!triggers && (steps.size() > 1 || item.path("alert").asBoolean()))
+                            throw new ServiceException("请至少选择一个区域触发流程，或绘制计数线");
+                        for (JsonNode zone : rule.path("zones")) if (zone.hasNonNull("campus"))
+                            ((ObjectNode) zone).put("campusEvent", CloudCampusRules.valueOf(zone.path("campus").asText()).event);
+                        if (node.members().size() == 1) {
+                            plan.set("lineCrossing", rule);
+                            plan.set("labels", model.path("labels"));
+                        } else {
+                            item.set("lineCrossing", rule);
+                        }
+                    } else if (step.classes != null) for (Integer category : step.classes) {
+                        if (category == null || !model.path("labels").has(category.toString()))
+                            throw new ServiceException("检测类别不属于所选小模型");
+                        classes.add(category);
+                    }
+                    ArrayNode ids = item.putArray("classes");
+                    classes.forEach(ids::add);
+                } else {
+                    LlmProvider p = selected.computeIfAbsent(step.providerId, providers::requireAvailable);
+                    if (p == null || !step.kind.equals(kind(p))) throw new ServiceException("模型能力与检测节点不匹配，请重新选择");
+                    item.put("providerId", String.valueOf(step.providerId)).put("modelName", p.getModelName())
+                        .put("inputMode", VisionCapabilities.mode(p)).put("providerIdentity", providerIdentity(p))
+                        .put("prompt", step.prompt.trim());
                 }
-                ArrayNode ids = item.putArray("classes");
-                classes.forEach(ids::add);
-            } else {
-                LlmProvider p = selected.computeIfAbsent(step.providerId, providers::requireAvailable);
-                if (p == null || !step.kind.equals(kind(p))) throw new ServiceException("模型能力与检测节点不匹配，请重新选择");
-                item.put("providerId", String.valueOf(step.providerId)).put("modelName", p.getModelName())
-                    .put("inputMode", VisionCapabilities.mode(p)).put("providerIdentity", providerIdentity(p))
-                    .put("prompt", step.prompt.trim());
+            }
+            ObjectNode first = (ObjectNode) members.get(0);
+            // Keep the first model as the legacy projection for event and list readers.
+            if (members.size() == 1) frozen.add(first);
+            else {
+                ObjectNode group = first.deepCopy();
+                group.put("match", "ALL".equals(node.match) ? "ALL" : "ANY").set("models", members);
+                frozen.add(group);
             }
         }
         return plan;
@@ -192,10 +231,15 @@ public final class CloudDetectionPlan {
     static ObjectNode publicPlan(JsonNode source) {
         ObjectNode plan = ((ObjectNode) source).deepCopy();
         if (plan.has("lineCrossing")) {
-            ((ObjectNode) plan.path("steps").get(0)).set("lineCrossing", plan.remove("lineCrossing"));
+            ObjectNode first = (ObjectNode) plan.path("steps").get(0);
+            first.set("lineCrossing", plan.remove("lineCrossing"));
+            if (first.has("models")) ((ObjectNode) first.path("models").get(0)).set("lineCrossing", first.get("lineCrossing"));
         }
         plan.remove(Arrays.asList("weights", "nodeName", "nodeId", "labels"));
-        for (JsonNode step : plan.path("steps")) ((ObjectNode) step).remove("providerIdentity");
+        for (JsonNode step : plan.path("steps")) {
+            ((ObjectNode) step).remove("providerIdentity");
+            for (JsonNode member : step.path("models")) ((ObjectNode) member).remove("providerIdentity");
+        }
         return plan;
     }
 }

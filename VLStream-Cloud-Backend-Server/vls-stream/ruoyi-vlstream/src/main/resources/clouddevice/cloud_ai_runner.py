@@ -15,7 +15,8 @@ import time
 import uuid
 from cloud_ai_media import atomic_json, digest, file_evidence, FrameHistory, ReportIntervals, encode_clip, save_event_images
 from flow_inference import infer, load_weight
-from detection_flow import FlowWindow, ask, execute_steps, small_result, passage_result
+from detection_flow import (FlowWindow, ask, execute_steps, small_result, passage_result, combine,
+                            SampleLog, tracking_members, transition_batches)
 from line_crossing import LineCounter, PassageOutbox
 from gpu_shared_queue import context, confirmed_exit, process_alive, read_json, verify_physical_gpu
 
@@ -269,7 +270,8 @@ async def detect(root, config, base_state):
         # A device already captured the event. Never pull the device stream or publish a second alarm.
         import cv2
         step = config['reviewStep']
-        if len(models) != 1 or step['modelId'] != models[0][0]['modelId']:
+        members = step.get('models') or [step]
+        if [m['modelId'] for m in members] != [m[0]['modelId'] for m in models]:
             raise RuntimeError('REVIEW_MODEL_MISMATCH')
         frame_file = root / 'review.jpg'
         if digest(frame_file) != config['frameDigest']:
@@ -279,17 +281,24 @@ async def detect(root, config, base_state):
             raise RuntimeError('REVIEW_FRAME_INVALID')
         if cancelled(root):
             return 'CANCELLED'
-        fixed, model = models[0]
-        boxes = await asyncio.to_thread(infer, model, frame, step, fixed['labels'])
+        decisions = []
+        for member, (fixed, model) in zip(members, models):
+            boxes = await asyncio.to_thread(infer, model, frame, member, fixed['labels'])
+            decisions.append(small_result(member, fixed['labels'], boxes))
         atomic_json(root / 'state.json', dict(base_state, state='RUNNING', startedAt=now(), heartbeatAt=now(),
-            reviewResult=small_result(step, fixed['labels'], boxes)))
+            reviewResult=combine(step, decisions)))
         return 'COMPLETED'
     captures = {source['grantId']: FrameHistory(config['preSeconds'] + config['postSeconds'] + 15) for source in config['cameras']}
     details = {source['grantId']: dict(name=source.get('name'), state='CONNECTING', inferences=0, failures=0) for source in config['cameras']}
     stop = asyncio.Event()
     sources = [asyncio.create_task(source_loop(root, source, captures[source['grantId']], details[source['grantId']], stop)) for source in config['cameras']]
     intervals, pending, last_inference, pairs = ReportIntervals(), [], {}, {}
-    counters = {rule['bindingId']: LineCounter(rule['lineCrossing']) for rule in config['rules'] if rule.get('lineCrossing')}
+    tracking = {r['bindingId']: tracking_members(r) for r in config['rules'] if r.get('steps')}
+    counters = {r['bindingId']: LineCounter(r['lineCrossing']) for r in config['rules']
+                if not r.get('steps') and r.get('lineCrossing')}
+    for members in tracking.values():
+        for _, geometry, counter_id in members.values():
+            counters[counter_id] = LineCounter(geometry)
     outbox = PassageOutbox(root) if counters else None
     counted_frames = {}
     total_events = 0
@@ -352,13 +361,32 @@ async def detect(root, config, base_state):
         if window:
             waiting_clips[event_id] = window
 
+    samples = SampleLog(root)
+
     async def run_flow(key, rule, window, job_id, trigger_key=None, trigger_boxes=None):
         binding = rule['bindingId']
 
         async def evaluate(index, step, previous):
-            if index == 0 and trigger_boxes:
+            started = now()
+            mode = step.get('inputMode', 'FRAME')
+            window.input_count = 1
+            try:
+                decision, boxes = await detect_member(index, step, previous)
+            except Exception:
+                samples.record(rule, index, step, window, dict(failed=True, reason='模型调用失败'), started, 0, mode)
+                raise
+            if not (index == 0 and step.get('modelIndex', 0) in tracking[binding]):
+                samples.record(rule, index, step, window, decision, started, window.input_count, mode)
+            return decision, boxes
+
+        async def detect_member(index, step, previous):
+            position = step.get('modelIndex', 0)
+            if index == 0 and position in tracking[binding]:
                 labels = weights[step['modelId']][0]['labels']
-                return passage_result(step, labels, trigger_boxes, rule['lineCrossing']), trigger_boxes
+                boxes = trigger_boxes.get(position, [])
+                if not boxes:
+                    return small_result(step, labels, []), []
+                return passage_result(step, labels, boxes, tracking[binding][position][1]), boxes
             if step['kind'] == 'SMALL':
                 fixed, model = weights[step['modelId']]
                 async with gpu:
@@ -413,7 +441,7 @@ async def detect(root, config, base_state):
             if cancelled(root) or deadline is not None and instant >= deadline:
                 state = 'STOPPING'
             atomic_json(root / 'state.json', dict(base_state, state=state, message='部分流程执行失败，等待重试' if failures else '检测执行中' if state == 'RUNNING' else '等待画面或证据收尾',
-                flowRequests=sorted(requests), failedFlows=sorted(failures),
+                samplesReady=samples.flush(), flowRequests=sorted(requests), failedFlows=sorted(failures),
                 heartbeatAt=instant, startedAt=start, deadline=deadline, cameras=list(details.values()), pairs=list(pairs.values()), eventCount=total_events))
             bound = deadline
             stop_request = read_json(root / 'cancel.json').get('at')
@@ -468,7 +496,7 @@ async def detect(root, config, base_state):
                 frame_generation = details[key].get('frameGeneration', 0)
                 for rule in flow_rules:
                     binding = rule['bindingId']
-                    counting = rule.get('lineCrossing')
+                    counting = tracking[binding]
                     if rule['cameraKey'] != key or binding in flow_jobs:
                         continue
                     fps = max(8, rule['sampleFps']) if counting else rule['sampleFps']
@@ -480,15 +508,22 @@ async def detect(root, config, base_state):
                     triggers = [(None, None)]
                     if counting:
                         # Track continuously, even while a previous crossing awaits a slow review.
-                        first = rule['steps'][0]
-                        model = weights[first['modelId']][1]
-                        detected = await predict(model, frame, first['confidence'], inference_classes(first, counting))
-                        success(key, binding, binding, rule['name'])
+                        transitions = {}
                         height, width = frame.shape[:2]
-                        counter = counters[binding]
-                        crossings = counter.observe(detected, frame_at, width, height, frame_generation, frame)
-                        outbox.observe(binding, counter.line_class, frame_at, crossings, counting.get('zones', []))
-                        triggers = counter.triggers()
+                        tracked_window = FlowWindow(history, frame, frame_at, 0, 0)
+                        for position, (member, geometry, counter_id) in counting.items():
+                            fixed, model = weights[member['modelId']]
+                            observed_at = now()
+                            detected = await predict(model, frame, member['confidence'], inference_classes(member, geometry))
+                            success(key, binding, binding, rule['name'])
+                            counter = counters[counter_id]
+                            crossings = counter.observe(detected, frame_at, width, height, frame_generation, frame)
+                            outbox.observe(counter_id, counter.line_class, frame_at, crossings, geometry.get('zones', []))
+                            groups = transitions[position] = list(counter.triggers())
+                            observed = (passage_result(member, fixed['labels'], groups[0][1], geometry)
+                                        if groups else dict(hit=False, reason='未触发过线或区域规则'))
+                            samples.record(rule, 0, member, tracked_window, observed, observed_at, 1, 'FRAME')
+                        triggers = transition_batches(transitions)
                     elif instant - failures.get(binding, -60000) < 30000:
                         continue
                     for trigger_key, boxes in triggers:
@@ -550,6 +585,8 @@ async def detect(root, config, base_state):
         await asyncio.gather(*sources, return_exceptions=True)
         heart.cancel()
         await asyncio.gather(heart, return_exceptions=True)
+        if samples.flush(final=True):
+            atomic_json(root / 'state.json', dict(read_json(root / 'state.json'), samplesReady=True))
     return final
 
 

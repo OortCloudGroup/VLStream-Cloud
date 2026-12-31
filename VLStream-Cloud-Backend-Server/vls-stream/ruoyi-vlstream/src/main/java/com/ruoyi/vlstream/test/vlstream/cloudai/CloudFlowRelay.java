@@ -76,7 +76,8 @@ class CloudFlowRelay {
                 if (!id.equals(request.path("id").asText())) throw invalid();
                 JsonNode binding = CloudDeviceEvents.member(snapshot.path("rules"), "bindingId", request.path("bindingId").asText());
                 int index = request.path("stepIndex").asInt(-1);
-                JsonNode step = binding.path("steps").path(index);
+                JsonNode nodeStep = binding.path("steps").path(index);
+                JsonNode step = FlowNode.member(nodeStep, request.path("modelIndex").asInt(0));
                 long capturedAt = request.path("capturedAt").asLong();
                 if (step.isMissingNode() || "SMALL".equals(step.path("kind").asText())
                     || binding.path("revision").asInt() != request.path("revision").asInt(-1)
@@ -131,30 +132,8 @@ class CloudFlowRelay {
         ArrayNode result = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
         for (int i = 0; i < length; i++) {
             JsonNode step = rule.path("steps").get(i), value = raw.get(i);
-            double confidence = value.path("confidence").asDouble(-1);
-            boolean observed = false;
-            if (i == 0 && rule.has("lineCrossing")) {
-                JsonNode trigger = value.path("trigger");
-                if (!value.path("hit").asBoolean()) throw invalid();
-                CloudDeviceEvents.validateTrigger(rule.path("lineCrossing"), trigger);
-                observed = trigger.has("observation");
-                if (observed) {
-                    ObjectNode evidence = result.objectNode();
-                    evidence.putArray("detections");
-                    evidence.set("observation", trigger);
-                    CloudDeviceEvents.validateEvidence(rule.path("lineCrossing"), evidence);
-                }
-            }
-            if (!CloudFlowModels.accepts(step, result) || !step.path("kind").equals(value.path("kind"))
-                || !value.path("hit").isBoolean() || !value.path("confidence").isNumber()
-                || !Double.isFinite(confidence) || confidence < 0 || confidence > 1
-                || value.path("hit").asBoolean() && (value.path("uncertain").asBoolean()
-                    || !observed && confidence + 0.00001 < step.path("confidence").asDouble())) throw invalid();
-            result.addObject().put("kind", step.path("kind").asText()).put("modelName", step.path("modelName").asText())
-                .put("hit", value.path("hit").asBoolean()).put("confidence", confidence)
-                .put("uncertain", value.path("uncertain").asBoolean()).put("when", step.path("when").asText())
-                .put("threshold", step.path("confidence").asDouble()).put("alert", step.path("alert").asBoolean())
-                .put("reason", StringUtils.left(value.path("reason").asText(""), 240));
+            if (!CloudFlowModels.accepts(step, result)) throw invalid();
+            result.add(FlowNode.verify(step, value, i == 0 && CloudPassageRules.tracked(rule) ? rule : null));
         }
         return result;
     }

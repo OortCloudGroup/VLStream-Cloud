@@ -5,6 +5,9 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.springframework.test.util.ReflectionTestUtils;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -21,6 +24,56 @@ class VisionWindowTest {
         assertEquals("/opt/recording-venv/bin/python", VisionWindow.interpreter(env));
         env.put("VLS_VISION_PYTHON", "/opt/vision/bin/python");
         assertEquals("/opt/vision/bin/python", VisionWindow.interpreter(env));
+    }
+
+    private Path segment(Path pending, String id, long at) throws Exception {
+        Path folder = Files.createDirectory(pending.resolve(id));
+        Files.write(folder.resolve("ready"), Long.toString(at).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        return folder;
+    }
+
+    @Test
+    void selectAfterWaitingForCapacityAndKeepTheInputStableAcrossAllSteps() throws Exception {
+        try (VisionWindow window = new VisionWindow()) {
+            ReflectionTestUtils.setField(window, "live", true);
+            ReflectionTestUtils.setField(window, "realtime", true);
+            ReflectionTestUtils.setField(window, "maxAgeMs", 7000);
+            Path pending = Files.createDirectory(window.clipPath().getParent().resolve("segments"));
+            long now = System.currentTimeMillis();
+            Path first = segment(pending, "000000000001", now - 3000);
+            assertTrue(window.ready());
+            Files.move(first, pending.getParent().resolve("retired"));
+            assertFalse(window.claimLatest());
+            segment(pending, "000000000004", now);
+            assertTrue(window.claimLatest());
+            assertEquals(3, window.missed());
+            assertEquals(0, window.waiting());
+            segment(pending, "000000000008", now + 1);
+            assertEquals(1, window.waiting());
+            assertEquals(6, window.missed());
+            assertEquals(now, window.capturedAt());
+            window.consumed(7000);
+            assertFalse(window.ready());
+        }
+    }
+
+    @Test
+    void realtimeDropsStalledCaptureAndOrderedInputKeepsItsHead() throws Exception {
+        try (VisionWindow window = new VisionWindow()) {
+            ReflectionTestUtils.setField(window, "live", true);
+            ReflectionTestUtils.setField(window, "realtime", true);
+            ReflectionTestUtils.setField(window, "maxAgeMs", 7000);
+            Path pending = Files.createDirectory(window.clipPath().getParent().resolve("segments"));
+            segment(pending, "000000000001", 1);
+            assertFalse(window.claimLatest());
+            assertFalse(window.ready());
+            ReflectionTestUtils.setField(window, "realtime", false);
+            segment(pending, "000000000002", 2);
+            segment(pending, "000000000003", 3);
+            assertTrue(window.ready());
+            assertEquals(2, window.capturedAt());
+            assertEquals(1, window.waiting());
+        }
     }
 
     @Test

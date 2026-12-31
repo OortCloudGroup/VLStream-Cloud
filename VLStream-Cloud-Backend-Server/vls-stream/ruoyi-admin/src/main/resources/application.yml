@@ -214,7 +214,7 @@ vlstream:
     base-url: https://workup.oortcloudsmart.com:2443/bus/apaas-newapi/v1/chat/completions
     model-name: qwen3.6-flash
     # 内置视觉服务仅由后端连接。优先从环境变量读取密钥，也可指定密钥文件。
-    vision-base-url: ${VLSTREAM_VISION_BASE_URL:http://192.168.75.50:8080/v1}
+    vision-base-url: ${VLSTREAM_VISION_BASE_URL:http://192.168.75.84:8080/v1}
     vision-model-name: ${VLSTREAM_VISION_MODEL_NAME:Qwen3-VL-4B-Instruct}
     vision-api-key: ${VLSTREAM_VISION_API_KEY:}
     vision-api-key-file: ${VLSTREAM_VISION_API_KEY_FILE:}

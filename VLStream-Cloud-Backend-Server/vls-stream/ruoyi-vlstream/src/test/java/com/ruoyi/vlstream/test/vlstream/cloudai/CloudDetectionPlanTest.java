@@ -74,6 +74,113 @@ class CloudDetectionPlanTest {
         assertThrows(ServiceException.class, () -> input.validate(false, true));
     }
 
+    @Test void independentLinesAndLabelsSurviveFreezeAndOnlyActualTriggersAreAccepted() throws Exception {
+        CloudDetectionPlan plan = draft();
+        CloudDetectionPlan.Step group = new CloudDetectionPlan.Step();
+        group.kind = "SMALL";
+        CloudDetectionPlan.Step first = plan.steps.get(0);
+        CloudDetectionPlan.Step second = json.readValue("{\"kind\":\"SMALL\",\"modelId\":7}", CloudDetectionPlan.Step.class);
+        ObjectNode line = json.createObjectNode().put("ax", .1).put("ay", .5).put("bx", .9).put("by", .5)
+            .put("positiveIn", true).put("classId", 1);
+        second.lineCrossing = line;
+        group.models = Arrays.asList(first, second);
+        plan.steps.set(0, group);
+        plan.validate(false, true);
+        ObjectNode gpu = gpu();
+        ((ArrayNode)gpu.path("models")).addObject().put("modelId", "7").put("name", "车辆")
+            .putObject("labels").put("1", "truck");
+        ObjectNode frozen = plan.freeze(gpu, providers);
+        assertFalse(frozen.has("lineCrossing"));
+        assertTrue(CloudPassageRules.tracked(frozen));
+        assertEquals("HIT", frozen.at("/steps/1/when").asText());
+        assertEquals(1, CloudDetectionPlan.publicPlan(frozen).at("/steps/0/models/1/lineCrossing/classId").asInt());
+        assertEquals("truck", CloudDevicePassages.passageModel(frozen, frozen.path("weights"), "7").at("/labels/1").asText());
+        assertThrows(ServiceException.class, () -> CloudDevicePassages.passageModel(frozen, frozen.path("weights"), "0"));
+        ArrayNode results = json.createArrayNode();
+        results.addObject().put("kind", "SMALL").put("confidence", .91).put("hit", true);
+        ObjectNode trigger = results.addObject().put("kind", "SMALL").put("confidence", .94).put("hit", true)
+            .putObject("trigger").put("classId", 1).put("direction", "IN");
+        JsonNode node = frozen.at("/steps/0");
+        assertEquals(1, FlowNode.verify(node, FlowNode.combine(node, results), frozen).path("modelIndex").asInt());
+        trigger.put("classId", 0);
+        assertThrows(ServiceException.class, () -> FlowNode.verify(node, FlowNode.combine(node, results), frozen));
+        first.lineCrossing = line.deepCopy().put("classId", 0).put("ay", .25);
+        JsonNode both = CloudDetectionPlan.publicPlan(plan.freeze(gpu, providers));
+        assertEquals(.25, both.at("/steps/0/models/0/lineCrossing/ay").asDouble());
+        assertEquals(.5, both.at("/steps/0/models/1/lineCrossing/ay").asDouble());
+        line.put("classId", 2);
+        assertThrows(ServiceException.class, () -> plan.freeze(gpu, providers));
+    }
+
+    @Test void allowTwoThousandCharactersPerModelWithoutTruncation() throws Exception {
+        CloudDetectionPlan plan = draft();
+        String longPrompt = String.join("", Collections.nCopies(2000, "人"));
+        for (int i : new int[]{1, 2, 4}) {
+            plan.steps.get(i).prompt = longPrompt;
+            plan.validate(false, true);
+            assertEquals(longPrompt, CloudDetectionPlan.publicPlan(plan.freeze(gpu(), providers)).path("steps").get(i).path("prompt").asText());
+            plan.steps.get(i).prompt += "车";
+            assertThrows(ServiceException.class, () -> plan.validate(false, true));
+            plan.steps.get(i).prompt = longPrompt;
+        }
+    }
+
+    @Test void aTransientLiveFailureRetriesOnlyOneFreshMemberAfterRevalidation() throws Exception {
+        OpenAiVisionClient.LiveVisionFailure unavailable = org.springframework.test.util.ReflectionTestUtils
+            .invokeMethod(OpenAiVisionClient.LiveVisionFailure.class, "http", 503);
+        CloudFlowModels models = mock(CloudFlowModels.class);
+        CloudVisionWorker worker = new CloudVisionWorker(null, null, null, null, null, null, models);
+        ArrayNode trace = json.createArrayNode();
+        ObjectNode model = json.createObjectNode().put("kind", "VISION");
+        byte[] clip = new byte[] {1};
+        List<byte[]> frames = Collections.emptyList();
+        Runnable recheck = mock(Runnable.class);
+        ObjectNode success = json.createObjectNode().put("hit", true);
+        when(models.evaluate(model, trace, frames, clip)).thenThrow(unavailable).thenReturn(success).thenThrow(unavailable);
+        assertSame(success, worker.evaluateMember(model, trace, frames, clip, System.currentTimeMillis(), recheck));
+        assertThrows(OpenAiVisionClient.LiveVisionFailure.class, () -> worker.evaluateMember(model, trace, frames, clip, System.currentTimeMillis(), recheck));
+        assertThrows(OpenAiVisionClient.LiveVisionFailure.class, () -> worker.evaluateMember(model, trace, frames, clip, 0L, recheck));
+        model.put("kind", "JEV");
+        assertThrows(OpenAiVisionClient.LiveVisionFailure.class, () -> worker.evaluateMember(model, trace, frames, clip, System.currentTimeMillis(), recheck));
+        verify(recheck, times(2)).run();
+        verify(models, times(6)).evaluate(model, trace, frames, clip);
+    }
+
+    @Test void eachModelIsValidatedAndOnlyOneDecisionFlowsToTheNextStep() throws Exception {
+        CloudDetectionPlan plan = draft();
+        CloudDetectionPlan.Step first = plan.steps.get(2);
+        CloudDetectionPlan.Step other = json.readValue("{\"kind\":\"VISION\",\"providerId\":7,\"prompt\":\"车辆\"}", CloudDetectionPlan.Step.class);
+        when(providers.requireAvailable(7L)).thenReturn(provider("vision-second", true));
+        CloudDetectionPlan.Step group = new CloudDetectionPlan.Step();
+        group.kind = "VISION";
+        group.when = "ALWAYS";
+        group.models = Arrays.asList(first, other);
+        plan.steps.set(2, group);
+        plan.validate(false, true);
+        ObjectNode frozen = plan.freeze(gpu(), providers);
+        assertFalse(CloudDetectionPlan.publicPlan(frozen).toString().contains("providerIdentity"));
+        ObjectNode node = (ObjectNode)frozen.at("/steps/2");
+        assertEquals("ANY", node.path("match").asText());
+        assertEquals("车辆", node.at("/models/1/prompt").asText());
+        when(providers.requireAvailable(first.providerId)).thenThrow(new ServiceException("首个模型已停用"));
+        assertEquals("vision-second", CloudFlowModels.cadenceProvider(providers, node).getModelName());
+        ArrayNode results = json.createArrayNode();
+        results.addObject().put("kind","VISION").put("hit", false).put("confidence", 1);
+        results.addObject().put("kind","VISION").put("hit", true).put("confidence", .95);
+        ObjectNode any = FlowNode.combine(node, results);
+        assertEquals(1, any.path("modelIndex").asInt());
+        assertTrue(FlowNode.verify(node, any, null).path("hit").asBoolean());
+        node.put("match","ALL");
+        assertThrows(ServiceException.class, () -> FlowNode.verify(node, any, null));
+        assertFalse(FlowNode.combine(node, results).path("hit").asBoolean());
+        ((ObjectNode)results.get(0)).put("hit",true);
+        assertTrue(FlowNode.combine(node, results).path("hit").asBoolean());
+        other.providerId = first.providerId;
+        assertThrows(ServiceException.class, () -> plan.validate(false,true));
+        other.kind = "SMALL";
+        assertThrows(ServiceException.class, () -> plan.validate(false,true));
+    }
+
     private LlmProvider provider(String name, boolean builtIn) {
         LlmProvider p = new LlmProvider();
         p.setBaseUrl("https://example.invalid/v1");

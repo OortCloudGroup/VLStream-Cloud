@@ -40,8 +40,9 @@ public class CloudDeviceEvents {
         long detectedAt = report.path("detectedAt").asLong();
         if (detectedAt < ((Number) run.get("planned_start")).longValue() - 60000 || detectedAt > System.currentTimeMillis() + 60000
                 || !report.path("detections").isArray() || report.path("detections").size() > 300) throw new ServiceException("检测事件时间或目标数据无效");
-        JsonNode geometry = !flow || report.path("stepNumber").asInt() == 1
-            ? binding.path("lineCrossing") : com.fasterxml.jackson.databind.node.MissingNode.getInstance();
+        JsonNode geometry = !flow ? binding.path("lineCrossing") : report.path("stepNumber").asInt() == 1
+            ? CloudPassageRules.geometry(binding, report.path("trace").path(0).path("modelIndex").asInt())
+            : com.fasterxml.jackson.databind.node.MissingNode.getInstance();
         JsonNode zone = external ? null : validateEvidence(geometry, report);
         for (JsonNode detection : report.path("detections")) {
             double score = detection.path("confidence").asDouble(-1);
@@ -141,10 +142,11 @@ public class CloudDeviceEvents {
         if (number < 1 || !step.path("alert").asBoolean()
                 || rule.path("revision").asInt(-1) != report.path("flowRevision").asInt(-2)
                 || !step.path("kind").equals(report.path("kind"))
-                || report.has("observation") && (number != 1 || !rule.has("lineCrossing")))
+                || report.has("observation") && (number != 1 || !CloudPassageRules.tracked(rule)))
             throw new ServiceException("无效的流程告警节点");
         JsonNode trace = CloudFlowRelay.trace(rule, report.path("trace"), number);
         JsonNode last = trace.get(number - 1);
+        step = FlowNode.member(step, last.path("modelIndex").asInt(0));
         boolean vision = !"SMALL".equals(step.path("kind").asText());
         if (!last.path("hit").asBoolean() || (vision || report.has("observation")) != report.path("detections").isEmpty())
             throw new ServiceException("流程告警与命中结果不符");

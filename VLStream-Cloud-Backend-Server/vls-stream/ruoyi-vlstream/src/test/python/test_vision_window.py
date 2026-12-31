@@ -126,6 +126,24 @@ class VisionWindowTest(unittest.TestCase):
                     self.assertLessEqual(first.getpixel((0, 0))[0], previous)
                 previous = last.getpixel((0, 0))[0]
 
+    def test_realtime_keeps_only_the_latest_pending_clip_without_mutating_the_claimed_one(self):
+        w = Window(True, realtime=True)
+        self.push(w, 0, 4)
+        first, = Path('segments').iterdir()
+        first.rename('in-use')
+        active = Path('in-use/window.mp4').read_bytes()
+        self.push(w, 4, 29)
+        latest, = Path('segments').iterdir()
+        self.assertGreater(w.sequence, MAX_PENDING)
+        self.assertEqual(latest.name, f'{w.sequence:012d}')
+        self.assertEqual(active, Path('in-use/window.mp4').read_bytes())
+        self.assertFalse(Path('retired').exists())
+        self.assertGreater(w.sent, 31)
+        stats = json.loads((latest / 'frames.json').read_text())
+        self.assertLessEqual(stats['spanMs'], 3500)
+        with Image.open(latest / '3.jpg') as image:
+            self.assertGreater(image.getpixel((0, 0))[0], 180)
+
     def test_backlog_is_bounded_and_never_overwrites_pending_evidence(self):
         w = Window(True)
         self.push(w, 0, 78)

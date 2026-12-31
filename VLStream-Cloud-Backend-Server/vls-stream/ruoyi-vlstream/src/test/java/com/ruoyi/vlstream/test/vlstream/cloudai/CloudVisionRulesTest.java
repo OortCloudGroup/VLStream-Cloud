@@ -55,7 +55,7 @@ class CloudVisionRulesTest {
         LlmReviewManagementService providers = mock(LlmReviewManagementService.class);
         JsonNode camera = new ObjectMapper().createObjectNode().put("protocol", "VLSTREAM").put("deviceRowId", "27");
         when(devices.executionScope()).thenReturn("local:single");
-        when(devices.read(anyString())).thenReturn(camera);
+        when(devices.read(anyString())).thenAnswer(call -> new ObjectMapper().readTree(call.<String>getArgument(0)));
         when(sources.owned("grant")).thenReturn(camera);
         LlmProvider frames = new LlmProvider();
         frames.setModelName("test-frames");
@@ -72,7 +72,7 @@ class CloudVisionRulesTest {
         JdbcTemplate jdbc = new JdbcTemplate(db);
         jdbc.execute("CREATE TABLE vls_cloud_vision_rule(id VARCHAR PRIMARY KEY,tenant_id VARCHAR,actor_id VARCHAR,"
             + "scope VARCHAR,protocol VARCHAR,device_row_id BIGINT,camera_json VARCHAR,fingerprint VARCHAR,provider_id BIGINT,"
-            + "model_name VARCHAR,prompt VARCHAR,change_only BOOLEAN,interval_seconds INT,origin VARCHAR,enabled BOOLEAN,"
+            + "model_name VARCHAR,prompt VARCHAR(400),change_only BOOLEAN,interval_seconds INT,origin VARCHAR,enabled BOOLEAN,"
             + "state VARCHAR,input_mode VARCHAR,target_interval_ms INT NOT NULL,confidence_percent INT NOT NULL,"
             + "delay_seconds INT DEFAULT 0,missed_windows INT DEFAULT 0,revision INT DEFAULT 1,matched BOOLEAN DEFAULT FALSE,"
             + "message VARCHAR,last_check BIGINT,last_event_id BIGINT,lease_until BIGINT DEFAULT 0,retry_at BIGINT,"
@@ -123,6 +123,17 @@ class CloudVisionRulesTest {
             assertEquals(1, rules.list().size());
             rules.delete(recreated, 1);
             assertTrue(rules.list().isEmpty());
+            CloudVisionRules.Input longer = input(-1, 0, 80, 0);
+            longer.prompt = String.join("", Collections.nCopies(2000, "甲"));
+            String longId = rules.create(longer).get(0);
+            assertEquals(longer.prompt, rules.list().get(0).get("prompt"));
+            CloudVisionRules.Input enable = new CloudVisionRules.Input();
+            enable.revision = 1;
+            enable.enabled = true;
+            rules.change(longId, enable);
+            assertEquals(longer.prompt, rules.list().get(0).get("prompt"));
+            rules.change(longId, input(-1, 2, 80, 0));
+            assertEquals("有人经过", rules.list().get(0).get("prompt"));
         } finally {
             TenantContextHolder.clear();
             SaTokenContextForThreadLocalStorage.clearBox();

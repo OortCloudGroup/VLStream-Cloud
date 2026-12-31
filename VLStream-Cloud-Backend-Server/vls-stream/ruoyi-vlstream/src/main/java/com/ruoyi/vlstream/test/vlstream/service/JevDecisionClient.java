@@ -61,7 +61,8 @@ public class JevDecisionClient {
     }
 
     public OpenAiVisionClient.VisionDecision test(LlmProvider provider, String sample) {
-        if (StringUtils.isBlank(sample) || sample.length() > 400) throw new ServiceException("请填写 1 至 400 字的判断条件");
+        if (StringUtils.isBlank(sample) || sample.length() > OpenAiVisionClient.MAX_CONDITION_LENGTH)
+            throw new ServiceException("请填写 1 至 " + OpenAiVisionClient.MAX_CONDITION_LENGTH + " 字的判断条件");
         // Exercise the same wire format as a camera without using any camera or customer data.
         BufferedImage frame = new BufferedImage(384, 320, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = frame.createGraphics();
@@ -85,7 +86,7 @@ public class JevDecisionClient {
                 || jpeg[0] != (byte) 0xff || jpeg[1] != (byte) 0xd8 || jpeg[2] != (byte) 0xff)
             throw new ServiceException("Jev 决策缺少有效的当前画面");
         if (previous == null || !previous.isArray() || previous.size() > 31 || StringUtils.isBlank(condition)
-                || condition.length() > 400) throw new ServiceException("Jev 判断条件或前序结果无效");
+                || condition.length() > OpenAiVisionClient.MAX_CONDITION_LENGTH) throw new ServiceException("Jev 判断条件或前序结果无效");
         jpeg = prepareImage(jpeg);
         ObjectNode state = json.createObjectNode();
         state.set("previous", previous);

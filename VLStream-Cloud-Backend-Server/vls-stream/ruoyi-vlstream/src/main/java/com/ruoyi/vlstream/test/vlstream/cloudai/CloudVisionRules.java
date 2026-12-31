@@ -1,10 +1,12 @@
 package com.ruoyi.vlstream.test.vlstream.cloudai;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.LlmProvider;
 import com.ruoyi.vlstream.test.vlstream.service.LlmReviewManagementService;
 import com.ruoyi.vlstream.test.vlstream.service.ModelArtifactObjectStore;
+import com.ruoyi.vlstream.test.vlstream.service.OpenAiVisionClient;
 import com.ruoyi.vlstream.test.vlstream.service.VisionCapabilities;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
@@ -57,6 +59,7 @@ public class CloudVisionRules {
                 safe.put(field, camera.path(field).asText(""));
             row.put("camera", safe);
             if (flows) row.put("rule", camera.path("flow"));
+            else restoreCondition(row, camera);
             row.put("enabled", flag(row.get("enabled")));
             if (row.get("inputMode") == null && "-1".equals(String.valueOf(row.get("providerId")))) row.put("inputMode", "VIDEO");
             long lease = ((Number) row.remove("lease_until")).longValue();
@@ -67,15 +70,34 @@ public class CloudVisionRules {
                 row.put("delaySeconds", Math.max(behind, ((Number) row.get("delaySeconds")).longValue()));
             }
             if (!flag(row.get("enabled"))) row.put("state", lease > System.currentTimeMillis() ? "STOPPING" : "DISABLED");
-            else if (lease <= System.currentTimeMillis() && !"ERROR".equals(row.get("state"))) row.put("state", "QUEUED");
+            else if (lease <= System.currentTimeMillis() && !CloudCameraPresence.OFFLINE.equals(row.get("state")) && !"ERROR".equals(row.get("state"))) row.put("state", "QUEUED");
         }
         return rows;
     }
 
     static boolean flag(Object value) { return Boolean.TRUE.equals(value) || "1".equals(String.valueOf(value)); }
 
+    // Standalone rules predate flows. Keep the old bounded column for list clients,
+    // and retain the full condition in the same versioned snapshot used by the worker.
+    private static String snapshot(JsonNode camera, String prompt) {
+        ObjectNode copy = camera.deepCopy();
+        copy.remove("visionCondition");
+        if (prompt.length() > 400) copy.put("visionCondition", prompt);
+        return copy.toString();
+    }
+
+    private static String summary(String prompt) {
+        if (prompt.length() <= 400) return prompt;
+        return prompt.substring(0, Character.isHighSurrogate(prompt.charAt(398)) ? 398 : 399) + "…";
+    }
+
+    static void restoreCondition(Map<String,Object> row, JsonNode camera) {
+        if (camera.path("visionCondition").isTextual()) row.put("prompt", camera.path("visionCondition").asText());
+    }
+
     private LlmProvider validate(Input input) {
-        if (input.enabled == null || input.providerId == null || StringUtils.isBlank(input.prompt) || input.prompt.length() > 400)
+        if (input.enabled == null || input.providerId == null || StringUtils.isBlank(input.prompt)
+                || input.prompt.length() > OpenAiVisionClient.MAX_CONDITION_LENGTH)
             throw new ServiceException("请选择视觉模型并填写告警条件");
         input.prompt = input.prompt.trim();
         LlmProvider provider = providers.requireVisual(input.providerId);
@@ -116,7 +138,7 @@ public class CloudVisionRules {
             jdbc.update("INSERT INTO vls_cloud_vision_rule(id,tenant_id,actor_id,scope,protocol,device_row_id,camera_json,"
                 + "fingerprint,provider_id,model_name,prompt,change_only,interval_seconds,origin,enabled,state,input_mode,"
                 + "target_interval_ms,confidence_percent) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, tenant, actor, scope, protocol, Long.parseLong(row),
-                camera.toString(), fingerprint, input.providerId, provider.getModelName(), input.prompt, false,
+                snapshot(camera, input.prompt), fingerprint, input.providerId, provider.getModelName(), summary(input.prompt), false,
                 0, "SQUARE".equals(input.origin) ? "SQUARE" : "CLOUD", input.enabled, input.enabled ? "QUEUED" : "DISABLED", VisionCapabilities.mode(provider),
                 input.targetIntervalMs == null ? 0 : input.targetIntervalMs,
                 input.confidencePercent == null ? 80 : input.confidencePercent);
@@ -144,6 +166,7 @@ public class CloudVisionRules {
         if (found.size() != 1 || input.enabled == null) throw new ServiceException("配置已变更，请刷新后操作", 409);
         Map<String,Object> row = found.get(0);
         JsonNode camera = devices.read(row.get("camera_json").toString());
+        restoreCondition(row, camera);
         // Stopping never depends on the provider or a working camera.
         if (input.prompt != null || input.enabled) {
             if (input.prompt == null) {
@@ -154,10 +177,10 @@ public class CloudVisionRules {
             }
             LlmProvider provider = validate(input);
             String key = uniqueKey(access, camera, input, id);
-            jdbc.update("UPDATE vls_cloud_vision_rule SET fingerprint=?,provider_id=?,model_name=?,prompt=?,"
+            jdbc.update("UPDATE vls_cloud_vision_rule SET fingerprint=?,provider_id=?,model_name=?,prompt=?,camera_json=?,"
                 + "change_only=0,interval_seconds=0,input_mode=?,target_interval_ms=COALESCE(?,target_interval_ms),"
                 + "confidence_percent=COALESCE(?,confidence_percent) WHERE id=?",
-                key, input.providerId, provider.getModelName(), input.prompt, VisionCapabilities.mode(provider),
+                key, input.providerId, provider.getModelName(), summary(input.prompt), snapshot(camera, input.prompt), VisionCapabilities.mode(provider),
                 input.targetIntervalMs, input.confidencePercent, id);
         }
         if (input.enabled) devices.includeCamera(tenant, actor, scope, camera.path("protocol").asText(), camera.path("deviceRowId").asText());

@@ -83,6 +83,12 @@ class LlmSystemProviderServiceTest {
         org.junit.jupiter.api.Assertions.assertThrows(com.ruoyi.common.exception.ServiceException.class, service::requireVision);
         grant.setEnabled(true);
         properties.setVisionApiKey("");
+        String bundled = cipher.decrypt(service.requireVision().getApiKeyCiphertext());
+        assertTrue(bundled != null && !bundled.isEmpty());
+        assertFalse(properties.toString().contains(bundled));
+        properties.setVisionBaseUrl("https://custom.example/v1");
+        assertFalse(service.vision().getApiKeyConfigured());
+        properties.setVisionApiKey(bundled);
         assertFalse(service.vision().getApiKeyConfigured());
         org.junit.jupiter.api.Assertions.assertThrows(com.ruoyi.common.exception.ServiceException.class, service::requireVision);
         org.mockito.Mockito.verify(providerMapper, org.mockito.Mockito.never()).updateById(any());

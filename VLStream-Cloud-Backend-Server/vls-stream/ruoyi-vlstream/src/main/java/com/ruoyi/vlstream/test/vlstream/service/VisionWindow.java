@@ -17,6 +17,9 @@ public final class VisionWindow implements AutoCloseable {
     private Process child;
     private Path active;
     private boolean live;
+    private boolean realtime;
+    private long lastClaimNanos, spacingNanos, selectedCount, lastSelected;
+    private int maxAgeMs;
 
     public VisionWindow() throws IOException {
         root = Files.createTempDirectory("vls-vision-");
@@ -50,8 +53,15 @@ public final class VisionWindow implements AutoCloseable {
     }
 
     public void live(JsonNode source, int maxIntervalMs) throws IOException {
+        live(source, maxIntervalMs, false);
+    }
+
+    public void live(JsonNode source, int maxIntervalMs, boolean realtime) throws IOException {
         live = true;
-        start(JsonNodeFactory.instance.objectNode().put("maxIntervalMs", maxIntervalMs).set("source", source));
+        this.realtime = realtime;
+        maxAgeMs = maxIntervalMs;
+        start(JsonNodeFactory.instance.objectNode().put("maxIntervalMs", maxIntervalMs)
+            .put("realtime", realtime).set("source", source));
     }
 
     public byte[] sample(List<byte[]> frames) throws Exception {
@@ -75,18 +85,63 @@ public final class VisionWindow implements AutoCloseable {
             throw new ServiceException("告警录像不可解码或时序证据不足");
     }
 
+    private List<Path> pending() throws IOException {
+        Path pending = root.resolve("segments");
+        if (!Files.isDirectory(pending)) return Collections.emptyList();
+        try (java.util.stream.Stream<Path> segments = Files.list(pending)) {
+            return segments.filter(p -> p.getFileName().toString().matches("[0-9]{12}"))
+                .sorted().collect(java.util.stream.Collectors.toList());
+        }
+    }
+
     public boolean ready() throws IOException {
         if (live && active.equals(root)) {
-            Path pending = root.resolve("segments");
-            if (!Files.isDirectory(pending)) return false;
-            try (java.util.stream.Stream<Path> segments = Files.list(pending)) {
-                active = segments.filter(p -> p.getFileName().toString().matches("[0-9]{12}"))
-                    .min(Comparator.naturalOrder()).orElse(root);
-            }
+            if (realtime && spacingNanos > 0 && System.nanoTime() - lastClaimNanos < spacingNanos) return false;
+            List<Path> segments = pending();
+            if (segments.isEmpty()) return false;
+            if (realtime) return newest(segments) > lastSelected;
+            active = segments.get(0);
         }
         return Files.isRegularFile(active.resolve("ready"));
     }
+
+    private static long newest(List<Path> segments) {
+        return segments.isEmpty() ? 0 : Long.parseLong(segments.get(segments.size() - 1).getFileName().toString());
+    }
+
+    /** Claim after acquiring capacity. The producer can only retire unclaimed directories. */
+    public boolean claimLatest() throws IOException {
+        if (!realtime || !active.equals(root)) throw new IllegalStateException("Invalid realtime claim");
+        List<Path> segments = pending();
+        long sequence = newest(segments);
+        if (sequence <= lastSelected) return false;
+        Path latest = segments.get(segments.size() - 1);
+        try {
+            active = Files.move(latest, root.resolve("in-use"), StandardCopyOption.ATOMIC_MOVE);
+        } catch (NoSuchFileException replaced) {
+            return false;
+        }
+        if (System.currentTimeMillis() - capturedAt() > maxAgeMs) {
+            // A stalled source must not turn a stale picture into a live observation.
+            FileSystemUtils.deleteRecursively(active);
+            active = root;
+            return false;
+        }
+        lastClaimNanos = System.nanoTime();
+        lastSelected = sequence;
+        selectedCount++;
+        return true;
+    }
+
+    public int waiting() throws IOException {
+        List<Path> segments = pending();
+        if (realtime) return newest(segments) > lastSelected ? 1 : 0;
+        return segments.size() - (segments.contains(active) ? 1 : 0);
+    }
+
     public long missed() throws IOException {
+        // While inference runs the producer may replace multiple clips. Exclude the newest pending clip.
+        if (realtime) return Math.max(lastSelected, newest(pending()) - 1) - selectedCount;
         Path marker = root.resolve("missed");
         return Files.exists(marker) ? Long.parseLong(new String(Files.readAllBytes(marker), StandardCharsets.US_ASCII)) : 0;
     }
@@ -112,11 +167,20 @@ public final class VisionWindow implements AutoCloseable {
         if (!live || active.equals(root)) throw new IOException("No live segment");
         FileSystemUtils.deleteRecursively(active);
         active = root;
+        if (realtime) {
+            // Keep the adaptive minimum spacing between starts without pausing the rolling capture.
+            spacingNanos = TimeUnit.MILLISECONDS.toNanos(nextIntervalMs);
+            return;
+        }
         // One acknowledgement for each completed segment. Capture continues throughout inference.
         OutputStream control = child.getOutputStream();
         control.write((nextIntervalMs + "\n").getBytes(StandardCharsets.US_ASCII));
         control.flush();
     }
+    public JsonNode statistics() throws IOException {
+        return new com.fasterxml.jackson.databind.ObjectMapper().readTree(bytes(active.resolve("frames.json")));
+    }
+
     public Path clipPath() { return active.resolve("window.mp4"); }
     public Path imagePath() { return active.resolve("3.jpg"); }
 

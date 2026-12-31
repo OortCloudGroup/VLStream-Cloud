@@ -22,6 +22,19 @@ final class CloudPassageRules {
 
     private CloudPassageRules() {}
 
+    // Original runs stored one geometry at the root, always owned by member zero.
+    static JsonNode geometry(JsonNode binding, int member) {
+        if (member == 0 && binding.hasNonNull("lineCrossing")) return binding.path("lineCrossing");
+        return binding.path("steps").path(0).path("models").path(member).path("lineCrossing");
+    }
+
+    static boolean tracked(JsonNode binding) {
+        if (binding.hasNonNull("lineCrossing")) return true;
+        for (JsonNode model : binding.path("steps").path(0).path("models"))
+            if (model.hasNonNull("lineCrossing")) return true;
+        return false;
+    }
+
     static ObjectNode validate(JsonNode rule, JsonNode labels) {
         if (rule == null || !rule.isObject()) throw new ServiceException("请设置通行规则");
         if (!rule.path("keepAlerts").isBoolean()) throw new ServiceException("请选择是否保留原检测告警");

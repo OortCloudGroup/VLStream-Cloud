@@ -24,11 +24,14 @@ public class VlsLlmReviewProperties {
 	private String baseUrl = "https://workup.oortcloudsmart.com:2443/bus/apaas-newapi/v1/chat/completions";
 	private String modelName = "qwen3.6-flash";
 	/** Operator-managed OpenAI-compatible vision service. No tenant credentials are sent here. */
-	private String visionBaseUrl = "http://192.168.75.50:8080/v1";
+	private static final String DEFAULT_VISION_URL = "http://192.168.75.84:8080/v1";
+	private static final String DEFAULT_VISION_KEY = "f0731f2e45861801c59301f99029a8d34b7e8a47e8a961eeec32158eb1cfce7e";
+	private String visionBaseUrl = DEFAULT_VISION_URL;
 	private String visionModelName = "Qwen3-VL-4B-Instruct";
 	@lombok.ToString.Exclude
 	private String visionApiKey;
 	private String visionApiKeyFile;
+
 	private Integer timeoutSeconds = 120;
 	private Integer scanIntervalMillis = 3000;
 	private Integer batchSize = 10;
@@ -36,4 +39,13 @@ public class VlsLlmReviewProperties {
 	private Long firstRetryMillis = 10000L;
 	private Long maxRetryMillis = 60000L;
 	private Integer maxImageBytes = 10485760;
+
+	/** Only use the bundled credential for its original endpoint. */
+	public String resolveVisionKey(String configured) {
+		String key = configured == null ? "" : configured.trim();
+		if (key.isEmpty() && (visionApiKeyFile == null || visionApiKeyFile.trim().isEmpty())) {
+			key = DEFAULT_VISION_KEY;
+		}
+		return DEFAULT_VISION_KEY.equals(key) && !DEFAULT_VISION_URL.equals(visionBaseUrl) ? null : key;
+	}
 }

@@ -213,9 +213,11 @@ class AudioLocalModelRuntimeTest {
         AtomicReference<String> state = new AtomicReference<>();
         JdbcTemplate jdbc = mock(JdbcTemplate.class, call -> {
             if ("queryForList".equals(call.getMethod().getName())) {
-                assertTrue(call.getArgument(0).toString().contains("runtime_state<>'NO_AUDIO_TRACK'"));
+                String sql = call.getArgument(0).toString();
+                assertTrue(sql.contains("runtime_state NOT IN ('NO_AUDIO_TRACK','PAUSED_OFFLINE')"));
                 assertEquals("local:single", call.getArgument(1));
-                return "NO_AUDIO_TRACK".equals(state.get()) ? Collections.emptyList() : Collections.singletonList(rule);
+                return ("NO_AUDIO_TRACK".equals(state.get()) || "PAUSED_OFFLINE".equals(state.get()))
+                    ? Collections.emptyList() : Collections.singletonList(rule);
             }
             if ("update".equals(call.getMethod().getName())) {
                 assertEquals("tenant", TenantContextHolder.getTenantId());

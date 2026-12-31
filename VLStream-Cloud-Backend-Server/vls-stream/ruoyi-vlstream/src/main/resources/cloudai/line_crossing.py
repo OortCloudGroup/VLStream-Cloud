@@ -421,7 +421,10 @@ class PassageOutbox:
             rows = db.execute(f'SELECT seq,binding,class_id,observed_at,direction,{zone_column} FROM passage ORDER BY seq LIMIT ?',
                               (cls.batch_size,))
             for seq, binding, class_id, at, direction, zone_id in rows:
-                record = dict(seq=seq, bindingId=binding, classId=class_id, detectedAt=at)
+                binding_id, _, model_id = binding.partition(':')
+                record = dict(seq=seq, bindingId=binding_id, classId=class_id, detectedAt=at)
+                if model_id:
+                    record['modelId'] = model_id
                 if zone_id:
                     record['zoneId'] = zone_id
                 if direction is None:

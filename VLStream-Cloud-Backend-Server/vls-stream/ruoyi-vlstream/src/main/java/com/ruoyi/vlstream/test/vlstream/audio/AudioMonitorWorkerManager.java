@@ -48,7 +48,7 @@ public class AudioMonitorWorkerManager {
         int limit = Math.max(0, props.getMaxConcurrentStreams());
         if (props.isEnabled() && limit > 0) {
             for (Map<String, Object> row : jdbc.queryForList("SELECT * FROM vls_audio_monitor_rule WHERE scope=? AND enabled=1"
-                    + " AND is_deleted=0 AND source_mode='CAMERA' AND runtime_state<>'NO_AUDIO_TRACK' ORDER BY create_time,id LIMIT ?",
+                    + " AND is_deleted=0 AND source_mode='CAMERA' AND runtime_state NOT IN ('NO_AUDIO_TRACK','PAUSED_OFFLINE') ORDER BY create_time,id LIMIT ?",
                     service.executionScope(), limit)) {
                 desired.put((String) row.get("id"), row);
             }
@@ -225,7 +225,7 @@ public class AudioMonitorWorkerManager {
 
         private boolean status(String state, String message) {
             return jdbc.update("UPDATE vls_audio_monitor_rule SET runtime_state=?,runtime_message=?,last_heartbeat_at=?"
-                + AudioMonitorService.OWNER + " AND revision=? AND enabled=1 AND runtime_state<>'NO_AUDIO_TRACK'", state,
+                + AudioMonitorService.OWNER + " AND revision=? AND enabled=1 AND runtime_state NOT IN ('NO_AUDIO_TRACK','PAUSED_OFFLINE')", state,
                 message, System.currentTimeMillis(), id, tenant, actor, rule.get("scope"), rule.get("revision")) == 1;
         }
     }
