@@ -10,6 +10,9 @@ import { resolvePlayback } from '../src/views/DecisionAI/cloudAi/cloudPlayback.m
 import * as review from '../src/views/DecisionAI/cloudAi/cloudReview.mjs'
 import * as cameras from '../src/views/DecisionAI/cloudAi/managedCameras.mjs'
 import * as eventDisplay from '../src/views/DecisionAI/cloudAi/cloudEventDisplay.mjs'
+import * as workspaceRows from '../src/views/DecisionAI/cloudAi/cloudWorkspaceRows.mjs'
+import { audioStateLabel, formatConfidence as formatAudioConfidence } from '../src/utils/audioMonitor.mjs'
+import { getTaskTypeLabel } from '../src/utils/algorithmTaxonomy.mjs'
 
 const options = [
   { id: '-1', visionProvider: true, available: true, modelName: 'Qwen3-VL' },
@@ -99,16 +102,24 @@ function mount(t, overrides = {}, target = setup) {
   const deps = {
     ...flowState, resolvePlayback, CloudFlowCanvas: {}, CloudFlowInspector: {}, Lock: {}, Close: {},
     reactive, nextTick: fn => fn(), onBeforeUnmount() {}, t: text => text,
-    ...cameras, CloudCameraWorkspace: {}, CloudFlowEditor: {}, CloudMoreSettings: {}, ArrowDown: {}, ArrowRight: {}, ArrowLeft: {}, View: {}, EditPen: {}, Plus: {},
+    ...cameras, ...workspaceRows, audioStateLabel, formatAudioConfidence, getTaskTypeLabel,
+    CloudCameraWorkspace: {}, CloudFlowEditor: {}, CloudMoreSettings: {}, ArrowDown: {}, ArrowRight: {}, ArrowLeft: {}, View: {}, EditPen: {}, Plus: {},
     Bell: {}, Microphone: {}, formatTime: String, translateUiMessage: String,
-    CloudVisionRules: {}, CloudVisionEditor: {}, CloudCameraList: {}, CloudReviewEditor: {}, AudioMonitorPanel: {}, CloudDeviceEvidence: {}, CloudDetectionPlayback: {}, VideoPlay: {}, Picture: {}, Refresh: {}, Search: {}, VideoCamera: {}, ZoomIn: {}, LineCrossingDialog: {}, PassageReport: {},
+    CloudVisionRules: {}, CloudVisionEditor: {}, CloudCameraList: {}, CloudReviewEditor: {}, AudioMonitorPanel: {}, AudioRuleEditor: {}, AudioSimulationDialog: {}, CloudDeviceEvidence: {}, CloudDetectionPlayback: {}, VideoPlay: {}, Picture: {}, Refresh: {}, Search: {}, VideoCamera: {}, ZoomIn: {}, LineCrossingDialog: {}, PassageReport: {},
     ...review, ...eventDisplay, detectionClassForSearch, detectionClassLabel, currentLocale: ref('zh-CN'), computed, ref, watch, onMounted() {}, onUnmounted() {}, useRouter: () => ({}),
     canAccessPage: () => true, menuPermissions: ref([]), translatePhrase: text => text,
     cloudError: error => error.message, ElMessage: { success() {} }, ElMessageBox: { confirm: async () => true },
     authManager: { getIdentitySnapshot: () => 1, isIdentityCurrent: () => true },
     getReviewOptions: async () => ({ code: 200, data: options }),
+    audioMonitor: {
+      rules: async () => ({ total: 0, records: [] }),
+      toggle: async () => true,
+      remove: async () => true
+    },
     cloudDevice: {
       setReviews: async (...args) => { calls.push(args); return true },
+      flows: async () => [],
+      visionRules: async () => [],
       list: async () => ({ records: [] })
     }, ...overrides
   }
@@ -123,32 +134,38 @@ function mount(t, overrides = {}, target = setup) {
 
 const camera = (t, overrides) => mount(t, overrides, workspace)
 
-test('legacy bindings seed the flow editor without a separate review write', async t => {
-  const { page, calls } = camera(t, { cloudDevice: { flowProviders: async () => [{ id: '-1', kind: 'VISION' }] } })
-  const lineCrossing = { classId: 0, positiveIn: true, ax: .2, ay: .6, bx: .8, by: .6 }
-  await page.editBindingFlow({ ...on, rule: { name: '入口', modelId: 0, lineCrossing } })
-  assert.equal(calls.length, 1)
-  const [event, data] = calls[0]
-  assert.equal(event, 'edit-flow')
-  assert.equal(data.legacyBinding, true)
-  assert.equal(data.revision, on.revision)
-  assert.equal(data.steps[0].modelId, '0')
-  assert.deepEqual(data.steps[0].lineCrossing, lineCrossing)
-  assert.equal(data.steps[1].prompt, on.reviewPrompt)
-  assert.equal(data.steps[1].when, 'HIT')
+test('deleting a detection flow confirms, calls deleteFlow and reloads flows', async t => {
+  const deleted = []
+  let reloaded = 0
+  const { page } = camera(t, {
+    cloudDevice: {
+      deleteFlow: async row => { deleted.push(row.id) },
+      flows: async () => { reloaded++; return [] }
+    }
+  })
+  const row = { id: 'f-1', revision: 2, enabled: true, name: '安全帽复核流程' }
+  page.flows.value = [row]
+  await page.removeFlow(row)
+  assert.deepEqual(deleted, ['f-1'])
+  assert.equal(reloaded, 1)
 })
 
-test('legacy conversion never drops a hidden review or switches accounts', async t => {
-  for (const allowed of [true, false]) {
-    let current = true
-    const { page, calls } = camera(t, {
-      canAccessPage: () => allowed,
-      authManager: { getIdentitySnapshot: () => 1, isIdentityCurrent: () => current },
-      cloudDevice: { flowProviders: async () => { current = false; return [] } }
-    })
-    await page.editBindingFlow({ ...on, rule: { modelId: 0 } })
-    assert.deepEqual(calls, [])
-  }
+test('deleting an audio rule confirms, calls remove and steps back from an empty page', async t => {
+  const deleted = []
+  let reloaded = 0
+  const { page } = camera(t, {
+    audioMonitor: {
+      remove: async id => { deleted.push(id) },
+      rules: async () => { reloaded++; return { total: 0, records: [] } }
+    }
+  })
+  const row = { id: 'a-1', name: '语音告警', enabled: true }
+  page.audioRules.value = [row]
+  page.audioPage.value = 2
+  await page.removeAudio(row)
+  assert.deepEqual(deleted, ['a-1'])
+  assert.equal(page.audioPage.value, 1)
+  assert.equal(reloaded, 1)
 })
 
 test('cloud event search retains the typed name while looking up its localized detection class', async t => {
@@ -219,22 +236,32 @@ test('failed catalogue blocks small model validation, not other flows', async t 
   assert.equal(page.models.value.length, 0)
 })
 
-test('deleting a small model binding confirms, calls deleteBinding, clears active drawers and steps back from an empty page', async t => {
-  const deleted = []
-  let reloaded = 0
-  const { page } = camera(t, {
-    cloudDevice: {
-      deleteBinding: async row => { deleted.push(row.id) },
-      list: async () => { reloaded++; return { records: [], total: 0 } }
-    }
+test('unified camera workspace merges detection flows and audio rules into one table without legacy model splits', () => {
+  const flows = [
+    { id: 'f-1', name: '安全帽复核流程', enabled: true, state: 'RUNNING', steps: [] },
+    { id: 'f-2', name: '周界入侵排查', enabled: false, state: 'DISABLED', steps: [] }
+  ]
+  const audioRules = [{ id: 'a-1', enabled: false, runtimeState: 'DISABLED', name: '语音告警' }]
+
+  const rows = workspaceRows.buildWorkspaceRows({ flows, audioRules })
+  assert.deepEqual(rows.map(item => item.rowKey), ['flow:f-1', 'flow:f-2', 'audio:a-1'])
+  assert.equal(workspaceRows.filterWorkspaceRows(rows, 'flow').length, 2)
+  assert.equal(workspaceRows.filterWorkspaceRows(rows, 'audio').length, 1)
+  assert.equal(workspaceRows.filterWorkspaceRows(rows, 'all').length, 3)
+
+  const tabs = workspaceRows.buildCategoryTabs({
+    flowCount: 2, flowRunning: 1, audioTotal: 1, audioRunning: 0
   })
-  const row = { id: 'b-1', revision: 4, enabled: true }
-  page.bindings.value = [row]
-  page.bindingPage.value = 2
-  page.preview.value = row
-  await page.removeBinding(row)
-  assert.deepEqual(deleted, ['b-1'])
-  assert.equal(page.bindingPage.value, 1)
-  assert.equal(page.preview.value, null)
-  assert.equal(reloaded, 1)
+  assert.deepEqual(tabs.map(tab => [tab.key, tab.count, tab.running]), [
+    ['all', 3, 1],
+    ['flow', 2, 1],
+    ['audio', 1, 0]
+  ])
+
+  assert.deepEqual(workspaceRows.summarizeWorkspaceStatus(rows, 3), {
+    total: 3, running: 1, disabled: 2, allLoadedDisabled: false
+  })
+  assert.deepEqual(workspaceRows.summarizeWorkspaceStatus([rows[1], rows[2]], 2), {
+    total: 2, running: 0, disabled: 2, allLoadedDisabled: true
+  })
 })
