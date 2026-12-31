@@ -147,7 +147,7 @@
                     <span class="layer-text muted">{{ $tp('云端复核（可选）') }}</span>
                     <el-button v-if="!modelHasResults(model.id)" class="attach-btn" size="small" plain type="primary"
                       :disabled="submitting" @click="openReviewEditor(model)">
-                      {{ $tp(singleModel ? '批量设置复核' : '配置流程') }}
+                      {{ $tp('配置流程') }}
                     </el-button>
                   </template>
                 </div>

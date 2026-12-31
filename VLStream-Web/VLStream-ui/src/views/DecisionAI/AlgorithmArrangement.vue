@@ -11,15 +11,6 @@
               {{ $tp('已选') }} {{ selectedDevices.length }}/20
             </span>
             <el-button
-              v-if="canReview"
-              type="primary"
-              plain
-              :disabled="!selectedDevices.length || selectedDevices.length > 20"
-              @click="configureReview(selectedDevices)"
-            >
-              {{ $tp('批量设置复核') }}
-            </el-button>
-            <el-button
               type="primary"
               :disabled="!selectedDevices.length || selectedDevices.length > 20"
               @click="configure(selectedDevices, true)"
@@ -65,7 +56,6 @@
                 <div class="row-ops">
                   <el-button link type="primary" :disabled="!row.online" @click="playDevice(row)">{{ $tp('播放') }}</el-button>
                   <el-button link type="primary" @click="configure([row])">{{ $tp('下发模型') }}</el-button>
-                  <LlmReviewScopeButton v-if="canReview" type="DEVICE" :target-id="row.deviceId" :row-id="row.id" :label="row.deviceName || row.deviceId" />
                 </div>
               </template>
             </el-table-column>
@@ -75,7 +65,6 @@
       </div>
     </div>
     <DeviceModelDrawer v-model="showDeployment" :single-model="batchDeployment" :devices="targets" @submitted="submittedInDrawer = true" />
-    <DeviceReviewDialog v-if="canReview && reviewTargets.length" :devices="reviewTargets" @close="reviewTargets = []" />
     <el-dialog
       v-model="videoDialogVisible"
       :title="$tp('视频播放')"
@@ -139,14 +128,13 @@
   </DeviceClassificationLayout>
 </template>
 <script setup>
-import { ref, computed, defineAsyncComponent, onMounted, onUnmounted, nextTick, watch, shallowRef } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch, shallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
 import Hls from 'hls.js'
 import { currentLocale, translatePhrase as uiText } from '@/i18n'
 import { canAccessPage } from '@/utils/menuAccess.mjs'
 import { menuPermissions } from '@/utils/menuAccessState'
 import DeviceClassificationLayout from '@/components/DeviceClassificationLayout/index.vue'
-import LlmReviewScopeButton from '@/components/LlmReviewScopeButton.vue'
 import DeviceModelDrawer from '@/views/VideoAggregation/components/DeviceModelDrawer.vue'
 import { getMqttDevicePage, getMqttDeviceStreams } from '@/api/vlstreamMqttDevice'
 import { queryDeviceModels } from '@/api/deviceModels'
@@ -157,18 +145,13 @@ import { ensureWebRTCBackendConfig, WEBRTC_SERVER_BASE_URL } from '@/api/webrtc'
 import { getStreamType, getYouTubeEmbedUrl } from '@/views/VideoAggregation/deviceUtils.js'
 import { CAMERA_RTC_SOCKET_URL, ensureOPlayer } from '@/utils/oplayer'
 
-const DeviceReviewDialog = defineAsyncComponent(() => import('@/components/DeviceReviewDialog.vue'))
-const reviewTargets = ref([])
 const batchDeployment = ref(false)
 const query = ref({ pageNum: 1, pageSize: 10, keyword: '', protocolType: 'VLSTREAM' })
 const devices = ref([]), selectedDevices = ref([]), total = ref(0), loading = ref(false), loadError = ref('')
 const deviceTable = ref(null), showDeployment = ref(false), targets = ref([]), submittedInDrawer = ref(false)
-const canReview = computed(() => Array.isArray(menuPermissions.value) && canAccessPage('/llm-review-tasks', menuPermissions.value))
 const canReadModels = computed(() => Array.isArray(menuPermissions.value) && canAccessPage('/vlstream/device', menuPermissions.value))
 const liveModels = ref(new Map())
-const actionWidth = computed(() => currentLocale.value.startsWith('zh')
-  ? (canReview.value ? 166 : 124)
-  : (canReview.value ? 222 : 156))
+const actionWidth = computed(() => currentLocale.value.startsWith('zh') ? 124 : 156)
 let listSequence = 0, identityTimer
 let identity = captureComputeIdentity()
 const errorMessage = ex => ex?.data?.msg || ex?.response?.data?.msg || ex?.message || uiText('设备服务不可用')
@@ -210,10 +193,6 @@ function configure(rows, batch = false) {
   batchDeployment.value = batch
   targets.value = rows.map(row => ({ ...row }))
   showDeployment.value = true
-}
-function configureReview(rows) {
-  if (!canReview.value || !identityCurrent() || !rows.length || rows.length > 20) return
-  reviewTargets.value = rows.map(({ deviceId }) => ({ deviceId }))
 }
 async function playDevice(device) {
   const requestIdentity = captureComputeIdentity()
@@ -503,7 +482,6 @@ onMounted(() => {
     if (identityCurrent()) return
     listSequence++; devices.value = []; selectedDevices.value = []
     liveModels.value.clear()
-    reviewTargets.value = []
     targets.value = []; total.value = 0; loading.value = false; showDeployment.value = false; submittedInDrawer.value = false
     videoDialogVisible.value = false; stopPlayback(); identity = captureComputeIdentity()
     loadError.value = uiText('登录身份或租户已变化，请重新加载设备；已发送任务请回原账号核实')

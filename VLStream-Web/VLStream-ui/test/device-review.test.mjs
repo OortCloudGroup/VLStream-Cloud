@@ -227,37 +227,41 @@ test('device dialog stays limited to the installed model, review summary and flo
   assert.match(template, /:can-review="true"/)
 })
 
-test('an installed-model batch does not enter the device deployment drawer or keep stale selections', () => {
+test('algorithm arrangement offers review only inside single and batch deployment', () => {
   const page = readFileSync(new URL('../src/views/DecisionAI/AlgorithmArrangement.vue', import.meta.url), 'utf8')
   assert.match(page, /@click="configure\(selectedDevices, true\)"/)
+  assert.match(page, /@click="configure\(\[row\]\)"/)
   assert.match(page, /:single-model="batchDeployment"/)
-  assert.match(page, /v-if="canReview && reviewTargets.length" :devices="reviewTargets"/)
+  assert.doesNotMatch(page, /批量设置复核|LlmReviewScopeButton|DeviceReviewDialog|configureReview|reviewTargets/)
   assert.doesNotMatch(page, /class="new_table"|class="step-strip"/)
+  const drawer = readFileSync(new URL('../src/views/VideoAggregation/components/DeviceModelDrawer.vue', import.meta.url), 'utf8')
+  assert.match(drawer, /v-if="canAttachReview\(model\)"/)
+  assert.match(drawer, /@click="openReviewEditor\(model\)"/)
+  assert.match(drawer, /云端复核（可选）/)
+  assert.doesNotMatch(drawer, /批量设置复核/)
   const body = page.slice(page.indexOf('function configure(rows'), page.indexOf('async function playDevice'))
   let current = true
-  const refs = { canReview: ref(true), reviewTargets: ref([]), batchDeployment: ref(false), targets: ref([]),
+  const refs = { batchDeployment: ref(false), targets: ref([]),
     showDeployment: ref(false), submittedInDrawer: ref(false), identityCurrent: () => current }
-  const api = new Function(...Object.keys(refs), body + '\nreturn {configure, configureReview}')(...Object.values(refs))
+  const configure = new Function(...Object.keys(refs), body + '\nreturn configure')(...Object.values(refs))
   for (const bad of [[], new Array(21).fill({deviceId:'CAM-A'})]) {
-    api.configureReview(bad)
-    api.configure(bad, true)
+    configure(bad, true)
     assert.equal(refs.showDeployment.value, false)
-    assert.deepEqual(refs.reviewTargets.value, [])
+    assert.deepEqual(refs.targets.value, [])
   }
   const rows = [{deviceId:'CAM-A', online: false}, {deviceId:'CAM-B', online: true}]
-  refs.canReview.value = false
-  api.configureReview(rows)
-  refs.canReview.value = true
   current = false
-  api.configureReview(rows)
-  assert.deepEqual(refs.reviewTargets.value, [])
-  current = true
-  api.configureReview(rows)
+  configure(rows, true)
   assert.equal(refs.showDeployment.value, false)
-  assert.deepEqual(refs.reviewTargets.value, [{deviceId:'CAM-A'}, {deviceId:'CAM-B'}])
-  api.configure(rows, true)
+  assert.deepEqual(refs.targets.value, [])
+  current = true
+  configure(rows, true)
   rows[0].deviceId = 'replaced'
-  assert.equal(refs.reviewTargets.value[0].deviceId, 'CAM-A')
-  assert.equal(refs.targets.value[0].deviceId, 'CAM-A')
+  assert.deepEqual(refs.targets.value.map(row => row.deviceId), ['CAM-A', 'CAM-B'])
   assert.ok(refs.batchDeployment.value && refs.showDeployment.value)
+  refs.showDeployment.value = false
+  configure([rows[1]])
+  assert.equal(refs.batchDeployment.value, false)
+  assert.equal(refs.showDeployment.value, true)
+  assert.deepEqual(refs.targets.value, [rows[1]])
 })
